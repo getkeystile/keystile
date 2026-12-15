@@ -1,5 +1,6 @@
 (** JSON forms of auths, substitutions and services, as the database stores them
-    and the Web API exchanges them. See "Services" in [docs/architecture.md]. *)
+    and the Web API exchanges them. See "Services" in
+    [site/src/content/docs/how-it-works/]. *)
 
 type t = Yojson.Safe.t
 

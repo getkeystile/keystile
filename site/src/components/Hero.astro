@@ -1,14 +1,16 @@
 ---
 // Starlight's Hero (components/Hero.astro in @astrojs/starlight), with the
-// install command under the buttons, as README.md has it, and the image as
-// wide as the text beside it, so that the Web UI can be read.
+// install commands under the buttons, and the image as wide as the text
+// beside it, so that the Web UI can be read.
 import { Image } from 'astro:assets';
 import { Code, LinkButton } from '@astrojs/starlight/components';
 
 const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, image, actions = [] } = data.hero || {};
-const install =
+const brew = 'brew install getkeystile/tap/keystile';
+const script =
   'curl -fsSL https://github.com/getkeystile/keystile/releases/latest/download/install.sh | sh';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const lightImage = image && 'light' in image ? image.light : undefined;
 const darkImage = image && 'dark' in image ? image.dark : image && 'file' in image ? image.file : undefined;
 const alt = image?.alt || '';
@@ -29,8 +31,11 @@ const alt = image?.alt || '';
         ))}
       </div>
     )}
-    <div class="install">
-      <Code code={install} lang="sh" frame="none" wrap />
+    <div class="sl-flex install">
+      <Code code={brew} lang="sh" frame="none" />
+      <p>Or with the install script:</p>
+      <div class="script"><Code code={script} lang="sh" frame="none" /></div>
+      <p>mise, single binaries, the container image and Nix are in <a href={`${base}/start/install/`}>Getting keystile</a>.</p>
     </div>
   </div>
   {darkImage && <Image src={darkImage} {alt} loading="eager" class:list={['shot', { 'light:sl-hidden': Boolean(lightImage) }]} />}
@@ -43,6 +48,12 @@ const alt = image?.alt || '';
     grid-template-columns: 100%;
     gap: 2rem;
     padding-bottom: 1rem;
+  }
+  /* min-width: 0 lets the long command scroll instead of widening the column. */
+  .stack,
+  .install,
+  .script {
+    min-width: 0;
   }
   .stack {
     flex-direction: column;
@@ -68,12 +79,21 @@ const alt = image?.alt || '';
     gap: 1rem 2rem;
     flex-wrap: wrap;
   }
+  .install {
+    flex-direction: column;
+    gap: 0.5rem;
+  }
   .install :global(.expressive-code) {
     margin: 0;
   }
-  /* The command is one long URL: fill each line rather than break it early. */
-  .install :global(.ec-line .code) {
-    word-break: break-all;
+  .install p {
+    margin: 0;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  /* The long command scrolls sideways rather than break inside a word. */
+  .script :global(pre) {
+    font-size: var(--sl-text-xs);
   }
   /* A screenshot, set apart from the page by a border only. */
   .shot {
@@ -84,7 +104,7 @@ const alt = image?.alt || '';
   }
   @media (min-width: 50rem) {
     .hero {
-      grid-template-columns: 5fr 4fr;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
       align-items: center;
       gap: 3rem;
       padding-block: clamp(2.5rem, calc(1rem + 6vmin), 6rem);

@@ -132,13 +132,13 @@ arm64 binary.
 Platforms without a binary.
 
   $ FAKE_OS=Darwin FAKE_ARCH=x86_64 install
-  keystile install: no keystile binary for macOS on Intel; use the container image (see https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#getting-keystile)
+  keystile install: no keystile binary for macOS on Intel; use the container image (see https://getkeystile.github.io/keystile/start/install/)
   [1]
   $ FAKE_OS=MINGW64_NT-10.0 FAKE_ARCH=x86_64 install
-  keystile install: no keystile binary for MINGW64_NT-10.0; see https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#getting-keystile
+  keystile install: no keystile binary for MINGW64_NT-10.0; see https://getkeystile.github.io/keystile/start/install/
   [1]
   $ FAKE_OS=Linux FAKE_ARCH=riscv64 install
-  keystile install: no keystile binary for riscv64; see https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#getting-keystile
+  keystile install: no keystile binary for riscv64; see https://getkeystile.github.io/keystile/start/install/
   [1]
 
 A directory that cannot be written is refused; sudo is not run.

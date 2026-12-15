@@ -16,7 +16,7 @@ message, hint}}` on standard output, never asks on the terminal, and uses the
 Web API's error codes where they fit. Exit codes are 0, 1 (a failure), 2 (the
 command line or a missing input); `keystile run` keeps its command's status
 and uses 125 to 127 for its own, as `env` does. The form is in
-[cli.md](../cli.md), with the rules for changing it.
+[the command line](https://getkeystile.github.io/keystile/reference/cli/), with the rules for changing it.
 
 ## Alternatives
 

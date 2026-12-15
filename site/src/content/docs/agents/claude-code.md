@@ -1,6 +1,5 @@
 ---
 title: Claude Code
-description: Running Claude Code behind keystile, with an API key or a subscription.
 ---
 
 keystile holds only an API key for Claude Code.
@@ -68,4 +67,3 @@ Claude Code reaches them directly, so the request log does not show them;
 its other requests still go through keystile. With a dummy API key, Claude
 Code reached `api.anthropic.com` this way; logging in with a subscription was
 not checked.
-

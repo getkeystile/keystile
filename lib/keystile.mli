@@ -3,7 +3,7 @@
     This library holds only the version and where its documents are. The parts
     of keystile are the libraries [keystile.core], [keystile.crypto],
     [keystile.store], [keystile.ca], [keystile.proxy], [keystile.web] and
-    [keystile.server]; see "Components" in [docs/architecture.md]. *)
+    [keystile.server]; see "Components" in [site/src/content/docs/how-it-works/components.md]. *)
 
 val version : string
 (** The version of keystile. *)

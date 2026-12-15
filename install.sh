@@ -36,12 +36,12 @@ main() {
   case $os in
     Darwin) os=darwin ;;
     Linux) os=linux ;;
-    *) fail "no keystile binary for $os; see https://github.com/$repo/blob/main/docs/deployment.md#getting-keystile" ;;
+    *) fail "no keystile binary for $os; see https://getkeystile.github.io/keystile/start/install/" ;;
   esac
   case $arch in
     x86_64 | amd64) arch=amd64 ;;
     arm64 | aarch64) arch=arm64 ;;
-    *) fail "no keystile binary for $arch; see https://github.com/$repo/blob/main/docs/deployment.md#getting-keystile" ;;
+    *) fail "no keystile binary for $arch; see https://getkeystile.github.io/keystile/start/install/" ;;
   esac
   # A shell under Rosetta says x86_64 on Apple silicon.
   if [ "$os/$arch" = darwin/amd64 ] \
@@ -49,7 +49,7 @@ main() {
     arch=arm64
   fi
   if [ "$os/$arch" = darwin/amd64 ]; then
-    fail "no keystile binary for macOS on Intel; use the container image (see https://github.com/$repo/blob/main/docs/deployment.md#getting-keystile)"
+    fail "no keystile binary for macOS on Intel; use the container image (see https://getkeystile.github.io/keystile/start/install/)"
   fi
 
   version=${KEYSTILE_VERSION:-}

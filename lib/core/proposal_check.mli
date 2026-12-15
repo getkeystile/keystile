@@ -1,5 +1,5 @@
 (** What a person must confirm before approving a proposed service: the checks
-    (a) to (e) of "Proposals" in [docs/architecture.md]. *)
+    (a) to (e) of "Proposals" in [site/src/content/docs/how-it-works/]. *)
 
 type warning =
   | New_host of { key : string; used_by : (string * string) list }

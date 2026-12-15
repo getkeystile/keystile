@@ -1,6 +1,6 @@
 (** The token endpoint of an OAuth credential: refreshing an access token with a
     refresh token (RFC 6749, section 6). See "OAuth credentials" in
-    [docs/architecture.md].
+    [site/src/content/docs/how-it-works/].
 
     Nothing that the endpoint answers is kept but the HTTP status, a known error
     code, and the tokens: an endpoint may echo a token in its error description,

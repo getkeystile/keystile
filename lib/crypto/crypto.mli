@@ -1,5 +1,5 @@
 (** Keys, encryption, tokens and password hashes. See "Encryption and keys" in
-    [docs/architecture.md].
+    [site/src/content/docs/how-it-works/].
 
     Secrets are OCaml strings. The garbage collector may copy them, so keystile
     cannot promise to wipe them from memory. *)

@@ -1,6 +1,6 @@
 # ADR 017: Put llms.txt at the root of the repository, not on the server
 
-- Status: Accepted
+- Status: Accepted; superseded in part by [035](035-publish-the-documents-as-a-starlight-site.md), which serves `llms-full.txt` on the site
 - Date: 2026-12-10
 
 ## Context

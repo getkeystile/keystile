@@ -1,6 +1,5 @@
 ---
 title: Getting started
-description: From a new server to an agent's first request through keystile.
 ---
 
 From a new server to an agent's first request through keystile: a vault with
@@ -25,11 +24,11 @@ access to the vault; then create a run token on the agent's page.
 A value entered in the Web UI stays out of the shell altogether.
 
 How the UI picks its language and theme is in
-[Web UI](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#web-ui). Users can also log in with
-[OpenID Connect](https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#log-in-with-an-openid-connect-provider).
-Who can do what is in [users and roles](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#users-and-roles),
+[Web UI](/keystile/how-it-works/web-ui/). Users can also log in with
+[OpenID Connect](/keystile/deploy/openid-connect/).
+Who can do what is in [users and roles](/keystile/how-it-works/authentication/#users-and-roles),
 and where changes are recorded in
-[record of changes](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#record-of-changes).
+[record of changes](/keystile/how-it-works/record-of-changes/).
 
 ## With the Web API
 
@@ -128,11 +127,11 @@ KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- curl https://api.github.com/user
 `keystile run` takes only a run token, since the command it runs can read
 whatever token it was given. To stop an agent, revoke its run token (on the
 agent's page, or `keystile run-token revoke`), which also revokes its
-sessions ([run tokens](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#run-tokens)). To tell one job's
+sessions ([run tokens](/keystile/how-it-works/authentication/#run-tokens)). To tell one job's
 requests from another's in the request log, give the session a label:
 `keystile run --label job-42 -- <cmd>`
-([sessions](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#sessions)).
-`keystile doctor` checks the setup from either side ([cli](https://github.com/getkeystile/keystile/blob/main/docs/cli.md#doctor)).
+([sessions](/keystile/how-it-works/authentication/#sessions)).
+`keystile doctor` checks the setup from either side ([cli](/keystile/reference/cli/#doctor)).
 
 ## OAuth credentials
 
@@ -152,9 +151,9 @@ curl -H "$AUTH" -X PUT -d @- $API/vaults/main/credentials/GOOGLE_TOKEN
 When you are done, `unset TOKEN AUTH REFRESH_TOKEN`, or close the shell.
 
 With `--public-url`, the Web UI can instead connect one through the
-provider's consent page ([deployment](https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#connect-oauth-credentials)).
+provider's consent page ([deployment](/keystile/deploy/oauth-credentials/)).
 How the refreshes work is in
-[OAuth credentials](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#oauth-credentials).
+[OAuth credentials](/keystile/how-it-works/oauth-credentials/).
 
 ## When a host is refused
 
@@ -162,5 +161,5 @@ An agent can propose the service it needs, with the credentials to create but
 never their values; a member of the vault enters the values and approves it
 on the vault's Proposals tab. In a vault that Terraform manages, turn
 proposals off with `proposals_enabled`. See
-[proposals](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#proposals), and what an agent sees in
-[agents](https://github.com/getkeystile/keystile/blob/main/docs/agents.md#when-keystile-refuses-a-request).
+[proposals](/keystile/how-it-works/proposals/), and what an agent sees in
+[agents](/keystile/agents/refused-requests/).

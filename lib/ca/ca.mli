@@ -1,6 +1,6 @@
 (** keystile's certificate authority: it signs a certificate for each host that
-    the proxy intercepts. See step 4 of "Proxy flow" in [docs/architecture.md].
-*)
+    the proxy intercepts. See step 4 of "Proxy flow" in
+    [site/src/content/docs/how-it-works/]. *)
 
 type t
 

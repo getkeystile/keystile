@@ -1,6 +1,7 @@
 ------------------------------ MODULE Keystile ------------------------------
 (***************************************************************************)
-(* The rules of keystile's proxy, as described in docs/architecture.md.    *)
+(* The rules of keystile's proxy, as described in How it works             *)
+(* (site/src/content/docs/how-it-works/).                                  *)
 (*                                                                         *)
 (* Users change vaults (credentials, services, the unmatched host         *)
 (* policy, which agents have access, members, sessions) while agents open *)

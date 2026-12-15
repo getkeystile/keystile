@@ -1,6 +1,5 @@
 ---
 title: Getting keystile
-description: The install script, Homebrew, mise, single binaries, Nix and the container image.
 ---
 
 - With the install script:
@@ -44,4 +43,3 @@ description: The install script, Homebrew, mise, single binaries, Nix and the co
   `keystile server` on `0.0.0.0:14321` and `0.0.0.0:14322`. Its provenance can be checked with
   `gh attestation verify oci://ghcr.io/getkeystile/keystile:<version> --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml`
   (or `oci://docker.io/getkeystile/keystile:<version>`).
-

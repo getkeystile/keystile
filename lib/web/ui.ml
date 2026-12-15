@@ -1,5 +1,5 @@
 (* The Web UI: HTML rendered on the server, with htmx for deletions and the
-   log. See "Web UI" in docs/architecture.md. *)
+   log. See "Web UI" in site/src/content/docs/how-it-works/. *)
 
 open Lwt.Syntax
 open Keystile_core
@@ -102,7 +102,7 @@ let set_session_cookie t req resp token =
 
 (* Language: a choice made in the menu, kept in a cookie, then the browser's
    Accept-Language, then English. The theme: a choice kept in a cookie, else
-   the OS's. See "Web UI" in docs/architecture.md. *)
+   the OS's. See "Web UI" in site/src/content/docs/how-it-works/. *)
 
 let lang_cookie = "keystile_lang"
 let theme_cookie = "keystile_theme"

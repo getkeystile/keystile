@@ -1,6 +1,5 @@
 ---
 title: Deploying keystile
-description: keystile server, its two listeners, and where it keeps its data.
 sidebar:
   label: Overview
 ---

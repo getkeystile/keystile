@@ -17,7 +17,7 @@ info:
 
     Each route takes an API token of a user with a role on the instance
     (`owner`, `member`, `no-access`) or on the vault in its path (`admin`,
-    `member`, `proxy`); see "Users and roles" in docs/architecture.md. A token
+    `member`, `proxy`); see "Users and roles" in site/src/content/docs/how-it-works/. A token
     whose user lacks the role gets 403 (`forbidden`). A vault that the user is
     not a member of is 404, as one that does not exist, except where owners
     are let in: they see every vault's name and members, delete any vault,

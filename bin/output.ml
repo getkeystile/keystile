@@ -1,6 +1,6 @@
 (* What a command prints when it ends: a line for people, or with --json one
    JSON object, {"ok": true, "data": ...} or {"ok": false, "error": ...}. The
-   form is a promise to scripts and agents; see docs/cli.md. *)
+   form is a promise to scripts and agents; see site/src/content/docs/reference/cli.md. *)
 
 type mode = { json : bool; no_input : bool }
 
@@ -12,7 +12,7 @@ type error = {
   exit : int;
 }
 
-(* Exit codes, as in docs/cli.md. *)
+(* Exit codes, as in site/src/content/docs/reference/cli.md. *)
 let exit_ok = 0
 let exit_failure = 1
 let exit_input = 2
@@ -32,7 +32,8 @@ let exits =
       info exit_ok ~doc:"on success.";
       info exit_failure
         ~doc:
-          "on a failure, such as an error from the Web API (see docs/cli.md).";
+          "on a failure, such as an error from the Web API (see \
+           site/src/content/docs/reference/cli.md).";
       info exit_input
         ~doc:"on an error on the command line, or an input that is missing.";
     ]

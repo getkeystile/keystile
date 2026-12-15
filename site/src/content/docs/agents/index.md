@@ -1,6 +1,5 @@
 ---
 title: Setting up agents
-description: The services, credentials and dummy values that an agent needs behind keystile.
 sidebar:
   label: Overview
 ---

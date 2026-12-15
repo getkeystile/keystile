@@ -460,7 +460,8 @@
         }
         # The container image, for Linux: the static keystile, the CA
         # certificates and the licenses, run as an unprivileged user with its
-        # data in /data. See docs/deployment.md and ADR 032.
+        # data in /data. See site/src/content/docs/deploy/containers.md
+        # and ADR 032.
         // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           container =
             let
@@ -615,6 +616,8 @@
             ];
           };
           tla = pkgs.mkShell { packages = [ pkgs.tlaplus ]; };
+          # The website in site/, with the same Node as the default shell.
+          site = pkgs.mkShell { packages = [ pkgs.nodejs ]; };
         }
       );
 

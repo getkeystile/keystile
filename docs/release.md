@@ -210,7 +210,7 @@ CI here runs `goreleaser check` and a snapshot build on each change, and checks
 that `docs/` is generated from the current schema.
 
 The first release, on the same day as keystile 0.1.0: the Terraform example
-in `docs/getting-started.md` works only once the provider is in the registries, and
+in Getting started (`site/src/content/docs/start/getting-started.md`) works only once the provider is in the registries, and
 registry.terraform.io publishes a provider only once it has a published
 GitHub release.
 

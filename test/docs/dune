@@ -8,5 +8,6 @@
   ../../terraform-provider-keystile/README.md
   (source_tree ../../docs)
   (source_tree ../../skills)
+  (source_tree ../../site/src/content/docs)
   (source_tree ../../spec))
  (libraries alcotest))

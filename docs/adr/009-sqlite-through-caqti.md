@@ -24,4 +24,4 @@ certificates, rate limits per instance).
 
 - Queries are strings checked only at run time; tests cover them.
 - The queries are SQL that both databases accept, so adding PostgreSQL is a matter of a second set of migrations and testing.
-- Backups: [deployment.md](../deployment.md#backups).
+- Backups: [Backups and upgrades](https://getkeystile.github.io/keystile/deploy/backups-and-upgrades/#backups).
