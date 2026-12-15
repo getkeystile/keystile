@@ -1,0 +1,18 @@
+# opam packages and the Nix flake are not covered by Dependabot; see
+# docs/dependencies.md for how to update them. The container image is built
+# with Nix (flake.nix), not from a Dockerfile.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Leave new releases a week to be found out if they are compromised.
+    cooldown:
+      default-days: 7
+  - package-ecosystem: gomod
+    directory: /terraform-provider-keystile
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

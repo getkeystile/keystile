@@ -1,0 +1,21 @@
+(library
+ (name keystile_server)
+ (public_name keystile.server)
+ (libraries
+  keystile.crypto
+  keystile.store
+  keystile.ca
+  keystile.proxy
+  keystile.web
+  keystile.oidc
+  uri
+  dream
+  dream.http
+  x509
+  ipaddr
+  lwt
+  lwt.unix
+  ptime
+  ptime.clock.os
+  logs
+  unix))

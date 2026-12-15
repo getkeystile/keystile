@@ -1,0 +1,13 @@
+; The database that the tests open (Test_db.with_store).
+
+(library
+ (name test_db)
+ (libraries
+  keystile.store
+  caqti
+  caqti-lwt
+  caqti-lwt.unix
+  uri
+  lwt
+  lwt.unix
+  unix))

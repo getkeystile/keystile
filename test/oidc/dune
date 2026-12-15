@@ -1,0 +1,21 @@
+(test
+ (name test_oidc)
+ (libraries
+  keystile.crypto
+  keystile.oidc
+  keystile.ca
+  fake_idp
+  tls
+  x509
+  mirage-crypto-pk
+  mirage-crypto-ec
+  digestif
+  base64
+  yojson
+  uri
+  alcotest
+  alcotest-lwt
+  lwt
+  lwt.unix
+  ptime
+  ptime.clock.os))

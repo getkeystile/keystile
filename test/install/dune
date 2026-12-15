@@ -1,0 +1,5 @@
+; install.sh, against a fake release: curl and uname are replaced, and gh is
+; left out of the PATH.
+
+(cram
+ (deps ../../install.sh))

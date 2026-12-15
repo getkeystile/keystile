@@ -1,0 +1,89 @@
+name: Homebrew
+
+# When a release is published: writes the formula from the release's
+# checksums.txt and pushes it to getkeystile/homebrew-tap, so that
+# `brew install getkeystile/tap/keystile` installs it. See docs/release.md.
+
+on:
+  release:
+    types:
+      - published
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tap:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Publishing an older release later must not take the tap back to it.
+      # By version, not by the release GitHub marks as the latest.
+      - name: Check that this is the newest release
+        id: newest
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          newest=$(gh release list --exclude-drafts --exclude-pre-releases \
+            --limit 1000 --json tagName -q '.[].tagName' | sort -V | tail -n 1)
+          if [ "$newest" = "$TAG" ]; then
+            echo "newest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$TAG is older than $newest: the tap is not changed"
+            echo "newest=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout code
+        if: steps.newest.outputs.newest == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write the formula
+        if: steps.newest.outputs.newest == 'true'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          case $TAG in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "not a version tag: $TAG" >&2; exit 1 ;;
+          esac
+          gh release download "$TAG" --pattern checksums.txt --dir release
+          sh scripts/homebrew-formula.sh "${TAG#v}" release/checksums.txt > keystile.rb
+
+      # A fine-grained token for getkeystile/homebrew-tap only, with
+      # Contents: Read and write.
+      - name: Checkout the tap
+        if: steps.newest.outputs.newest == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Push the formula
+        if: steps.newest.outputs.newest == 'true'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        working-directory: tap
+        run: |
+          mkdir -p Formula
+          cp ../keystile.rb Formula/keystile.rb
+          git add Formula/keystile.rb
+          if git diff --cached --quiet; then
+            echo "the formula is unchanged"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "keystile ${TAG#v}"
+          git push origin HEAD

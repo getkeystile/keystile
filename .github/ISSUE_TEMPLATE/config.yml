@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerabilities
+    url: https://github.com/getkeystile/keystile/security/advisories/new
+    about: Please report vulnerabilities privately, as SECURITY.md describes, rather than in an issue.
+  - name: Questions
+    url: https://github.com/getkeystile/keystile/discussions
+    about: Ask how to set up or use keystile in Discussions (Q&A).

@@ -1,0 +1,51 @@
+(library
+ (name keystile_web)
+ (public_name keystile.web)
+ (libraries
+  keystile.core
+  keystile.crypto
+  keystile.store
+  keystile.ca
+  keystile.oidc
+  keystile.oauth
+  keystile.catalog
+  dream
+  ipaddr
+  uri
+  lwt
+  lwt.unix
+  ptime
+  ptime.clock.os
+  yojson
+  base64
+  logs))
+
+; htmx (vendored), the style sheet, the script and the icons of the UI, in
+; assets/ and served from the binary, and the logo of the bar, inlined in
+; every page from docs/brand/logo.svg.
+
+(rule
+ (target assets.ml)
+ (deps
+  assets/htmx-2.0.11.min.js
+  assets/style.css
+  assets/ui.js
+  assets/favicon.svg
+  assets/apple-touch-icon.png
+  ../../docs/brand/logo.svg)
+ (action
+  (with-stdout-to
+   %{target}
+   (progn
+    (echo "let htmx_version = \"2.0.11\"\nlet htmx = {htmx|")
+    (cat assets/htmx-2.0.11.min.js)
+    (echo "|htmx}\nlet css = {css|")
+    (cat assets/style.css)
+    (echo "|css}\nlet js = {js|")
+    (cat assets/ui.js)
+    (echo "|js}\nlet favicon = {svg|")
+    (cat assets/favicon.svg)
+    (echo "|svg}\nlet logo = {svg|")
+    (cat ../../docs/brand/logo.svg)
+    (echo "|svg}\n")
+    (run embed/embed.exe apple_touch_icon assets/apple-touch-icon.png)))))

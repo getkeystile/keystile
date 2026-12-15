@@ -1,0 +1,19 @@
+; An OpenID Connect provider on a loopback port, for the tests: discovery,
+; keys, and a token endpoint that checks PKCE.
+
+(library
+ (name fake_idp)
+ (libraries
+  keystile.crypto
+  keystile.oidc
+  mirage-crypto-pk
+  base64
+  yojson
+  uri
+  tls
+  tls-lwt
+  lwt
+  lwt.unix
+  ptime
+  ptime.clock.os
+  unix))

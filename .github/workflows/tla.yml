@@ -1,0 +1,40 @@
+name: TLA+
+
+on:
+  pull_request:
+    paths:
+      - spec/**
+      - flake.nix
+      - flake.lock
+      - .github/workflows/tla.yml
+  push:
+    branches:
+      - main
+    paths:
+      - spec/**
+      - flake.nix
+      - flake.lock
+      - .github/workflows/tla.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Check the model with TLC
+        run: nix develop .#tla -c tlc -workers auto -metadir "$RUNNER_TEMP/tlc" -config spec/MC.cfg spec/MC.tla

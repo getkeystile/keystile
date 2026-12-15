@@ -1,0 +1,26 @@
+(cram
+ (deps %{bin:keystile}))
+
+(cram
+ (applies_to skills)
+ (deps ../../skills/keystile-agent/SKILL.md))
+
+(test
+ (name test_run)
+ (deps %{bin:keystile})
+ (action
+  (run %{test} %{bin:keystile}))
+ (libraries
+  alcotest
+  alcotest-lwt
+  lwt
+  lwt.unix
+  unix
+  yojson
+  base64
+  keystile.ca
+  ptime.clock.os
+  tls
+  tls-lwt
+  x509
+  ptime))

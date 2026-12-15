@@ -1,0 +1,212 @@
+(** The Web API: JSON under [/api/v1]. See "Web API" in [docs/architecture.md]
+    and [docs/openapi.yaml]. *)
+
+(** What a login with the OpenID Connect provider is for. *)
+type intent =
+  | Log_in  (** Logging in to the Web UI. *)
+  | Link of { user_id : string; link_url : string option }
+      (** Linking the identity to a user: from the user's account page, or with
+          a link URL (its ID). *)
+
+type oidc = {
+  client : intent Keystile_oidc.Oidc.t;
+  name : string;  (** The provider's name on the login page. *)
+}
+
+val oidc_flows :
+  ?max_flows:int ->
+  Keystile_store.Store.t ->
+  Keystile_crypto.Crypto.key ->
+  intent Keystile_oidc.Oidc.flows
+(** OpenID Connect logins that wait for the provider, in the database, so that
+    any server on it can finish them: sealed with the data key, under the hash
+    of the cookie's key. At most [max_flows] (20,000) wait at once. *)
+
+type t = {
+  store : Keystile_store.Store.t;
+  dek : Keystile_crypto.Crypto.key;
+  proxy : (string * int) option;
+      (** Where agents reach the proxy, for the proxy URL of new sessions. *)
+  scrypt : Keystile_crypto.Crypto.scrypt_params;
+      (** For password hashes and the master password. *)
+  now : unit -> Ptime.t;
+  limiter : Limiter.t;
+  secure_cookies : bool;
+      (** Mark the Web UI's cookie [Secure] even when keystile itself does not
+          serve TLS: a TLS reverse proxy is in front. *)
+  oidc : oidc option;  (** Logging in with an OpenID Connect provider. *)
+  password_login : bool;
+      (** Logging in with a password, in the Web UI and with HTTP Basic for
+          [POST /api/v1/tokens]. *)
+  max_sessions_per_agent : int;
+      (** How many active sessions one agent may have; one more is refused with
+          [409]. *)
+  oauth : Keystile_oauth.Oauth.http;
+      (** Reaches token endpoints, to refresh an OAuth credential when it is
+          set, and to exchange the code when it is connected. *)
+  connect_callback : Uri.t option;
+      (** [<public URL>/oauth/callback], where providers send the browser back
+          when an OAuth credential is connected; [None] turns connecting off. *)
+  api_url : string option;
+      (** Where agents and people reach the Web API and the Web UI, without a
+          trailing [/]: the links of proposals. *)
+}
+
+type oauth_input = {
+  token_url : string;
+  client_id : string;
+  token_auth : string option;  (** [none] when absent. *)
+  client_secret : string option;
+  scopes : string option;
+  refresh_token : string;
+}
+(** An OAuth credential as the owner gives it. Empty optional fields count as
+    absent. *)
+
+val set_oauth_credential :
+  t ->
+  vault:Keystile_store.Store.vault ->
+  key:string ->
+  oauth_input ->
+  ( unit,
+    [ `Invalid of string
+    | `Refresh of string
+    | `Store of Keystile_store.Store.error ] )
+  result
+  Lwt.t
+(** Checks the fields, refreshes the access token at the token endpoint with the
+    refresh token given, and stores the credential. [`Refresh] carries the code
+    of {!Keystile_oauth.Oauth.failure_code}. *)
+
+type connect_input = {
+  authorize_url : string;
+  connect_key : string;
+  connect_token_url : string;
+  connect_client_id : string;
+  connect_token_auth : string option;
+  connect_client_secret : string option;
+  connect_scopes : string option;
+}
+(** An OAuth credential to connect, as the owner gives it: as {!oauth_input},
+    with the provider's authorization URL instead of a refresh token. *)
+
+val connect_lifetime : int
+(** 10 minutes: how long a connection waits for the browser to come back. *)
+
+val connect_start :
+  t ->
+  user_id:string ->
+  vault:Keystile_store.Store.vault ->
+  connect_input ->
+  ( string * Uri.t,
+    [ `Invalid of string | `Store of Keystile_store.Store.error ] )
+  result
+  Lwt.t
+(** Checks the fields and keeps the connection in the database, sealed with the
+    data key under the hash of a new key. Gives that key, for the browser's
+    cookie, and the URL of the provider to send the browser to. *)
+
+type connect_error =
+  [ `No_flow  (** No key, or its connection expired or was used. *)
+  | `State  (** The state is missing or not the connection's. *)
+  | `Provider of string
+    (** The provider's [error], if one of RFC 6749's, else [other]. *)
+  | `Exchange of string
+    (** The token endpoint refused the code: a
+        {!Keystile_oauth.Oauth.failure_code}. *)
+  | `No_refresh_token  (** The token endpoint gave no refresh token. *)
+  | `Gone  (** The user or the vault was removed meanwhile. *)
+  | `Not_allowed  (** The user no longer has the member role on the vault. *)
+  | `Store of Keystile_store.Store.error ]
+
+val connect_finish :
+  t ->
+  flow:string option ->
+  (string * string) list ->
+  (string option * (string, connect_error) result) Lwt.t
+(** Takes the connection of the key [flow] from the browser's cookie, once,
+    checks the state of the callback's query, exchanges its code with the PKCE
+    verifier, and stores the credential, with its authorization URL. Gives the
+    vault's name when the connection was found, and the credential's key. *)
+
+val handler : t -> Dream.handler
+(** The routes of the API, [/healthz] included. *)
+
+val dream_routes : t -> Dream.route list
+(** The same routes, to combine with the Web UI. *)
+
+val json_not_found : Dream.response -> Dream.response Lwt.t
+(** Gives Dream's empty 404 the JSON form of an error. *)
+
+val user_actor :
+  ?auth_id:string ->
+  auth_kind:string ->
+  Keystile_store.Store.user ->
+  Keystile_store.Store.actor
+(** The user as the actor of the writes of a request. *)
+
+val password_user :
+  t ->
+  Dream.request ->
+  email:string ->
+  password:string ->
+  ( Keystile_store.Store.user,
+    [ `Too_many of string | `Store of Keystile_store.Store.error | `Wrong ] )
+  result
+  Lwt.t
+(** Checks a user's email and password, with the limits of {!Limiter} on failed
+    attempts. At most two checks run at once, each in a thread. An unknown email
+    takes as long as a wrong password. *)
+
+val new_link_url :
+  t ->
+  created_by:string option ->
+  Keystile_store.Store.user ->
+  ( string * Ptime.t,
+    [ `No_provider | `Store of Keystile_store.Store.error ] )
+  result
+  Lwt.t
+(** A one-time URL, valid for 24 hours, that links the identity of whoever opens
+    it to the user: [<public URL>/oidc/link#<code>], and when it expires. *)
+
+val routes : (string * string) list
+(** Every route as a method in upper case and a path with [{param}], as in
+    [docs/openapi.yaml]. *)
+
+(** Who may call a route. *)
+type auth =
+  | Public  (** Anyone, without a token. *)
+  | Session
+      (** Any user's API token, or a run token for its own agent, vault and
+          sessions. The handler checks the user's role on the vault. *)
+  | User_or_agent
+      (** Any user's API token, or an agent's session token. A run token gets
+          403. *)
+  | Agent
+      (** An agent's session token, for its own vault. A user's API token or a
+          run token gets 403. *)
+  | Instance of Keystile_core.Role.instance
+      (** An API token of a user with this role on the instance, or a higher
+          one. Others get 403, and a run token too. *)
+  | Vault of { role : Keystile_core.Role.vault; owners : bool }
+      (** An API token of a member of the vault in the path with this role or a
+          higher one, or with [owners], of any owner. A member with a lower role
+          gets 403; anyone else 404, as for a vault that does not exist. *)
+
+val route_auth : (string * string * auth) list
+(** The routes of {!routes}, with who may call them. *)
+
+(** {1 Sessions} *)
+
+val min_ttl : int
+(** 5 minutes. *)
+
+val max_ttl : int
+(** 7 days. *)
+
+val default_ttl : int
+(** 24 hours. *)
+
+val chars : string -> int
+(** The Unicode characters of UTF-8 text, for limits that a person reads
+    against. *)

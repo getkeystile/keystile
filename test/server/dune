@@ -1,0 +1,23 @@
+(test
+ (name test_server)
+ (libraries
+  keystile.crypto
+  keystile.store
+  keystile.server
+  keystile.web
+  keystile.oidc
+  keystile.ca
+  test_db
+  caqti
+  caqti-lwt
+  caqti-lwt.unix
+  uri
+  x509
+  base64
+  alcotest
+  alcotest-lwt
+  lwt
+  lwt.unix
+  ptime
+  ptime.clock.os
+  unix))

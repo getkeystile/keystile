@@ -1,0 +1,13 @@
+(library
+ (name keystile_oauth)
+ (public_name keystile.oauth)
+ (libraries
+  keystile.http_client
+  base64
+  digestif
+  yojson
+  uri
+  x509
+  ipaddr
+  lwt
+  lwt.unix))

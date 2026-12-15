@@ -1,0 +1,305 @@
+name: Release
+
+# On a tag vX.Y.Z: builds the static binaries for macOS arm64 and Linux
+# amd64 and arm64, and the container image of the Linux ones for amd64 and
+# arm64, with Nix. Each image job pushes its X.Y.Z-amd64 or X.Y.Z-arm64 to
+# ghcr.io once its image is tried; once all are built and tried, it makes the
+# X.Y.Z tag and attests its provenance, copies it to Docker Hub and attests
+# it there, and attests the binaries and puts them in a draft GitHub release. On pull
+# requests that touch the build, and when run by hand, it only builds and
+# tries them. See docs/release.md.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - lib/keystile.ml
+      - .github/workflows/release.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # The image holds the static binary, built here as in the binary job.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Build the image
+        run: nix build --print-build-logs --out-link image .#container
+
+      - name: Try the image
+        run: |
+          docker load < image
+          version=$(nix eval --raw .#default.version)
+          image="keystile:$version"
+          test "$(docker run --rm "$image" --version)" = "$version"
+          docker run --rm -e KEYSTILE_MASTER_PASSWORD="master password for CI" \
+            -e KEYSTILE_OWNER_PASSWORD="owner password for CI" \
+            -v keystile-data:/data "$image" init --email ci@example.com
+          docker run -d --name keystile -p 127.0.0.1:14321:14321 \
+            -e KEYSTILE_MASTER_PASSWORD="master password for CI" \
+            -v keystile-data:/data "$image"
+          for _ in $(seq 50); do
+            curl -sf http://127.0.0.1:14321/healthz > /dev/null && break
+            sleep 0.2
+          done
+          curl -sf http://127.0.0.1:14321/api/v1/ca.pem | grep -q 'BEGIN CERTIFICATE'
+          docker rm -f keystile
+          docker create --name licenses "$image"
+          docker cp -L licenses:/usr/share/doc/keystile/THIRD_PARTY_LICENSES - | tar -xO | grep -q '^GMP '
+          docker cp -L licenses:/usr/share/doc/keystile/CA_CERTIFICATES - | tar -xO | grep -q 'Mozilla Public License'
+          docker rm licenses
+
+      - name: Check that the tag is the version
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$TAG" = "v$(nix eval --raw .#default.version)"
+
+      - name: Push the image
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+          ARCH: ${{ matrix.arch }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ghcr.io/${{ github.repository_owner }}/keystile
+        run: |
+          nix shell --inputs-from . nixpkgs#skopeo -c skopeo copy \
+            --dest-creds "$REGISTRY_USER:$REGISTRY_TOKEN" \
+            docker-archive:image "docker://$REPOSITORY:${TAG#v}-$ARCH"
+
+  # After the binaries too, so that no multi-architecture tag is made for a
+  # release whose binaries failed.
+  manifest:
+    if: github.event_name == 'push'
+    needs: [image, binary]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Make the multi-architecture image
+        id: index
+        env:
+          TAG: ${{ github.ref_name }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ghcr.io/${{ github.repository_owner }}/keystile
+        run: |
+          version=${TAG#v}
+          crane() { nix shell --inputs-from . nixpkgs#crane -c crane "$@"; }
+          echo "$REGISTRY_TOKEN" | crane auth login ghcr.io -u "$REGISTRY_USER" --password-stdin
+          crane index append -t "$REPOSITORY:$version" \
+            -m "$REPOSITORY:$version-amd64" -m "$REPOSITORY:$version-arm64"
+          echo "digest=$(crane digest "$REPOSITORY:$version")" >> "$GITHUB_OUTPUT"
+          echo "name=$REPOSITORY" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the image's provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.index.outputs.name }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+
+  # The same image, by digest, on Docker Hub. The Docker Hub organization
+  # and its token are the owner's (docs/release.md).
+  docker-hub:
+    if: github.event_name == 'push'
+    needs: manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+      attestations: write
+    env:
+      SOURCE: ghcr.io/${{ github.repository_owner }}/keystile
+      REPOSITORY: index.docker.io/getkeystile/keystile
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Copy the image to Docker Hub
+        id: copy
+        env:
+          TAG: ${{ github.ref_name }}
+          DIGEST: ${{ needs.manifest.outputs.digest }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          version=${TAG#v}
+          crane() { nix shell --inputs-from . nixpkgs#crane -c crane "$@"; }
+          echo "$GHCR_TOKEN" | crane auth login ghcr.io -u "$GHCR_USER" --password-stdin
+          # Also where the attestation step finds the credentials.
+          echo "$DOCKERHUB_TOKEN" | crane auth login index.docker.io \
+            -u "$DOCKERHUB_USERNAME" --password-stdin
+          crane copy "$SOURCE@$DIGEST" "$REPOSITORY:$version"
+          test "$(crane digest "$REPOSITORY:$version")" = "$DIGEST"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the image's provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REPOSITORY }}
+          subject-digest: ${{ steps.copy.outputs.digest }}
+          push-to-registry: true
+
+  binary:
+    strategy:
+      matrix:
+        include:
+          - platform: darwin_arm64
+            runner: macos-15
+          - platform: linux_amd64
+            runner: ubuntu-latest
+          - platform: linux_arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Nothing of the static build is in cache.nixos.org on Linux: OCaml and
+    # every library are built here.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      # The build checks the version and that only system libraries (macOS)
+      # or none (Linux) are linked.
+      - name: Build the archive
+        run: nix build --print-build-logs --out-link archive .#archive
+
+      - name: Try the binary
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          version=$(nix eval --raw .#default.version)
+          mkdir try
+          tar -xzf "archive/keystile_${version}_${PLATFORM}.tar.gz" -C try
+          # Without Nix's variables and paths.
+          run() {
+            env -i PATH=/usr/bin:/bin HOME="$PWD/try" \
+              KEYSTILE_MASTER_PASSWORD="master password for CI" \
+              KEYSTILE_OWNER_PASSWORD="owner password for CI" \
+              try/keystile "$@"
+          }
+          test "$(run --version)" = "$version"
+          test -s try/LICENSE
+          grep -q '^GMP ' try/THIRD_PARTY_LICENSES
+          run init --email ci@example.com --data-dir try/data
+          run doctor --data-dir try/data
+
+      - name: Check that the tag is the version
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$TAG" = "v$(nix eval --raw .#default.version)"
+
+      - name: Keep the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.platform }}
+          path: archive/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # After the image too, on ghcr.io and Docker Hub: publishing the draft also
+  # updates Homebrew, so a release whose image failed is never made.
+  release:
+    if: github.event_name == 'push'
+    needs: [binary, docker-hub]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+
+      # The install script is served from the latest release:
+      # .../releases/latest/download/install.sh
+      - name: Add the install script
+        run: cp install.sh dist/install.sh
+
+      - name: Write the checksums
+        working-directory: dist
+        run: sha256sum keystile_*.tar.gz install.sh > checksums.txt
+
+      - name: Attest the files' provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+
+      # A draft: the owner writes the notes and publishes it.
+      - name: Make the draft release
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$TAG" --draft --verify-tag --title "$TAG" dist/*

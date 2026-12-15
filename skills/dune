@@ -1,0 +1,20 @@
+; The agent skills, served from the binary by keystile skills add. Each skill
+; is a directory with a SKILL.md, as https://agentskills.io describes, so
+; that `npx skills add` finds them here too.
+
+(library
+ (name keystile_skills)
+ (public_name keystile.skills))
+
+(rule
+ (target keystile_skills.ml)
+ (deps keystile-agent/SKILL.md keystile-setup/SKILL.md)
+ (action
+  (with-stdout-to
+   %{target}
+   (progn
+    (echo "let all = [\n(\"keystile-agent\", {skill|")
+    (cat keystile-agent/SKILL.md)
+    (echo "|skill});\n(\"keystile-setup\", {skill|")
+    (cat keystile-setup/SKILL.md)
+    (echo "|skill})]\n")))))

@@ -1,0 +1,33 @@
+(executable
+ (name main)
+ (public_name keystile)
+ (libraries
+  keystile
+  keystile.core
+  keystile.crypto
+  keystile.server
+  cohttp
+  cohttp-lwt-unix
+  uri
+  yojson
+  cmdliner
+  logs
+  logs.fmt
+  fmt.tty
+  lwt
+  lwt.unix
+  unix
+  tls
+  tls-lwt
+  x509
+  domain-name
+  ptime
+  ptime.clock.os
+  base64
+  keystile.web
+  keystile.oidc
+  keystile.store
+  keystile.skills
+  digestif
+  ca-certs
+  ipaddr))

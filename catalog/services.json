@@ -1,0 +1,111 @@
+[
+  {
+    "name": "anthropic",
+    "title": "Anthropic",
+    "docs_url": "https://platform.claude.com/docs/en/api/overview",
+    "host": "api.anthropic.com",
+    "auth": { "type": "api_key", "key": "ANTHROPIC_API_KEY", "header": "x-api-key" }
+  },
+  {
+    "name": "openai",
+    "title": "OpenAI",
+    "docs_url": "https://developers.openai.com/api/reference/overview",
+    "host": "api.openai.com",
+    "auth": { "type": "bearer", "token": "OPENAI_API_KEY" }
+  },
+  {
+    "name": "gemini",
+    "title": "Gemini API",
+    "docs_url": "https://ai.google.dev/gemini-api/docs/api-key",
+    "host": "generativelanguage.googleapis.com",
+    "auth": { "type": "api_key", "key": "GEMINI_API_KEY", "header": "x-goog-api-key" }
+  },
+  {
+    "name": "mistral",
+    "title": "Mistral AI",
+    "docs_url": "https://docs.mistral.ai/api/endpoint/chat",
+    "host": "api.mistral.ai",
+    "auth": { "type": "bearer", "token": "MISTRAL_API_KEY" }
+  },
+  {
+    "name": "openrouter",
+    "title": "OpenRouter",
+    "docs_url": "https://openrouter.ai/docs/api-reference/authentication",
+    "host": "openrouter.ai",
+    "path_prefix": "/api/",
+    "auth": { "type": "bearer", "token": "OPENROUTER_API_KEY" }
+  },
+  {
+    "name": "groq",
+    "title": "Groq",
+    "docs_url": "https://console.groq.com/docs/api-reference",
+    "host": "api.groq.com",
+    "auth": { "type": "bearer", "token": "GROQ_API_KEY" }
+  },
+  {
+    "name": "github",
+    "title": "GitHub",
+    "docs_url": "https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api",
+    "host": "api.github.com",
+    "auth": { "type": "bearer", "token": "GITHUB_TOKEN" }
+  },
+  {
+    "name": "gitlab",
+    "title": "GitLab.com",
+    "docs_url": "https://docs.gitlab.com/api/rest/authentication/",
+    "host": "gitlab.com",
+    "path_prefix": "/api/",
+    "auth": { "type": "api_key", "key": "GITLAB_TOKEN", "header": "PRIVATE-TOKEN" }
+  },
+  {
+    "name": "linear",
+    "title": "Linear",
+    "docs_url": "https://linear.app/developers/graphql",
+    "host": "api.linear.app",
+    "auth": { "type": "api_key", "key": "LINEAR_API_KEY", "header": "Authorization" }
+  },
+  {
+    "name": "notion",
+    "title": "Notion",
+    "docs_url": "https://developers.notion.com/reference/authentication",
+    "host": "api.notion.com",
+    "auth": { "type": "bearer", "token": "NOTION_TOKEN" }
+  },
+  {
+    "name": "slack",
+    "title": "Slack",
+    "docs_url": "https://docs.slack.dev/apis/web-api/",
+    "host": "slack.com",
+    "path_prefix": "/api/",
+    "auth": { "type": "bearer", "token": "SLACK_TOKEN" }
+  },
+  {
+    "name": "sentry",
+    "title": "Sentry",
+    "docs_url": "https://docs.sentry.io/api/auth/",
+    "host": "sentry.io",
+    "path_prefix": "/api/",
+    "auth": { "type": "bearer", "token": "SENTRY_AUTH_TOKEN" }
+  },
+  {
+    "name": "cloudflare",
+    "title": "Cloudflare",
+    "docs_url": "https://developers.cloudflare.com/fundamentals/api/how-to/make-api-calls/",
+    "host": "api.cloudflare.com",
+    "auth": { "type": "bearer", "token": "CLOUDFLARE_API_TOKEN" }
+  },
+  {
+    "name": "stripe",
+    "title": "Stripe",
+    "docs_url": "https://docs.stripe.com/api/authentication",
+    "host": "api.stripe.com",
+    "auth": { "type": "bearer", "token": "STRIPE_API_KEY" }
+  },
+  {
+    "name": "vercel",
+    "title": "Vercel",
+    "docs_url": "https://vercel.com/docs/rest-api",
+    "host": "api.vercel.com",
+    "auth": { "type": "bearer", "token": "VERCEL_TOKEN" }
+  }
+]

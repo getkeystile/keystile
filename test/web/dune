@@ -1,0 +1,35 @@
+(test
+ (name test_web)
+ (modules test_web)
+ (deps
+  (file %{project_root}/docs/openapi.yaml))
+ (libraries
+  keystile.core
+  keystile.crypto
+  keystile.store
+  test_db
+  keystile.ca
+  keystile.web
+  keystile.catalog
+  keystile.oidc
+  fake_idp
+  fake_token_endpoint
+  keystile.oauth
+  tls
+  x509
+  dream
+  ipaddr
+  base64
+  yojson
+  alcotest
+  alcotest-lwt
+  lwt
+  lwt.unix
+  ptime
+  ptime.clock.os
+  unix))
+
+(test
+ (name test_html)
+ (modules test_html)
+ (libraries keystile.web alcotest))

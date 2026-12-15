@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<!-- The README's header and the social preview, drawn from logo.svg.
+     Open with #<theme>[-sub], such as #light-sub, or #social, and
+     take a screenshot as README.md here says; the window sets the size. Only the subtitle uses a font:
+     Inter (SIL Open Font License), from Google Fonts. -->
+<html>
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500&display=block" rel="stylesheet">
+<style>
+  html, body { margin: 0; background: transparent; }
+  body { width: 100vw; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-family: Inter, sans-serif; color: #59636E; }
+  body.dark { color: #9198A1; }
+  body.social { background: #5A43DB; color: #DAD4FF; font-size: 200%; }
+  svg { height: 6em; width: auto; display: block; }
+  body.sub svg { height: 5.25em; }
+  .social svg { --accent-fill: #FFFFFF; --text: #FFFFFF; }
+  .sub-line { display: none; margin-top: 0.9em; font-weight: 500; font-size: 0.97em; letter-spacing: 0.24em; margin-right: -0.24em; line-height: 1; }
+  body.sub .sub-line { display: block; }
+</style>
+</head>
+<body>
+<div id="logo"></div>
+<div class="sub-line">CREDENTIAL PROXY FOR AI AGENTS</div>
+<script>
+  const [theme, sub] = location.hash.slice(1).split("-");
+  document.body.className = theme + (sub ? " sub" : "");
+  // XMLHttpRequest, not fetch: it reads file:// with --allow-file-access-from-files.
+  const req = new XMLHttpRequest();
+  req.open("GET", "logo.svg", false);
+  req.send();
+  document.getElementById("logo").innerHTML = req.responseText;
+  document.querySelector("svg").classList.add(theme === "dark" ? "dark" : "light");
+</script>
+</body>
+</html>

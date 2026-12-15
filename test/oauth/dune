@@ -1,0 +1,18 @@
+(test
+ (name test_oauth)
+ (libraries
+  keystile.crypto
+  keystile.ca
+  keystile.oauth
+  fake_token_endpoint
+  tls
+  x509
+  base64
+  fmt
+  uri
+  alcotest
+  alcotest-lwt
+  lwt
+  lwt.unix
+  ptime
+  ptime.clock.os))

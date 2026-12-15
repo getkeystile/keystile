@@ -1,0 +1,48 @@
+(** The HTTP client for keystile's own requests: to an OpenID Connect provider,
+    and to the token endpoint of an OAuth credential. HTTP/1.1 over ocaml-tls,
+    one connection per request. It does not read [HTTP_PROXY] and does not
+    follow redirects. *)
+
+exception Forbidden_address of string
+(** The host resolved only to addresses that [allow_address] refuses. *)
+
+val ca_authenticator : string -> (X509.Authenticator.t, string) result
+(** Trusts the certificates of a PEM file instead of the system's: for a
+    provider with a private CA. *)
+
+val form : (string * string) list -> string
+(** [application/x-www-form-urlencoded], keeping only the unreserved characters
+    of RFC 3986. *)
+
+val form_encode : string -> string
+(** One value of {!form}. *)
+
+type counter = { mutable read : int; mutable limit : int }
+(** Bytes read through {!limited}, and how many it may read. *)
+
+val limited : counter -> Lwt_io.input_channel -> Lwt_io.input_channel
+(** A channel that reads from another one, and fails once more than
+    [counter.limit] bytes were read: cohttp reads a status line and headers of
+    any length. Raising [counter.limit] lifts the limit, after the head, say. *)
+
+val max_head : int
+(** 16 KiB: room for a response's status line and headers. *)
+
+val request :
+  ?timeout:float ->
+  ?max_body:int ->
+  ?allow_address:(Ipaddr.t -> bool) ->
+  authenticator:X509.Authenticator.t ->
+  headers:(string * string) list ->
+  string ->
+  Uri.t ->
+  string option ->
+  (int * string) Lwt.t
+(** [request meth uri body] gives the status and the body of the response. A
+    body is sent as a form ({!form}). The host is connected to only at the
+    addresses that [allow_address] (all by default) allows, else
+    {!Forbidden_address}. HTTPS is checked with [authenticator] and the host's
+    name. It fails after [timeout] (10) seconds, and when the response body is
+    over [max_body] (1 MiB), or when the whole response is over
+    [max_body + max_head]. The URI's scheme is [http] or [https]: the caller
+    decides which it allows. *)

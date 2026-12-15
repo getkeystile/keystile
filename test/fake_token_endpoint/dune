@@ -1,0 +1,7 @@
+; An OAuth token endpoint on a loopback port, for the tests: it rotates
+; refresh tokens or not, takes an authorization code with PKCE, fails with a
+; status, echoes, or answers late.
+
+(library
+ (name fake_token_endpoint)
+ (libraries base64 digestif yojson uri tls tls-lwt lwt lwt.unix unix))

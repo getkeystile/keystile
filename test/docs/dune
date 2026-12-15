@@ -1,0 +1,12 @@
+(test
+ (name test_llms)
+ (deps
+  ../../llms.txt
+  ../../README.md
+  ../../CONTRIBUTING.md
+  ../../AGENTS.md
+  ../../terraform-provider-keystile/README.md
+  (source_tree ../../docs)
+  (source_tree ../../skills)
+  (source_tree ../../spec))
+ (libraries alcotest))

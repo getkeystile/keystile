@@ -1,0 +1,4 @@
+; scripts/homebrew-formula.sh, from a fake checksums.txt.
+
+(cram
+ (deps ../../scripts/homebrew-formula.sh))

@@ -1,0 +1,24 @@
+(library
+ (name keystile_oidc)
+ (public_name keystile.oidc)
+ (libraries
+  keystile.crypto
+  keystile.http_client
+  mirage-crypto-pk
+  mirage-crypto-ec
+  digestif
+  base64
+  yojson
+  uri
+  ptime
+  ptime.clock.os
+  lwt
+  lwt.unix
+  cohttp
+  cohttp-lwt-unix
+  tls
+  tls-lwt
+  x509
+  domain-name
+  ipaddr
+  unix))

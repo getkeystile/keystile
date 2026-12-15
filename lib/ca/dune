@@ -1,0 +1,13 @@
+(library
+ (name keystile_ca)
+ (public_name keystile.ca)
+ (libraries
+  keystile.core
+  keystile.crypto
+  keystile.store
+  x509
+  fmt
+  mirage-crypto-ec
+  ptime
+  ptime.clock.os
+  lwt))

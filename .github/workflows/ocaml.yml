@@ -1,0 +1,73 @@
+name: OCaml
+
+on:
+  pull_request:
+    paths:
+      - bin/**
+      - lib/**
+      - test/**
+      - dune-project
+      - keystile.opam
+      - .ocamlformat
+      - flake.nix
+      - flake.lock
+      - docs/openapi.yaml
+      - .github/workflows/ocaml.yml
+  push:
+    branches:
+      - main
+    paths:
+      - bin/**
+      - lib/**
+      - test/**
+      - dune-project
+      - keystile.opam
+      - .ocamlformat
+      - flake.nix
+      - flake.lock
+      - docs/openapi.yaml
+      - .github/workflows/ocaml.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      # Builds keystile, checks the format and runs the tests (see the
+      # checkPhase in flake.nix).
+      - run: nix build --print-build-logs
+
+      # The opam file is generated from dune-project.
+      - run: nix develop .#ocaml -c dune build keystile.opam
+
+      - run: git diff --exit-code
+
+  # The tests again, on PostgreSQL (checks.postgres in flake.nix).
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - run: nix build --print-build-logs .#checks.x86_64-linux.postgres

@@ -1,0 +1,19 @@
+(test
+ (name test_store)
+ (libraries
+  keystile.core
+  keystile.crypto
+  keystile.store
+  test_db
+  caqti
+  caqti-lwt
+  caqti-lwt.unix
+  caqti-driver-sqlite3
+  digestif
+  uri
+  alcotest
+  alcotest-lwt
+  lwt
+  lwt.unix
+  ptime
+  unix))

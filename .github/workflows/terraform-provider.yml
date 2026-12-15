@@ -1,0 +1,144 @@
+name: Terraform provider
+
+on:
+  pull_request:
+    paths:
+      - terraform-provider-keystile/**
+      # The acceptance tests run against the Web API.
+      - lib/web/**
+      - docs/openapi.yaml
+      - flake.nix
+      - flake.lock
+      - .github/workflows/terraform-provider.yml
+  push:
+    branches:
+      - main
+    paths:
+      - terraform-provider-keystile/**
+      # The acceptance tests run against the Web API.
+      - lib/web/**
+      - docs/openapi.yaml
+      - flake.nix
+      - flake.lock
+      - .github/workflows/terraform-provider.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: terraform-provider-keystile
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Cache Go modules and builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('flake.lock', 'terraform-provider-keystile/go.sum') }}
+          restore-keys: go-${{ runner.os }}-
+
+      - name: Check formatting
+        run: |
+          unformatted=$(nix develop .#go -c gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            nix develop .#go -c gofmt -d .
+            exit 1
+          fi
+
+      - run: nix develop .#go -c go mod tidy -diff
+
+      - run: nix develop .#go -c go vet ./...
+
+      - run: nix develop .#go -c go test ./...
+
+      - name: Check the registry docs are up to date
+        run: |
+          nix develop ..#tfacc -c ./scripts/docs.sh
+          git add --intent-to-add docs
+          git diff --exit-code -- docs
+
+      # The release runs in the provider's own repository (docs/release.md);
+      # here the configuration is only checked and built once.
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          install-only: true
+
+      - name: Check the release configuration
+        run: |
+          nix develop .#go -c goreleaser check
+          nix develop .#go -c goreleaser build --snapshot --clean --single-target
+
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Cache Go modules and builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('flake.lock', 'terraform-provider-keystile/go.sum') }}
+          restore-keys: go-${{ runner.os }}-
+
+      - name: Build keystile
+        run: nix build --print-build-logs --out-link keystile
+
+      - name: Start a keystile server
+        run: |
+          dir=$(mktemp -d)
+          echo "master password for CI" > "$dir/master"
+          echo "owner password for CI" > "$dir/owner"
+          ./keystile/bin/keystile init --data-dir "$dir/data" \
+            --master-password-file "$dir/master" --owner-password-file "$dir/owner" \
+            --email ci@example.com
+          ./keystile/bin/keystile server --data-dir "$dir/data" \
+            --master-password-file "$dir/master" --listen 127.0.0.1:14321 --no-proxy \
+            > "$dir/server.log" 2>&1 &
+          for _ in $(seq 50); do
+            curl -sf http://127.0.0.1:14321/healthz > /dev/null && break
+            sleep 0.2
+          done
+          token=$(curl -sf -u 'ci@example.com:owner password for CI' \
+            -H 'Content-Type: application/json' -d '{"name":"ci"}' \
+            http://127.0.0.1:14321/api/v1/tokens | jq -r .token)
+          echo "::add-mask::$token"
+          echo "KEYSTILE_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "KEYSTILE_ENDPOINT=http://127.0.0.1:14321" >> "$GITHUB_ENV"
+
+      - name: Acceptance tests
+        working-directory: terraform-provider-keystile
+        env:
+          TF_ACC: "1"
+          TF_ACC_PROVIDER_HOST: registry.opentofu.org
+        run: |
+          export TF_ACC_TERRAFORM_PATH=$(nix develop ..#tfacc -c sh -c 'command -v tofu')
+          nix develop ..#tfacc -c go test ./internal/provider -run TestAcc -count=1 -v

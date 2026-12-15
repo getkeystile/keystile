@@ -1,0 +1,28 @@
+(library
+ (name keystile_proxy)
+ (public_name keystile.proxy)
+ (libraries
+  keystile.core
+  keystile.crypto
+  keystile.store
+  keystile.ca
+  keystile.http_client
+  keystile.oauth
+  cohttp
+  cohttp-lwt-unix
+  http
+  tls
+  tls-lwt
+  x509
+  ca-certs
+  domain-name
+  ipaddr
+  ipaddr.unix
+  uri
+  yojson
+  lwt
+  lwt.unix
+  ptime
+  ptime.clock.os
+  logs
+  base64))

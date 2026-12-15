@@ -1,0 +1,2107 @@
+openapi: 3.1.0
+info:
+  title: keystile Web API
+  version: "1"
+  description: |
+    Manages vaults, credentials, services, agents and proxy sessions. See
+    "Web API" in docs/architecture.md. Every route of lib/web/api.ml is listed
+    here, and test/web checks that the two agree. The version above is the
+    API's (the 1 of /api/v1), not keystile's.
+
+    Errors are `{"error": "<code>", "message": "..."}`. Request bodies over
+    1 MiB are refused with 413 (`body_too_large`) before they are read, and a
+    key that a body does not list or lists twice, at any depth, with 422
+    (`invalid`). Lists
+    are `{"items": [...], "next_cursor": "..." | null}`, with `?limit=` (1 to
+    1000, 100 by default) and the opaque `?cursor=` of the previous page.
+
+    Each route takes an API token of a user with a role on the instance
+    (`owner`, `member`, `no-access`) or on the vault in its path (`admin`,
+    `member`, `proxy`); see "Users and roles" in docs/architecture.md. A token
+    whose user lacks the role gets 403 (`forbidden`). A vault that the user is
+    not a member of is 404, as one that does not exist, except where owners
+    are let in: they see every vault's name and members, delete any vault,
+    and add themselves to one.
+servers:
+  - url: http://127.0.0.1:14321
+security:
+  - apiToken: []
+paths:
+  /healthz:
+    get:
+      summary: Whether the database is reachable.
+      security: []
+      responses:
+        "200":
+          description: "`{\"status\": \"ok\"}`"
+        "503":
+          description: The database is unreachable.
+  /api/v1/ca.pem:
+    get:
+      summary: The CA certificate, in PEM.
+      security: []
+      responses:
+        "200":
+          description: The certificate.
+          content:
+            application/x-pem-file:
+              schema:
+                type: string
+  /api/v1/session:
+    get:
+      summary: The session of an agent, for its own session token.
+      description: |
+        The token goes in `Authorization: Bearer ks_sess_...` or in
+        `Proxy-Authorization`, as for the proxy.
+      security:
+        - sessionToken: []
+      responses:
+        "200":
+          description: The vault, its enabled services and the expiry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentSession"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/catalog:
+    get:
+      summary: The built-in service catalog.
+      description: |
+        Templates of services that put a static key in a fixed header, from
+        catalog/services.json, by name. A template without `title` and
+        `docs_url` is a body for `POST /api/v1/vaults/{vault}/services`; it
+        creates nothing by itself. Any user's API token or an agent's session
+        token reads it; a run token gets 403.
+      security:
+        - apiToken: []
+        - sessionToken: []
+      responses:
+        "200":
+          description: Every template, not paged.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CatalogEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/session/proposals:
+    post:
+      summary: Propose services and credentials for the session's vault.
+      description: |
+        For an agent's session token. A person approves or rejects it in the
+        Web UI, at `url`; nothing changes before. It expires after 24 hours,
+        or when the agent loses its access to the vault. A vault takes at most
+        20 pending proposals, and an agent may have at most 5.
+      security:
+        - sessionToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProposalInput"
+      responses:
+        "201":
+          description: The proposal, pending.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposal"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The vault does not take proposals, or the token is not a session token.
+        "409":
+          description: >-
+            Too many pending proposals, or a service has the rule of another
+            service of the vault.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/session/proposals/{id}:
+    get:
+      summary: A proposal of the session's agent on its vault.
+      security:
+        - sessionToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The proposal.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposal"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/users:
+    get:
+      summary: Users.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of users, by email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPage"
+    post:
+      summary: Create a user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+                  minLength: 12
+                instance_role:
+                  $ref: "#/components/schemas/InstanceRole"
+      responses:
+        "201":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: A user, with the identities linked to them.
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/User"
+                  - type: object
+                    properties:
+                      identities:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Identity"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      summary: Change a user's role on the instance.
+      description: The last owner cannot be given another role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [instance_role]
+              properties:
+                instance_role:
+                  $ref: "#/components/schemas/InstanceRole"
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: Delete a user. The last owner cannot be deleted.
+      responses:
+        "204":
+          description: Deleted.
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/users/{id}/identities/{identity}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: identity
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: >-
+        Unlink an identity at the OpenID Connect provider from a user. Ends the
+        user's UI sessions.
+      responses:
+        "204":
+          description: Unlinked.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/users/{id}/link-urls:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: A one-time URL that links an identity to the user, returned once.
+      description: |
+        Whoever opens the URL and logs in with the OpenID Connect provider is
+        linked to the user, and logged in. It works once, for 24 hours. The
+        code is after `#`, so that it stays out of request logs.
+      responses:
+        "201":
+          description: The URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+                  expires_at:
+                    $ref: "#/components/schemas/Time"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The server has no OpenID Connect provider.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/v1/me/identities:
+    get:
+      summary: >-
+        The caller's identities at the OpenID Connect provider. Linking needs a
+        browser: the account page, or a link URL.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of identities.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Identity"
+                  next_cursor:
+                    $ref: "#/components/schemas/NextCursor"
+  /api/v1/me/identities/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Unlink one of the caller's identities. Ends the caller's UI sessions.
+      responses:
+        "204":
+          description: Unlinked.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/me/password:
+    put:
+      summary: Change one's own password. Ends the user's UI sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChange"
+      responses:
+        "204":
+          description: Changed.
+        "403":
+          description: The current password is wrong.
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/tokens:
+    get:
+      summary: The caller's API tokens.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenPage"
+    post:
+      summary: Create an API token, returned once.
+      description: |
+        Takes an API token, or a user's email and password with HTTP Basic,
+        so that the first token can be made without the Web UI. Within 15
+        minutes, after 5 wrong passwords for an email from one address, 20 for
+        an email from any address, or 100 from one address, attempts are
+        refused with 429 until the window ends. When the server runs with
+        `--no-password-login`, HTTP Basic is refused with 403.
+      security:
+        - apiToken: []
+        - password: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                expires_in_seconds:
+                  type: integer
+      responses:
+        "201":
+          description: The token, with its value in `token`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Token"
+                  - type: object
+                    properties:
+                      token:
+                        type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: HTTP Basic while logging in with a password is turned off.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "429":
+          description: Too many wrong passwords.
+  /api/v1/tokens/{id}:
+    delete:
+      summary: Delete one of the caller's tokens.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/vaults:
+    get:
+      summary: Vaults, all for an owner, else those the user is a member of.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of vaults, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaultPage"
+    post:
+      summary: Create a vault.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  $ref: "#/components/schemas/Slug"
+                unmatched_host_policy:
+                  $ref: "#/components/schemas/Policy"
+                proposals_enabled:
+                  $ref: "#/components/schemas/ProposalsEnabled"
+      responses:
+        "201":
+          description: The vault.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Vault"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/vaults/{vault}:
+    parameters:
+      - $ref: "#/components/parameters/vault"
+    get:
+      summary: A vault. Its members, and any owner.
+      responses:
+        "200":
+          description: The vault.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Vault"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      summary: >-
+        Rename a vault, or change its policy or whether it takes proposals.
+        The vault's admins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name:
+                  $ref: "#/components/schemas/Slug"
+                unmatched_host_policy:
+                  $ref: "#/components/schemas/Policy"
+                proposals_enabled:
+                  $ref: "#/components/schemas/ProposalsEnabled"
+      responses:
+        "200":
+          description: The vault.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Vault"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: >-
+        Delete a vault, with its credentials, services and sessions. The
+        vault's admins, and any owner.
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/vaults/{vault}/credentials:
+    get:
+      summary: >-
+        The keys of a vault's credentials, never their values. The details of
+        an OAuth credential (`oauth`) are omitted for the proxy role.
+      parameters:
+        - $ref: "#/components/parameters/vault"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of credentials, by key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CredentialPage"
+  /api/v1/vaults/{vault}/credentials/{key}:
+    parameters:
+      - $ref: "#/components/parameters/vault"
+      - name: key
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/CredentialKey"
+    put:
+      summary: Set (create or replace) a credential, static or OAuth.
+      description: >-
+        Give `value` for a static credential, or `oauth` for an OAuth
+        credential. For `oauth`, keystile refreshes the access token at once
+        with the refresh token given, and refuses the credential with 422
+        (`oauth_refresh_failed`, with the HTTP status and the error code of
+        RFC 6749 only) when that fails. The refresh token is required each
+        time: none is kept from before.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                value:
+                  type: string
+                  writeOnly: true
+                oauth:
+                  $ref: "#/components/schemas/OAuthCredentialInput"
+              oneOf:
+                - required: [value]
+                - required: [oauth]
+      responses:
+        "204":
+          description: Set.
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: Delete a credential that no service uses.
+      responses:
+        "204":
+          description: Deleted.
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/vaults/{vault}/services:
+    parameters:
+      - $ref: "#/components/parameters/vault"
+    get:
+      summary: A vault's services.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of services, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServicePage"
+    post:
+      summary: Create a service. The credentials that it uses must exist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServiceInput"
+              unevaluatedProperties: false
+      responses:
+        "201":
+          description: The service.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Service"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/vaults/{vault}/services/{service}:
+    parameters:
+      - $ref: "#/components/parameters/vault"
+      - name: service
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Slug"
+    get:
+      summary: A service.
+      responses:
+        "200":
+          description: The service.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Service"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      summary: Replace a service; the name in the body may differ, to rename it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServiceInput"
+              unevaluatedProperties: false
+      responses:
+        "200":
+          description: The service.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Service"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: Delete a service.
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/vaults/{vault}/members:
+    get:
+      summary: The members of a vault, and their roles. Its members, and any owner.
+      parameters:
+        - $ref: "#/components/parameters/vault"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of members, by email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberPage"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/vaults/{vault}/members/{user}:
+    parameters:
+      - $ref: "#/components/parameters/vault"
+      - name: user
+        in: path
+        required: true
+        description: The user's ID or email.
+        schema:
+          type: string
+    get:
+      summary: A member of a vault. Its members, and any owner.
+      responses:
+        "200":
+          description: The member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      summary: >-
+        Add a user to a vault, or change the user's role there. The vault's
+        admins, and any owner: an owner adds itself to see inside a vault.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties:
+                role:
+                  $ref: "#/components/schemas/VaultRole"
+      responses:
+        "200":
+          description: The member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: >-
+        Remove a user from a vault. The sessions and run tokens that the user
+        made there are revoked. The vault's admins, and any owner.
+      responses:
+        "204":
+          description: Removed.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/vaults/{vault}/logs:
+    get:
+      summary: The request log of a vault, newest first.
+      parameters:
+        - $ref: "#/components/parameters/vault"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+        - name: service
+          in: query
+          schema:
+            type: string
+        - name: agent
+          in: query
+          schema:
+            type: string
+        - name: label
+          in: query
+          description: The label of the session that made the request.
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: integer
+        - name: since
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: A page of log rows.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogPage"
+        "400":
+          description: A filter is malformed.
+  /api/v1/vaults/{vault}/proposals:
+    get:
+      summary: >-
+        A vault's proposals, oldest first. The vault's members and admins;
+        approving and rejecting are in the Web UI only.
+      parameters:
+        - $ref: "#/components/parameters/vault"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, approved, rejected, expired]
+      responses:
+        "200":
+          description: A page of proposals.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalPage"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/vaults/{vault}/proposals/{id}:
+    get:
+      summary: A proposal. The vault's members and admins.
+      parameters:
+        - $ref: "#/components/parameters/vault"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The proposal.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposal"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/vaults/{vault}/audit:
+    get:
+      summary: >-
+        The record of the changes made in a vault, newest first. Needs the
+        admin role on the vault.
+      parameters:
+        - $ref: "#/components/parameters/vault"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+        - name: actor
+          in: query
+          description: A user's ID or email, or an agent's ID or name.
+          schema:
+            type: string
+        - name: action
+          in: query
+          description: Such as `vault.create` or `credential.set`.
+          schema:
+            type: string
+        - name: target
+          in: query
+          description: The ID or the name of what was changed.
+          schema:
+            type: string
+        - name: since
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/hide_refresh"
+      responses:
+        "200":
+          description: A page of records.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          description: A filter is malformed.
+  /api/v1/agents:
+    get:
+      summary: >-
+        The agents that the user manages: every agent for an owner, else those
+        whose vaults the user is all a member or an admin of.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of agents, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentPage"
+    post:
+      summary: Create an agent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  $ref: "#/components/schemas/Slug"
+                description:
+                  type: string
+      responses:
+        "201":
+          description: The agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Agent"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/agents/{agent}:
+    parameters:
+      - $ref: "#/components/parameters/agent"
+    get:
+      summary: >-
+        An agent. 403 for a member when the agent has access to a vault that
+        the member is not a member or an admin of; the same for PATCH and
+        DELETE.
+      responses:
+        "200":
+          description: The agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Agent"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      summary: Rename an agent or change its description.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name:
+                  $ref: "#/components/schemas/Slug"
+                description:
+                  type: string
+      responses:
+        "200":
+          description: The agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Agent"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: Delete an agent, with its access and sessions.
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/agents/{agent}/vaults:
+    get:
+      summary: The vaults an agent has access to, of those the user is a member of.
+      parameters:
+        - $ref: "#/components/parameters/agent"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of vaults.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaultPage"
+  /api/v1/agents/{agent}/vaults/{vault}:
+    parameters:
+      - $ref: "#/components/parameters/agent"
+      - $ref: "#/components/parameters/vault"
+    put:
+      summary: Give an agent access to a vault. The vault's members and admins.
+      responses:
+        "204":
+          description: Granted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      summary: Take an agent's access to a vault away. Its run tokens for the vault are deleted and its active sessions there revoked; giving the access back does not bring them back.
+      responses:
+        "204":
+          description: Revoked.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/sessions:
+    get:
+      summary: Active proxy sessions, on the vaults that the user is a member of.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+        - name: agent
+          in: query
+          schema:
+            type: string
+        - name: vault
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: A page of sessions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionPage"
+    post:
+      summary: Create a proxy session for an agent on a vault; the token is returned once.
+      description: |
+        With an API token, the user must be a member of the vault, with any
+        role. Also takes a run token, which creates sessions only for its own
+        agent and vault: `agent` and `vault` may then be left out, and naming
+        another agent or vault is refused with 403. Every other route refuses
+        a run token with 403.
+      security:
+        - apiToken: []
+        - runToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: "`agent` and `vault` are required with an API token."
+              properties:
+                agent:
+                  type: string
+                vault:
+                  type: string
+                ttl_seconds:
+                  type: integer
+                  minimum: 300
+                  maximum: 604800
+                  default: 86400
+                label:
+                  $ref: "#/components/schemas/SessionLabel"
+      responses:
+        "201":
+          description: The session, its token and the proxy URL to put in `HTTPS_PROXY`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Session"
+                  - type: object
+                    properties:
+                      token:
+                        type: string
+                      proxy_url:
+                        type: [string, "null"]
+                        description: "`null` when the proxy is off. Its host is the server's `--proxy-public-address`, or else the address the proxy listens on, with loopback for `0.0.0.0` and `::`."
+        "403":
+          description: >-
+            A run token for another agent or vault, or the user who made the
+            run token (or the caller) is not a member of the vault.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The agent has as many active sessions as the server allows (`--max-sessions-per-agent`, 10 by default).
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/sessions/{id}:
+    delete:
+      summary: Revoke a session. Open connections stop at their next request.
+      description: |
+        A run token revokes only the sessions that it created; any other
+        session is 404 to it. A user revokes the sessions of the vaults it is
+        a member or an admin of, and a proxy of a vault only those it made
+        (403 for the others); a session of another vault is 404.
+      security:
+        - apiToken: []
+        - runToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Revoked.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/run-tokens:
+    get:
+      summary: Run tokens, for keystile run, on the vaults that the user is a member of.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+        - name: agent
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: A page of run tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunTokenPage"
+    post:
+      summary: Create a run token for an agent on a vault, returned once.
+      description: |
+        A run token can only create sessions of its agent on its vault, and
+        revoke the sessions that it created. The agent must have access to the
+        vault, and the user must be a member of it, with any role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, agent, vault]
+              properties:
+                name:
+                  type: string
+                agent:
+                  type: string
+                vault:
+                  type: string
+                expires_in_seconds:
+                  type: integer
+      responses:
+        "201":
+          description: The run token, with its value in `token`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/RunToken"
+                  - type: object
+                    properties:
+                      token:
+                        type: string
+        "403":
+          description: The caller stopped being a member of the vault meanwhile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/run-tokens/{id}:
+    delete:
+      summary: >-
+        Delete a run token, and revoke the active sessions that it created. As
+        for sessions, a proxy of the vault deletes only its own.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/master-password:
+    put:
+      summary: Change the master password. Credentials are not re-encrypted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChange"
+      responses:
+        "204":
+          description: Changed.
+        "403":
+          description: The current master password is wrong.
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/settings:
+    get:
+      summary: Instance settings.
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+    patch:
+      summary: Change instance settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Settings"
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/audit:
+    get:
+      summary: >-
+        The record of every change made through the Web API and the Web UI,
+        newest first. Values of credentials, passwords and tokens are never in
+        it. Owners only. Of a vault the caller has not joined (and that still
+        exists), the rows about what is inside it (`service.*`,
+        `credential.*`, `agent.grant`, `agent.revoke`, `session.*`,
+        `run_token.*`, `proposal.*`) have a null `target.id`, `target.name`,
+        `proposal_id` and `changes`, and the `target` filter does not match
+        them.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+        - name: actor
+          in: query
+          description: A user's ID or email, or an agent's ID or name.
+          schema:
+            type: string
+        - name: action
+          in: query
+          description: Such as `vault.create` or `credential.set`.
+          schema:
+            type: string
+        - name: target
+          in: query
+          description: The ID or the name of what was changed.
+          schema:
+            type: string
+        - name: since
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/hide_refresh"
+      responses:
+        "200":
+          description: A page of records.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          description: A filter is malformed.
+components:
+  securitySchemes:
+    apiToken:
+      type: http
+      scheme: bearer
+      description: An API token, `ks_api_...`.
+    runToken:
+      type: http
+      scheme: bearer
+      description: A run token, `ks_run_...`, for keystile run.
+    sessionToken:
+      type: http
+      scheme: bearer
+      description: A proxy session token, `ks_sess_...`.
+    password:
+      type: http
+      scheme: basic
+      description: A user's email and password.
+  parameters:
+    limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
+    cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+    hide_refresh:
+      name: hide_refresh
+      in: query
+      description: >-
+        `true` leaves out the `credential.refresh` rows, written on every
+        automatic refresh of an OAuth credential. The
+        `credential.refresh_stop` rows stay. The Web UI leaves them out unless
+        asked.
+      schema:
+        type: boolean
+        default: false
+    vault:
+      name: vault
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Slug"
+    agent:
+      name: agent
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Slug"
+  responses:
+    Unauthorized:
+      description: No valid token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: >-
+        The token cannot do this: its user lacks the role on the instance or on
+        the vault, or it is a run token on another route.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: No such object.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: The name or rule is taken, or the object is still in use.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Invalid:
+      description: The input is not valid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+    Slug:
+      type: string
+      pattern: "^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+    CredentialKey:
+      type: string
+      pattern: "^[A-Z][A-Z0-9_]{0,127}$"
+    Policy:
+      type: string
+      enum: [deny, passthrough]
+      default: deny
+    Time:
+      type: string
+      format: date-time
+    NextCursor:
+      type: [string, "null"]
+    InstanceRole:
+      description: >-
+        The user's role on the instance. `owner`: users, settings, every
+        vault's name and members, every agent. `member`: also creates vaults
+        and agents, and manages the agents whose vaults it is a member or an
+        admin of. `no-access`: its own account. Everyone sees the vaults they
+        are members of. `POST /api/v1/users` without it gives `no-access`.
+      type: string
+      enum: [owner, member, no-access]
+      default: no-access
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        instance_role:
+          $ref: "#/components/schemas/InstanceRole"
+        created_at:
+          $ref: "#/components/schemas/Time"
+    UserPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    PasswordChange:
+      type: object
+      additionalProperties: false
+      required: [current, new]
+      properties:
+        current:
+          type: string
+        new:
+          type: string
+          minLength: 12
+    Token:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        created_at:
+          $ref: "#/components/schemas/Time"
+        last_used_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        expires_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+    Identity:
+      type: object
+      properties:
+        id:
+          type: string
+        issuer:
+          type: string
+        subject:
+          type: string
+        email:
+          type: [string, "null"]
+          description: As the provider gave it when the identity was linked.
+        created_at:
+          $ref: "#/components/schemas/Time"
+        last_login_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+    TokenPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Token"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    Vault:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          $ref: "#/components/schemas/Slug"
+        unmatched_host_policy:
+          $ref: "#/components/schemas/Policy"
+        proposals_enabled:
+          $ref: "#/components/schemas/ProposalsEnabled"
+        created_at:
+          $ref: "#/components/schemas/Time"
+        updated_at:
+          $ref: "#/components/schemas/Time"
+    ProposalsEnabled:
+      description: >-
+        Whether agents may send proposals to the vault. Turn it off for a
+        vault that Terraform manages: an approved proposal changes services
+        outside its state.
+      type: boolean
+      default: true
+    Slot:
+      description: >-
+        A credential that the person who approves enters. It never has a
+        value: a slot with `value` is refused with 422.
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,127}$"
+        description:
+          type: [string, "null"]
+          maxLength: 500
+        obtain_url:
+          description: Where to get the value. Shown as text, never as a link.
+          type: [string, "null"]
+          maxLength: 2000
+        obtain_instructions:
+          type: [string, "null"]
+          maxLength: 2000
+    ProposalInput:
+      type: object
+      additionalProperties: false
+      properties:
+        services:
+          description: >-
+            At most 10, each as `POST /api/v1/vaults/{vault}/services` takes
+            it, without `enabled`, `substitutions`, `substitution_headers` and
+            `substitution_query_params`, which a person sets (422); one with
+            the name of a service of the vault replaces it when approved, and
+            one with the rule of another service is refused (409). Each
+            credential they use is in the vault or a slot, and none is an OAuth
+            credential.
+          type: array
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/ServiceInput"
+        credentials:
+          type: array
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/Slot"
+        message:
+          description: For the person who decides; at most 2,000 characters.
+          type: [string, "null"]
+    Proposal:
+      type: object
+      properties:
+        id:
+          type: string
+        vault:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, rejected, expired]
+        agent:
+          type: string
+        session_label:
+          type: [string, "null"]
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceInput"
+        credentials:
+          type: array
+          items:
+            $ref: "#/components/schemas/Slot"
+        message:
+          type: [string, "null"]
+        created_at:
+          $ref: "#/components/schemas/Time"
+        expires_at:
+          $ref: "#/components/schemas/Time"
+        decided_by:
+          description: The email of who decided; not shown to the agent.
+          type: [string, "null"]
+        decided_at:
+          type: [string, "null"]
+          format: date-time
+        reason:
+          type: [string, "null"]
+        url:
+          description: The page in the Web UI where a member of the vault decides.
+          type: string
+    ProposalPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Proposal"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    VaultRole:
+      description: >-
+        A user's role on a vault. `proxy`: sees the vault's services,
+        credential keys, access and request log, and makes sessions and run
+        tokens for the agents that have access, revoking only its own.
+        `member`: also changes credentials, services and access, and revokes
+        anyone's sessions and run tokens there. `admin`: also the members, the
+        name and policy, and deleting the vault.
+      type: string
+      enum: [admin, member, proxy]
+    Member:
+      type: object
+      properties:
+        user_id:
+          type: string
+        email:
+          type: string
+        role:
+          $ref: "#/components/schemas/VaultRole"
+        created_at:
+          $ref: "#/components/schemas/Time"
+    MemberPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Member"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    VaultPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Vault"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    Credential:
+      type: object
+      properties:
+        key:
+          $ref: "#/components/schemas/CredentialKey"
+        type:
+          type: string
+          enum: [static, oauth]
+        oauth:
+          description: >-
+            For an OAuth credential, to a member of the vault or more. A
+            caller with the proxy role gets only the key and the type.
+          allOf:
+            - $ref: "#/components/schemas/OAuthCredential"
+        created_at:
+          $ref: "#/components/schemas/Time"
+        updated_at:
+          description: When the credential was last set. Refreshing an OAuth credential does not change it.
+          allOf:
+            - $ref: "#/components/schemas/Time"
+    OAuthCredentialInput:
+      type: object
+      additionalProperties: false
+      required: [token_url, client_id, refresh_token]
+      properties:
+        token_url:
+          type: string
+          format: uri
+          description: The token endpoint, over HTTPS.
+        client_id:
+          type: string
+        token_auth:
+          type: string
+          enum: [none, basic, post]
+          default: none
+          description: How the client authenticates at the token endpoint. `basic` and `post` need `client_secret`.
+        client_secret:
+          type: string
+          writeOnly: true
+        scopes:
+          type: string
+          description: Space-separated, sent as `scope` when refreshing.
+        refresh_token:
+          type: string
+          writeOnly: true
+    OAuthCredential:
+      type: object
+      description: An OAuth credential's client and the state of refreshing. Tokens and the client secret are never returned.
+      properties:
+        token_url:
+          type: string
+        client_id:
+          type: string
+        token_auth:
+          type: string
+          enum: [none, basic, post]
+        scopes:
+          type: [string, "null"]
+        expires_at:
+          description: When the access token expires, if the endpoint said.
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        last_refreshed_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        last_error:
+          type: [string, "null"]
+          description: The last failure, as `HTTP <status> <RFC 6749 error code or other>` or a word such as `timeout`.
+        last_error_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        stopped:
+          type: boolean
+          description: The endpoint rejected the refresh token; the proxy answers 502 for this credential until it is set again.
+    CredentialPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Credential"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    Auth:
+      description: How the service authenticates requests. Values are credential keys.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type, token]
+          properties:
+            type:
+              const: bearer
+            token:
+              $ref: "#/components/schemas/CredentialKey"
+        - type: object
+          additionalProperties: false
+          required: [type, username]
+          properties:
+            type:
+              const: basic
+            username:
+              $ref: "#/components/schemas/CredentialKey"
+            password:
+              $ref: "#/components/schemas/CredentialKey"
+        - type: object
+          additionalProperties: false
+          required: [type, key]
+          properties:
+            type:
+              const: api_key
+            key:
+              $ref: "#/components/schemas/CredentialKey"
+            header:
+              type: string
+              default: Authorization
+            prefix:
+              type: string
+              default: ""
+        - type: object
+          additionalProperties: false
+          required: [type, headers]
+          properties:
+            type:
+              const: headers
+            headers:
+              description: Header names to templates such as `token {{ KEY }}`.
+              type: object
+              additionalProperties:
+                type: string
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type:
+              const: none
+    Substitution:
+      type: object
+      additionalProperties: false
+      required: [key, placeholder]
+      properties:
+        key:
+          $ref: "#/components/schemas/CredentialKey"
+        placeholder:
+          type: string
+        in:
+          description: >-
+            Where to replace the placeholder. In headers and the query, only
+            in the names that the service lists in `substitution_headers` and
+            `substitution_query_params`, and a service whose lists name none
+            for a place in `in` is refused (422).
+          type: array
+          items:
+            type: string
+            enum: [header, query, body]
+          default: [header]
+    ServiceInput:
+      type: object
+      required: [name, host, auth]
+      properties:
+        name:
+          $ref: "#/components/schemas/Slug"
+        host:
+          description: A host name, or `*.` followed by a domain.
+          type: string
+        port:
+          type: [integer, "null"]
+        path_prefix:
+          type: [string, "null"]
+        auth:
+          $ref: "#/components/schemas/Auth"
+        substitutions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Substitution"
+        substitution_headers:
+          description: >-
+            Headers whose values substitutions may change, compared
+            case-insensitively, each listed once. A placeholder in another
+            header, in the path or in another query parameter is refused with
+            400 (`placeholder_not_allowed`). Name only headers that the
+            upstream does not show back in responses.
+          type: array
+          items:
+            type: string
+          default: []
+        substitution_query_params:
+          description: >-
+            Query parameters whose values substitutions may change, compared as
+            sent, case-sensitively. Names cannot contain `&;=#%+?`, spaces or
+            control characters.
+          type: array
+          items:
+            type: string
+          default: []
+        enabled:
+          type: boolean
+          default: true
+    Service:
+      allOf:
+        - $ref: "#/components/schemas/ServiceInput"
+        - type: object
+          properties:
+            id:
+              type: string
+            created_at:
+              $ref: "#/components/schemas/Time"
+            updated_at:
+              $ref: "#/components/schemas/Time"
+    CatalogEntry:
+      allOf:
+        - $ref: "#/components/schemas/ServiceInput"
+        - type: object
+          properties:
+            title:
+              type: string
+            docs_url:
+              description: The provider's document on authentication.
+              type: string
+    ServicePage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Service"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    LogEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        time:
+          $ref: "#/components/schemas/Time"
+        agent:
+          type: string
+        session_id:
+          type: [string, "null"]
+        session_label:
+          type: [string, "null"]
+        method:
+          type: string
+        scheme:
+          type: string
+          enum: [http, https]
+        host:
+          type: string
+        port:
+          type: integer
+        path:
+          description: As the agent sent it, without the query.
+          type: string
+        service:
+          type: [string, "null"]
+        decision:
+          type: string
+          enum: [injected, passthrough, denied, error]
+        credential_keys:
+          type: array
+          items:
+            type: string
+        status:
+          type: integer
+        upstream_status:
+          type: [integer, "null"]
+        error:
+          type: [string, "null"]
+        duration_ms:
+          type: integer
+        request_bytes:
+          type: integer
+        response_bytes:
+          type: integer
+    LogPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LogEntry"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    AuditEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        time:
+          type: string
+          format: date-time
+        actor:
+          type: object
+          properties:
+            kind:
+              type: string
+              enum: [user, agent, system]
+            id:
+              type: [string, "null"]
+            label:
+              description: The user's email, or the agent's name.
+              type: string
+        auth:
+          type: object
+          properties:
+            kind:
+              type: string
+              enum: [api_token, run_token, ui_session, password, oidc, system]
+            id:
+              description: The API token's or the run token's ID.
+              type: [string, "null"]
+        vault:
+          description: The vault it was in, kept after the vault is deleted.
+          type: [object, "null"]
+          properties:
+            id:
+              type: [string, "null"]
+            name:
+              type: [string, "null"]
+        action:
+          description: Such as `vault.create`, `vault.join`, `credential.set`.
+          type: string
+        target:
+          type: object
+          properties:
+            kind:
+              type: string
+            id:
+              type: [string, "null"]
+            name:
+              type: [string, "null"]
+        proposal_id:
+          description: >-
+            The proposal whose approval wrote the row. Null in a row of `GET
+            /api/v1/audit` about what is inside a vault the caller has not
+            joined.
+          type: [string, "null"]
+        changes:
+          description: >-
+            The fields that changed, as values or `{"from": ..., "to": ...}`,
+            from a list of fields for each kind of target. A credential has
+            `"value_set": true`, never its value. Null in a row of `GET
+            /api/v1/audit` about what is inside a vault the caller has not
+            joined.
+          type: [object, "null"]
+    AuditPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEvent"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    Agent:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          $ref: "#/components/schemas/Slug"
+        description:
+          type: string
+        created_at:
+          $ref: "#/components/schemas/Time"
+        updated_at:
+          $ref: "#/components/schemas/Time"
+    AgentPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Agent"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+        agent:
+          type: string
+        vault:
+          type: string
+        created_at:
+          $ref: "#/components/schemas/Time"
+        expires_at:
+          $ref: "#/components/schemas/Time"
+        label:
+          type: [string, "null"]
+    SessionLabel:
+      type: string
+      description: |
+        Set when the session is created, such as the ID of the job that runs
+        the agent; shown with the session and in the request log. Do not put
+        a secret in it.
+      pattern: "^[A-Za-z0-9._:/@=-]{1,64}$"
+    SessionPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Session"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    RunToken:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        agent:
+          type: string
+        vault:
+          type: string
+        created_at:
+          $ref: "#/components/schemas/Time"
+        last_used_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        expires_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+    RunTokenPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RunToken"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    AgentSession:
+      type: object
+      properties:
+        vault:
+          type: string
+        agent:
+          type: string
+        label:
+          type: [string, "null"]
+        unmatched_host_policy:
+          $ref: "#/components/schemas/Policy"
+        expires_at:
+          $ref: "#/components/schemas/Time"
+        services:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              host:
+                type: string
+              port:
+                type: [integer, "null"]
+              path_prefix:
+                type: [string, "null"]
+              credential_keys:
+                type: array
+                items:
+                  type: string
+        proposals_url:
+          description: >-
+            Set when the vault takes proposals, null otherwise. An absolute
+            URL built from --public-url, else the Web API's address; an agent
+            under keystile run proposes at
+            $KEYSTILE_ENDPOINT/api/v1/session/proposals.
+          type: [string, "null"]
+    Settings:
+      type: object
+      additionalProperties: false
+      properties:
+        log_retention_days:
+          type: integer
+          minimum: 0
+          default: 7
+        log_max_rows_per_vault:
+          description: 0 for no limit.
+          type: integer
+          minimum: 0
+          default: 10000
+        audit_retention_days:
+          description: How long the record of changes is kept.
+          type: integer
+          minimum: 30
+          maximum: 3650
+          default: 365

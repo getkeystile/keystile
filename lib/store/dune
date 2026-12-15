@@ -1,0 +1,20 @@
+(library
+ (name keystile_store)
+ (public_name keystile.store)
+ (libraries
+  keystile.core
+  keystile.crypto
+  caqti
+  caqti.classic
+  caqti-lwt
+  caqti-lwt.unix
+  caqti-driver-sqlite3
+  caqti-driver-postgresql
+  postgresql
+  lwt
+  lwt.unix
+  logs
+  ptime
+  ptime.clock.os
+  unix
+  yojson))

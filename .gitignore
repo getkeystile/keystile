@@ -1,0 +1,6 @@
+_build/
+_opam/
+*.install
+states/
+*_TTrace_*.tla
+*.bin

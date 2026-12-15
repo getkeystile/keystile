@@ -1,0 +1,15 @@
+(test
+ (name test_ca)
+ (libraries
+  keystile.ca
+  keystile.crypto
+  keystile.store
+  test_db
+  x509
+  ipaddr
+  domain-name
+  ptime
+  ptime.clock.os
+  alcotest
+  lwt
+  lwt.unix))

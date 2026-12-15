@@ -1,0 +1,28 @@
+(test
+ (name test_proxy)
+ (libraries
+  keystile.core
+  keystile.crypto
+  keystile.store
+  test_db
+  keystile.ca
+  keystile.proxy
+  keystile.oauth
+  fake_token_endpoint
+  cohttp
+  cohttp-lwt-unix
+  http
+  tls
+  tls-lwt
+  x509
+  domain-name
+  ipaddr
+  base64
+  yojson
+  alcotest
+  alcotest-lwt
+  lwt
+  lwt.unix
+  ptime
+  ptime.clock.os
+  unix))

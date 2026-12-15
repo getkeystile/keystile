@@ -1,0 +1,137 @@
+type rule = {
+  host : Host_pattern.t;
+  port : int option;
+  path_prefix : string option;
+}
+
+type t = {
+  name : string;
+  rule : rule;
+  auth : Auth.t;
+  substitutions : Substitution.t list;
+  substitution_headers : string list;
+  substitution_query_params : string list;
+  enabled : bool;
+}
+
+let ( let* ) = Result.bind
+
+(* RFC 9110 token characters. *)
+let is_tchar c =
+  (c >= 'A' && c <= 'Z')
+  || (c >= 'a' && c <= 'z')
+  || (c >= '0' && c <= '9')
+  || String.contains "!#$%&'*+-.^_`|~" c
+
+let rec no_duplicates ~what ~key = function
+  | [] -> Ok ()
+  | x :: rest ->
+      if List.exists (fun y -> key y = key x) rest then
+        Error (Printf.sprintf "%s %s is listed twice" what x)
+      else no_duplicates ~what ~key rest
+
+let rec all_ok f = function
+  | [] -> Ok ()
+  | x :: rest ->
+      let* () = f x in
+      all_ok f rest
+
+let validate_header_names names =
+  let* () =
+    all_ok
+      (fun n ->
+        if n = "" || not (String.for_all is_tchar n) then
+          Error (Printf.sprintf "%S is not a header name" n)
+        else Ok ())
+      names
+  in
+  no_duplicates ~what:"the header" ~key:String.lowercase_ascii names
+
+(* Characters that would end a parameter's name in a query, or that a server
+   would decode, are refused: names are compared as sent. *)
+let is_param_char c = c > ' ' && c < '\x7f' && not (String.contains "&;=#%+?" c)
+
+let validate_query_param_names names =
+  let* () =
+    all_ok
+      (fun n ->
+        if n = "" || not (String.for_all is_param_char n) then
+          Error (Printf.sprintf "%S is not a query parameter name" n)
+        else Ok ())
+      names
+  in
+  no_duplicates ~what:"the query parameter" ~key:Fun.id names
+
+let make ~name ~host ?port ?path_prefix ~auth ?(substitutions = [])
+    ?(substitution_headers = []) ?(substitution_query_params = [])
+    ?(enabled = true) () =
+  let* name = Name.validate_slug name in
+  let* host = Host_pattern.of_string host in
+  let* port =
+    match port with
+    | Some p when p < 1 || p > 65535 -> Error "port must be 1 to 65535"
+    | p -> Ok p
+  in
+  let* path_prefix =
+    match path_prefix with
+    | None -> Ok None
+    | Some p -> Result.map Option.some (Path.validate_prefix p)
+  in
+  let* auth = Auth.validate auth in
+  let* () = validate_header_names substitution_headers in
+  let* () = validate_query_param_names substitution_query_params in
+  let placeholders =
+    List.map (fun (s : Substitution.t) -> s.placeholder) substitutions
+  in
+  if
+    List.length (List.sort_uniq compare placeholders)
+    <> List.length placeholders
+  then Error "two substitutions have the same placeholder"
+  else
+    Ok
+      {
+        name;
+        rule = { host; port; path_prefix };
+        auth;
+        substitutions;
+        substitution_headers;
+        substitution_query_params;
+        enabled;
+      }
+
+let keys t =
+  List.fold_left
+    (fun acc k -> if List.mem k acc then acc else acc @ [ k ])
+    (Auth.keys t.auth)
+    (List.map (fun (s : Substitution.t) -> s.key) t.substitutions)
+
+let same_rule a b =
+  Host_pattern.equal a.rule.host b.rule.host
+  && a.rule.port = b.rule.port
+  && a.rule.path_prefix = b.rule.path_prefix
+
+type scheme = Http | Https
+type request = { scheme : scheme; host : string; port : int; path : string }
+
+(* Without a port, a service is for HTTPS on 443 only, so that a credential
+   never goes out in plain HTTP unless the owner sets the port. *)
+let matches_host t ~scheme ~host ~port =
+  Host_pattern.matches t.rule.host host
+  &&
+  match t.rule.port with
+  | None -> scheme = Https && port = 443
+  | Some p -> p = port
+
+let matches t (r : request) =
+  matches_host t ~scheme:r.scheme ~host:r.host ~port:r.port
+  &&
+  match t.rule.path_prefix with
+  | None -> true
+  | Some prefix -> Path.has_prefix ~prefix r.path
+
+let specificity t =
+  ( (if Host_pattern.is_exact t.rule.host then 1 else 0),
+    (if Option.is_some t.rule.port then 1 else 0),
+    Option.fold ~none:0 ~some:String.length t.rule.path_prefix )
+
+let compare_specificity a b = compare (specificity a) (specificity b)

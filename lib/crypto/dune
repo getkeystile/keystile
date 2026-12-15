@@ -1,0 +1,9 @@
+(library
+ (name keystile_crypto)
+ (public_name keystile.crypto)
+ (libraries
+  mirage-crypto
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  kdf.scrypt
+  digestif))

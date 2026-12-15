@@ -1,0 +1,28 @@
+# keystile
+
+> keystile is a credential-brokering proxy for AI agents, written in OCaml. The agent sends its HTTPS traffic through keystile's proxy with a short-lived session token; keystile intercepts TLS with its own CA, adds the credentials of the matching service upstream, refuses hosts that no service allows, and logs every request made with a valid session. The agent never holds a credential.
+
+The `keystile` command runs the server (`keystile server`), runs an agent with a session (`keystile run`), and checks a setup (`keystile doctor`); every command but `server` takes `--json`. Vaults, credentials, services and agents are managed in the Web UI, the Web API or Terraform.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/getkeystile/keystile/main/README.md): what keystile is, how it works, and where the documents are
+- [Getting started](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/getting-started.md): the API token, the first vault, service and agent, with the Web UI, the Web API or Terraform, and `keystile run`
+- [Setting up agents](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/agents.md): services, dummy values and allowed hosts for Claude Code, Codex, gh, git, npm and pip; what an agent sees when a host is refused
+- [The command line for scripts and agents](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/cli.md): the JSON form of `--json`, error codes, exit codes, and `keystile doctor`'s checks
+- [Deployment](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/deployment.md): running the server, the master password, the network, OpenID Connect, systemd, containers, backups and upgrades
+- [Architecture](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/architecture.md): how keystile works: the data model, services, the proxy flow, keys, authentication and the Web API
+- [Web API](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/openapi.yaml): OpenAPI 3.1, written by hand
+
+## Skills
+
+- [keystile-agent](https://raw.githubusercontent.com/getkeystile/keystile/main/skills/keystile-agent/SKILL.md): for an agent that runs behind keystile
+- [keystile-setup](https://raw.githubusercontent.com/getkeystile/keystile/main/skills/keystile-setup/SKILL.md): for an agent that helps a person set keystile up
+
+## Optional
+
+- [Decisions](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/adr/README.md): the architecture decision records, with why keystile is built this way
+- [Terraform provider](https://raw.githubusercontent.com/getkeystile/keystile/main/terraform-provider-keystile/README.md): managing vaults, credentials, services and agents with Terraform or OpenTofu
+- [Formal specification](https://raw.githubusercontent.com/getkeystile/keystile/main/spec/README.md): the TLA+ specification of the proxy's rules
+- [Releasing](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/release.md) and [dependencies](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/dependencies.md): for maintainers
+- [Contributing](https://raw.githubusercontent.com/getkeystile/keystile/main/CONTRIBUTING.md) and [agent instructions](https://raw.githubusercontent.com/getkeystile/keystile/main/AGENTS.md): for changes to keystile

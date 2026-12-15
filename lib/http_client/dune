@@ -1,0 +1,18 @@
+(library
+ (name keystile_http_client)
+ (public_name keystile.http_client)
+ (libraries
+  uri
+  ptime
+  ptime.clock.os
+  lwt
+  lwt.unix
+  cohttp
+  cohttp-lwt-unix
+  tls
+  tls-lwt
+  x509
+  domain-name
+  ipaddr
+  ipaddr.unix
+  unix))

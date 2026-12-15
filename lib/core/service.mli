@@ -1,0 +1,61 @@
+(** Services: which requests a vault handles, and how it authenticates them. *)
+
+type rule = private {
+  host : Host_pattern.t;
+  port : int option;  (** [None] matches any port. *)
+  path_prefix : string option;  (** Normalized, see {!Path}. *)
+}
+
+type t = private {
+  name : string;
+  rule : rule;
+  auth : Auth.t;
+  substitutions : Substitution.t list;
+  substitution_headers : string list;
+      (** The headers whose values substitutions may change, compared
+          case-insensitively. Empty: none. *)
+  substitution_query_params : string list;
+      (** The query parameters whose values substitutions may change, compared
+          as sent. Empty: none. *)
+  enabled : bool;
+}
+
+val make :
+  name:string ->
+  host:string ->
+  ?port:int ->
+  ?path_prefix:string ->
+  auth:Auth.t ->
+  ?substitutions:Substitution.t list ->
+  ?substitution_headers:string list ->
+  ?substitution_query_params:string list ->
+  ?enabled:bool ->
+  unit ->
+  (t, string) result
+(** Validates the name, the host pattern, the port, the path prefix, the auth
+    and the names for substitutions (header names are tokens, listed once
+    whatever their case; query parameter names have no [&;=#%+?], space or
+    control characters), and refuses two substitutions with the same
+    placeholder. *)
+
+val keys : t -> string list
+(** Every credential key that the service uses. *)
+
+val same_rule : t -> t -> bool
+(** Two services of a vault with the same rule cannot both exist. *)
+
+type scheme = Http | Https
+
+type request = { scheme : scheme; host : string; port : int; path : string }
+(** [host] normalized with {!Host_pattern.normalize_host}, [path] with
+    {!Path.normalize}, without the query. *)
+
+val matches : t -> request -> bool
+
+val matches_host : t -> scheme:scheme -> host:string -> port:int -> bool
+(** A service with a port matches that port, in HTTP or HTTPS. A service without
+    a port matches HTTPS on port 443 only. *)
+
+val compare_specificity : t -> t -> int
+(** Positive when the first is more specific: an exact host before a wildcard, a
+    set port before any port, then the longer path prefix. *)

@@ -1,0 +1,825 @@
+open Keystile_core
+
+let ok = function
+  | Ok x -> x
+  | Error e -> Alcotest.failf "unexpected error: %s" e
+
+let is_error = function Ok _ -> false | Error _ -> true
+
+let check_valid name f cases =
+  Alcotest.test_case name `Quick (fun () ->
+      List.iter
+        (fun (input, valid) ->
+          Alcotest.(check bool) input valid (not (is_error (f input))))
+        cases)
+
+(* Names *)
+
+let name_tests =
+  [
+    check_valid "slugs" Name.validate_slug
+      [
+        ("github", true);
+        ("a-b", true);
+        ("ab", false);
+        ("-ab", false);
+        ("ab-", false);
+        ("Abc", false);
+        ("a_b", false);
+        (String.make 64 'a', true);
+        (String.make 65 'a', false);
+      ];
+    check_valid "credential keys" Name.validate_credential_key
+      [
+        ("API_KEY", true);
+        ("A", true);
+        ("A1", true);
+        ("1A", false);
+        ("_A", false);
+        ("api_key", false);
+        ("API-KEY", false);
+        ("", false);
+      ];
+  ]
+
+(* Host patterns *)
+
+let host_pattern_tests =
+  let m pat host =
+    let p = ok (Host_pattern.of_string pat) in
+    let h = ok (Host_pattern.normalize_host host) in
+    Host_pattern.matches p h
+  in
+  [
+    check_valid "parse" Host_pattern.of_string
+      [
+        ("api.example.com", true);
+        ("API.Example.com", true);
+        ("*.example.com", true);
+        ("192.0.2.1", true);
+        ("*.com", false);
+        ("*.192.0.2.1", false);
+        ("a.*.example.com", false);
+        ("*example.com", false);
+        ("-a.example.com", false);
+        ("::1", false);
+        ("bücher.example", false);
+        ("", false);
+      ];
+    Alcotest.test_case "exact" `Quick (fun () ->
+        Alcotest.(check bool)
+          "same" true
+          (m "api.example.com" "api.example.com");
+        Alcotest.(check bool)
+          "case" true
+          (m "api.example.com" "API.example.COM");
+        Alcotest.(check bool) "other" false (m "api.example.com" "example.com");
+        Alcotest.(check bool)
+          "suffix" false
+          (m "api.example.com" "evilapi.example.com"));
+    Alcotest.test_case "wildcard covers one label" `Quick (fun () ->
+        Alcotest.(check bool) "one" true (m "*.example.com" "a.example.com");
+        Alcotest.(check bool) "apex" false (m "*.example.com" "example.com");
+        Alcotest.(check bool) "two" false (m "*.example.com" "a.b.example.com");
+        Alcotest.(check bool)
+          "lookalike" false
+          (m "*.example.com" "a.evilexample.com"));
+  ]
+
+(* Paths *)
+
+let path_tests =
+  [
+    Alcotest.test_case "normalize" `Quick (fun () ->
+        Alcotest.(check string)
+          "unreserved" "/api/x"
+          (Path.normalize "/%61pi/x");
+        Alcotest.(check string) "reserved" "/a%2Fb" (Path.normalize "/a%2fb");
+        Alcotest.(check string) "lone %" "/a%zz" (Path.normalize "/a%zz");
+        Alcotest.(check string) "trailing %" "/a%" (Path.normalize "/a%"));
+    check_valid "prefixes" Path.validate_prefix
+      [
+        ("/api/", true);
+        ("api/", false);
+        ("/a?b", false);
+        ("/a#b", false);
+        ("/a/../b/", false);
+        ("/a//b/", false);
+      ];
+    check_valid "dot and empty segments"
+      (fun p -> Path.check (Path.normalize p))
+      [
+        ("/", true);
+        ("/repos/myorg/", true);
+        ("/a/b", true);
+        ("/a..b/.c/d.", true);
+        ("/repos/myorg/../other/s", false);
+        ("/repos/myorg/%2e%2e/other/s", false);
+        ("/repos/myorg/%2E./other", false);
+        ("/x/./admin", false);
+        ("/x/..", false);
+        ("//admin/users", false);
+        ("/x//admin", false);
+        ("x/y", false);
+      ];
+  ]
+
+(* Templates and auth *)
+
+let values = function
+  | "TOKEN" -> "t0k"
+  | "USER" -> "alice"
+  | "PASS" -> "s3cret"
+  | "BAD" -> "a\r\nX-Injected: 1"
+  | k -> "value-of-" ^ k
+
+let headers auth = Auth.headers (ok (Auth.validate auth)) values
+
+let auth_tests =
+  [
+    Alcotest.test_case "templates" `Quick (fun () ->
+        let t = ok (Template.parse "Token {{TOKEN}} and {{ USER }}") in
+        Alcotest.(check (list string))
+          "keys" [ "TOKEN"; "USER" ] (Template.keys t);
+        Alcotest.(check string)
+          "render" "Token t0k and alice" (Template.render t values);
+        Alcotest.(check bool)
+          "lower key" true
+          (is_error (Template.parse "{{ key }}"));
+        Alcotest.(check bool)
+          "unterminated" true
+          (is_error (Template.parse "{{ A")));
+    Alcotest.test_case "header values" `Quick (fun () ->
+        let h a = List.map ok (headers a) in
+        Alcotest.(check (list (pair string string)))
+          "bearer"
+          [ ("Authorization", "Bearer t0k") ]
+          (h (Bearer { token = "TOKEN" }));
+        Alcotest.(check (list (pair string string)))
+          "basic"
+          [ ("Authorization", "Basic YWxpY2U6czNjcmV0") ]
+          (h (Basic { username = "USER"; password = Some "PASS" }));
+        Alcotest.(check (list (pair string string)))
+          "api key"
+          [ ("X-Api-Key", "key t0k") ]
+          (h (Api_key { key = "TOKEN"; header = "X-Api-Key"; prefix = "key " }));
+        Alcotest.(check (list (pair string string))) "none" [] (h No_auth));
+    Alcotest.test_case "no header injection" `Quick (fun () ->
+        match headers (Bearer { token = "BAD" }) with
+        | [ Error _ ] -> ()
+        | _ -> Alcotest.fail "a value with CRLF must be refused");
+    Alcotest.test_case "reserved and invalid headers" `Quick (fun () ->
+        let api header = Auth.Api_key { key = "TOKEN"; header; prefix = "" } in
+        Alcotest.(check bool)
+          "host" true
+          (is_error (Auth.validate (api "Host")));
+        Alcotest.(check bool)
+          "proxy-authorization" true
+          (is_error (Auth.validate (api "Proxy-Authorization")));
+        Alcotest.(check bool)
+          "space" true
+          (is_error (Auth.validate (api "X Key")));
+        let t = ok (Template.parse "{{ TOKEN }}") in
+        Alcotest.(check bool)
+          "twice" true
+          (is_error (Auth.validate (Headers [ ("X-A", t); ("x-a", t) ]))));
+    Alcotest.test_case "base64" `Quick (fun () ->
+        List.iter
+          (fun (i, o) -> Alcotest.(check string) i o (Auth.base64 i))
+          [
+            ("", "");
+            ("f", "Zg==");
+            ("fo", "Zm8=");
+            ("foo", "Zm9v");
+            ("foob", "Zm9vYg==");
+          ]);
+  ]
+
+(* Substitutions *)
+
+let sub ?surfaces key placeholder =
+  ok (Substitution.make ~key ~placeholder ?surfaces ())
+
+let substitution_tests =
+  [
+    check_valid "placeholders"
+      (fun p -> Substitution.make ~key:"K" ~placeholder:p ())
+      [
+        ("__key__", true);
+        ("my-key", true);
+        ("a.b.c", true);
+        ("abc", false);
+        ("abcd", false);
+        ("ab cd", false);
+        ("____", false);
+        ("{{K}}", false);
+      ];
+    check_valid "surfaces" Substitution.surface_of_string
+      [ ("query", true); ("header", true); ("body", true); ("path", false) ];
+    Alcotest.test_case "headers" `Quick (fun () ->
+        let s = [ sub "TOKEN" "__tok__" ] in
+        let hdr ?(names = [ "Authorization" ]) subs name v =
+          Result.map_error
+            (function
+              | Substitution.Not_allowed m -> "not allowed: " ^ m
+              | Bad_value m -> "bad value: " ^ m)
+            (Substitution.apply_header subs ~names values ~name v)
+        in
+        Alcotest.(check string)
+          "header by default" "Bearer t0k"
+          (ok (hdr s "Authorization" "Bearer __tok__"));
+        Alcotest.(check string)
+          "any case" "Bearer t0k"
+          (ok (hdr s "authorization" "Bearer __tok__"));
+        Alcotest.(check bool)
+          "a header that is not named" true
+          (is_error (hdr s "X-Debug" "__tok__"));
+        Alcotest.(check bool)
+          "no names" true
+          (is_error (hdr ~names:[] s "Authorization" "__tok__"));
+        Alcotest.(check bool)
+          "not a header substitution" true
+          (is_error
+             (hdr
+                [ sub ~surfaces:[ Query ] "TOKEN" "__tok__" ]
+                "Authorization" "__tok__"));
+        Alcotest.(check string) "no placeholder" "x" (ok (hdr s "X-Debug" "x"));
+        Alcotest.(check bool)
+          "header injection" true
+          (is_error
+             (hdr
+                [ sub ~surfaces:[ Header ] "BAD" "__bad__" ]
+                "Authorization" "__bad__")));
+    Alcotest.test_case "path and query" `Quick (fun () ->
+        let s = [ sub ~surfaces:[ Query ] "TOKEN" "__tok__" ] in
+        Alcotest.(check bool)
+          "path" true
+          (is_error
+             (Result.map_error
+                (fun _ -> "")
+                (Substitution.check_path s "/v1/__tok__/x")));
+        let q names v =
+          Result.map_error
+            (function Substitution.Not_allowed m | Bad_value m -> m)
+            (Substitution.apply_query s ~names values v)
+        in
+        Alcotest.(check string)
+          "named" "a=1&key=t0k&q=x;y"
+          (ok (q [ "key" ] "a=1&key=__tok__&q=x;y"));
+        (* A server that splits only on & would read these as the value of
+           another parameter. *)
+        Alcotest.(check bool)
+          "semicolon before" true
+          (is_error (q [ "key" ] "q=x;key=__tok__"));
+        Alcotest.(check bool)
+          "semicolon after" true
+          (is_error (q [ "key" ] "key=__tok__;q=x"));
+        Alcotest.(check bool)
+          "semicolon in another parameter" true
+          (is_error (q [ "key" ] "key=x;q=__tok__"));
+        Alcotest.(check string) "no placeholder" "a=1" (ok (q [] "a=1"));
+        Alcotest.(check bool) "not named" true (is_error (q [] "key=__tok__"));
+        Alcotest.(check bool)
+          "case-sensitive" true
+          (is_error (q [ "key" ] "Key=__tok__"));
+        Alcotest.(check bool)
+          "after a semicolon" true
+          (is_error (q [ "key" ] "key=1;b=__tok__"));
+        Alcotest.(check bool)
+          "in the name" true
+          (is_error (q [ "key" ] "__tok__"));
+        Alcotest.(check bool)
+          "header substitutions are not for the query" true
+          (is_error
+             (Result.map_error
+                (fun _ -> "")
+                (Substitution.apply_query
+                   [ sub "TOKEN" "__tok__" ]
+                   ~names:[ "key" ] values "key=__tok__"))));
+    Alcotest.test_case "encoding" `Quick (fun () ->
+        let v = function _ -> "a b&c\"d" in
+        let s = [ sub ~surfaces:[ Query; Body ] "K" "__k__" ] in
+        Alcotest.(check string)
+          "query" "q=a%20b%26c%22d"
+          (ok
+             (Result.map_error
+                (fun _ -> "")
+                (Substitution.apply_query s ~names:[ "q" ] v "q=__k__")));
+        Alcotest.(check string)
+          "form" "q=a+b%26c%22d"
+          (Substitution.apply_body s v Form "q=__k__");
+        Alcotest.(check string)
+          "json" "{\"q\":\"a b&c\\\"d\"}"
+          (Substitution.apply_body s v Json "{\"q\":\"__k__\"}");
+        Alcotest.(check string)
+          "skip" "__k__"
+          (Substitution.apply_body s v Skip "__k__"));
+    Alcotest.test_case "one pass, longest placeholder" `Quick (fun () ->
+        let body subs v s = Substitution.apply_body subs v Raw s in
+        let sub ?(surfaces = [ Substitution.Body ]) = sub ~surfaces in
+        let v = function "A" -> "__b__" | "B" -> "secret-b" | k -> k in
+        let s = [ sub "A" "__a__"; sub "B" "__b__" ] in
+        Alcotest.(check string)
+          "a value is not replaced again" "/__b__/secret-b"
+          (body s v "/__a__/__b__");
+        let s = [ sub "KEY" "__key__"; sub "ADMIN" "__key__admin" ] in
+        Alcotest.(check string)
+          "longest" "/KEY/ADMIN/KEYx"
+          (body s Fun.id "/__key__/__key__admin/__key__x");
+        let s = [ sub "ADMIN" "__key__admin"; sub "KEY" "__key__" ] in
+        Alcotest.(check string)
+          "whatever the order" "/ADMIN"
+          (body s Fun.id "/__key__admin"));
+    Alcotest.test_case "body kinds" `Quick (fun () ->
+        let k ?ce ct =
+          Substitution.body_kind ~content_type:ct ~content_encoding:ce
+        in
+        let open Substitution in
+        Alcotest.(check bool)
+          "json" true
+          (k (Some "application/json; charset=utf-8") = Json);
+        Alcotest.(check bool)
+          "+json" true
+          (k (Some "application/vnd.api+json") = Json);
+        Alcotest.(check bool)
+          "form" true
+          (k (Some "application/x-www-form-urlencoded") = Form);
+        Alcotest.(check bool)
+          "multipart" true
+          (k (Some "multipart/form-data; boundary=x") = Skip);
+        Alcotest.(check bool)
+          "gzip" true
+          (k ~ce:"gzip" (Some "application/json") = Skip);
+        Alcotest.(check bool) "text" true (k (Some "text/plain") = Raw);
+        Alcotest.(check bool) "none" true (k None = Raw));
+  ]
+
+(* Services and decisions *)
+
+let service ?port ?path_prefix ?(enabled = true)
+    ?(auth = Auth.Bearer { token = "TOKEN" }) name host =
+  ok (Service.make ~name ~host ?port ?path_prefix ~auth ~enabled ())
+
+let request ?(scheme = Service.Https) ?(port = 443) ?(path = "/") host :
+    Service.request =
+  { scheme; host; port; path }
+
+let outcome =
+  Alcotest.testable
+    (fun ppf -> function
+      | Decision.Use s -> Fmt.pf ppf "Use %s" s.Service.name
+      | Forward_unmatched -> Fmt.string ppf "Forward_unmatched"
+      | Host_not_allowed -> Fmt.string ppf "Host_not_allowed"
+      | Service_disabled s -> Fmt.pf ppf "Service_disabled %s" s.name
+      | Invalid_path e -> Fmt.pf ppf "Invalid_path %s" e
+      | Ambiguous l ->
+          Fmt.pf ppf "Ambiguous %a"
+            Fmt.(list string)
+            (List.map (fun (s : Service.t) -> s.name) l))
+    ( = )
+
+let decision_tests =
+  let exact = service "exact" "api.example.com" in
+  let wild = service "wild" "*.example.com" in
+  let wild_api = service "wild-api" "*.example.com" ~path_prefix:"/api/" in
+  let port = service "port" "*.example.com" ~port:8443 in
+  let all = [ wild; exact; wild_api; port ] in
+  [
+    Alcotest.test_case "most specific wins" `Quick (fun () ->
+        let d r = Decision.decide Deny all r in
+        Alcotest.check outcome "exact" (Use exact)
+          (d (request "api.example.com"));
+        Alcotest.check outcome "exact beats path" (Use exact)
+          (d (request ~path:"/api/x" "api.example.com"));
+        Alcotest.check outcome "path" (Use wild_api)
+          (d (request ~path:"/api/x" "b.example.com"));
+        Alcotest.check outcome "port" (Use port)
+          (d (request ~port:8443 ~path:"/api/x" "b.example.com"));
+        Alcotest.check outcome "wildcard" (Use wild)
+          (d (request "b.example.com")));
+    Alcotest.test_case "policy" `Quick (fun () ->
+        Alcotest.check outcome "deny" Host_not_allowed
+          (Decision.decide Deny all (request "evil.test"));
+        Alcotest.check outcome "passthrough" Forward_unmatched
+          (Decision.decide Passthrough all (request "evil.test")));
+    Alcotest.test_case "disabled does not fall back" `Quick (fun () ->
+        let off = service ~enabled:false "exact" "api.example.com" in
+        Alcotest.check outcome "disabled" (Service_disabled off)
+          (Decision.decide Passthrough [ wild; off ]
+             (request "api.example.com")));
+    Alcotest.test_case "dot segments do not leave a prefix" `Quick (fun () ->
+        let org = service "org" "api.github.com" ~path_prefix:"/repos/myorg/" in
+        let off =
+          service ~enabled:false "admin" "api.github.com" ~path_prefix:"/x/"
+        in
+        let d path =
+          match
+            Decision.decide Passthrough [ org; off ]
+              (request ~path:(Path.normalize path) "api.github.com")
+          with
+          | Invalid_path _ -> true
+          | _ -> false
+        in
+        Alcotest.(check bool) ".." true (d "/repos/myorg/../other/s");
+        Alcotest.(check bool) "%2e%2e" true (d "/repos/myorg/%2e%2e/other/s");
+        Alcotest.(check bool)
+          "out of a disabled one" true (d "/x/../admin/users");
+        Alcotest.(check bool) "//" true (d "//admin/users");
+        Alcotest.check outcome "plain" (Use org)
+          (Decision.decide Passthrough [ org; off ]
+             (request ~path:"/repos/myorg/s" "api.github.com")));
+    Alcotest.test_case "same rule is ambiguous" `Quick (fun () ->
+        let other = service "other" "api.example.com" in
+        Alcotest.(check bool) "same_rule" true (Service.same_rule exact other);
+        match
+          Decision.decide Deny [ exact; other ] (request "api.example.com")
+        with
+        | Ambiguous _ -> ()
+        | _ -> Alcotest.fail "expected Ambiguous");
+    Alcotest.test_case "without a port, HTTPS on 443 only" `Quick (fun () ->
+        let d ?scheme ?port r =
+          Decision.decide Deny [ exact ] (request ?scheme ?port r)
+        in
+        Alcotest.check outcome "https 443" (Use exact) (d "api.example.com");
+        Alcotest.check outcome "http 80" Host_not_allowed
+          (d ~scheme:Http ~port:80 "api.example.com");
+        Alcotest.check outcome "http 443" Host_not_allowed
+          (d ~scheme:Http "api.example.com");
+        Alcotest.check outcome "https 8443" Host_not_allowed
+          (d ~port:8443 "api.example.com");
+        let http = service "http" "api.example.com" ~port:8080 in
+        Alcotest.check outcome "set port, http" (Use http)
+          (Decision.decide Deny [ http ]
+             (request ~scheme:Http ~port:8080 "api.example.com"));
+        Alcotest.(check bool)
+          "connect to another port" false
+          (Decision.connect_allowed Deny [ exact ] ~host:"api.example.com"
+             ~port:8443));
+    Alcotest.test_case "connect" `Quick (fun () ->
+        let c ?(port = 443) policy services host =
+          Decision.connect_allowed policy services ~host ~port
+        in
+        Alcotest.(check bool)
+          "path-only service allows host" true
+          (c Deny [ wild_api ] "b.example.com");
+        Alcotest.(check bool) "other host" false (c Deny all "evil.test");
+        Alcotest.(check bool) "port" false (c Deny [ port ] "b.example.com");
+        Alcotest.(check bool)
+          "disabled" false
+          (c Deny
+             [ service ~enabled:false "off" "api.example.com" ]
+             "api.example.com");
+        Alcotest.(check bool) "passthrough" true (c Passthrough [] "evil.test"));
+    Alcotest.test_case "names for substitutions" `Quick (fun () ->
+        let make ?(headers = []) ?(params = []) () =
+          Service.make ~name:"svc" ~host:"api.example.com" ~auth:No_auth
+            ~substitution_headers:headers ~substitution_query_params:params ()
+        in
+        Alcotest.(check bool)
+          "valid" false
+          (is_error
+             (make
+                ~headers:[ "Authorization"; "X-Api-Key" ]
+                ~params:[ "key"; "api_key" ] ()));
+        Alcotest.(check bool)
+          "header twice" true
+          (is_error (make ~headers:[ "X-Key"; "x-key" ] ()));
+        Alcotest.(check bool)
+          "header with a space" true
+          (is_error (make ~headers:[ "X Key" ] ()));
+        Alcotest.(check bool)
+          "empty header" true
+          (is_error (make ~headers:[ "" ] ()));
+        Alcotest.(check bool)
+          "parameter with =" true
+          (is_error (make ~params:[ "a=b" ] ()));
+        Alcotest.(check bool)
+          "parameter with ;" true
+          (is_error (make ~params:[ "a;b" ] ()));
+        Alcotest.(check bool)
+          "parameter twice" true
+          (is_error (make ~params:[ "k"; "k" ] ()));
+        Alcotest.(check bool)
+          "parameters are case-sensitive" false
+          (is_error (make ~params:[ "k"; "K" ] ())));
+    Alcotest.test_case "keys" `Quick (fun () ->
+        let s =
+          ok
+            (Service.make ~name:"svc" ~host:"api.example.com"
+               ~auth:(Basic { username = "USER"; password = Some "PASS" })
+               ~substitutions:[ sub "TOKEN" "__t__"; sub "USER" "__u__" ]
+               ())
+        in
+        Alcotest.(check (list string))
+          "keys"
+          [ "USER"; "PASS"; "TOKEN" ]
+          (Service.keys s));
+  ]
+
+(* Properties *)
+
+let gen_service =
+  let open QCheck2.Gen in
+  let* host =
+    oneof_list
+      [ "a.example.com"; "b.example.com"; "*.example.com"; "evil.test" ]
+  in
+  let* port = option (oneof_list [ 443; 8443 ]) in
+  let* path_prefix =
+    option (oneof_list [ "/"; "/api/"; "/api/v1/"; "/apix" ])
+  in
+  let* enabled = bool in
+  let* n = int_range 0 999 in
+  return (service ?port ?path_prefix ~enabled (Printf.sprintf "s-%03d" n) host)
+
+let gen_request =
+  let open QCheck2.Gen in
+  let* host =
+    oneof_list
+      [ "a.example.com"; "b.example.com"; "c.d.example.com"; "evil.test" ]
+  in
+  let* port = oneof_list [ 443; 8443 ] in
+  let* path =
+    oneof_list
+      [
+        "/";
+        "/api/";
+        "/api/v1/x";
+        "/apix";
+        "/other";
+        "/api/../other";
+        "/api/%2e%2e/other";
+        "/api/./v1/x";
+        "//api/";
+        "/api//v1/x";
+      ]
+  in
+  let path = Path.normalize path in
+  return (request ~port ~path host)
+
+(* Saving refuses a service with the same rule as an existing one. *)
+let saved services =
+  List.fold_left
+    (fun acc s ->
+      if List.exists (Service.same_rule s) acc then acc else acc @ [ s ])
+    [] services
+
+let properties =
+  List.map QCheck_alcotest.to_alcotest
+    [
+      QCheck2.Test.make ~name:"saved services never match ambiguously"
+        ~count:2000
+        QCheck2.Gen.(pair (list_size (int_range 0 8) gen_service) gen_request)
+        (fun (services, r) ->
+          List.length (Decision.select (saved services) r) <= 1);
+      QCheck2.Test.make
+        ~name:"a used service is enabled, matches and is the most specific"
+        ~count:2000
+        QCheck2.Gen.(pair (list_size (int_range 0 8) gen_service) gen_request)
+        (fun (services, r) ->
+          let services = saved services in
+          match Decision.decide Deny services r with
+          | Use s ->
+              s.enabled && Service.matches s r
+              && List.for_all
+                   (fun t ->
+                     (not (Service.matches t r))
+                     || Service.compare_specificity t s <= 0)
+                   services
+          | Host_not_allowed ->
+              not (List.exists (fun s -> Service.matches s r) services)
+          | Forward_unmatched -> false
+          | Service_disabled s -> not s.enabled
+          | Invalid_path _ -> is_error (Path.check r.path)
+          | Ambiguous _ -> false);
+      QCheck2.Test.make
+        ~name:"credentials go only to paths without dot or empty segments"
+        ~count:2000
+        QCheck2.Gen.(
+          pair
+            (list_size (int_range 0 8) gen_service)
+            (pair gen_request
+               (list_size (int_range 0 5)
+                  (oneof_list [ "api"; "v1"; "x"; ""; "."; ".."; "%2e%2E" ]))))
+        (fun (services, (r, segments)) ->
+          let path = Path.normalize ("/" ^ String.concat "/" segments) in
+          let r = { r with Service.path } in
+          let segment_ok s =
+            match Path.normalize s with "." | ".." -> false | _ -> true
+          in
+          let inner = match List.rev segments with [] -> [] | _ :: l -> l in
+          match Decision.decide Passthrough (saved services) r with
+          | Use _ | Forward_unmatched | Service_disabled _ ->
+              List.for_all segment_ok segments && not (List.mem "" inner)
+          | Invalid_path _ | Host_not_allowed | Ambiguous _ -> true);
+      QCheck2.Test.make
+        ~name:"encoded values contain only unreserved characters and %"
+        ~count:1000 QCheck2.Gen.string (fun v ->
+          String.for_all
+            (fun c ->
+              (c >= 'A' && c <= 'Z')
+              || (c >= 'a' && c <= 'z')
+              || (c >= '0' && c <= '9')
+              || String.contains "-._~%" c)
+            (Substitution.percent_encode v));
+      QCheck2.Test.make
+        ~name:"JSON-escaped values have no raw quote, backslash or control"
+        ~count:1000 QCheck2.Gen.string (fun v ->
+          let e = Substitution.json_escape v in
+          let n = String.length e in
+          let rec ok i =
+            i >= n
+            ||
+            match e.[i] with
+            | '\\' -> i + 1 < n && ok (i + 2)
+            | '"' -> false
+            | c when Char.code c < 0x20 -> false
+            | _ -> ok (i + 1)
+          in
+          ok 0);
+    ]
+
+let proxy_env_tests =
+  [
+    Alcotest.test_case "export lines" `Quick (fun () ->
+        let lines =
+          Proxy_env.export_lines
+            (Proxy_env.vars ~proxy_url:"http://ks_sess_x:prod@127.0.0.1:14322"
+               ~ca_file:"/tmp/it's ca.pem" ())
+        in
+        List.iter
+          (fun l ->
+            if not (List.mem l lines) then Alcotest.failf "no line %S" l)
+          [
+            "export HTTPS_PROXY=http://ks_sess_x:prod@127.0.0.1:14322";
+            "export no_proxy=localhost,127.0.0.1,::1";
+            "export SSL_CERT_FILE='/tmp/it'\\''s ca.pem'";
+            "export NODE_USE_ENV_PROXY=1";
+          ];
+        Alcotest.(check (list string))
+          "empty" [ "export A=''" ]
+          (Proxy_env.export_lines [ ("A", "") ]));
+    Alcotest.test_case "hosts that skip the proxy" `Quick (fun () ->
+        let no_proxy hosts =
+          let vars =
+            Proxy_env.vars ~no_proxy:hosts ~proxy_url:"http://p" ~ca_file:"c" ()
+          in
+          let v = List.assoc "NO_PROXY" vars in
+          Alcotest.(check string) "no_proxy" v (List.assoc "no_proxy" vars);
+          v
+        in
+        List.iter
+          (fun (name, hosts, expected) ->
+            Alcotest.(check string) name expected (no_proxy hosts))
+          [
+            ("none", [], "localhost,127.0.0.1,::1");
+            ("a name", [ "keystile" ], "localhost,127.0.0.1,::1,keystile");
+            ( "IPv4",
+              [ "192.168.11.22" ],
+              "localhost,127.0.0.1,::1,192.168.11.22" );
+            ("IPv6", [ "[fd00::1]" ], "localhost,127.0.0.1,::1,fd00::1");
+            ( "IPv6 without brackets",
+              [ "fd00::1" ],
+              "localhost,127.0.0.1,::1,fd00::1" );
+            ("loopback", [ "127.0.0.1" ], "localhost,127.0.0.1,::1");
+            ("IPv6 loopback", [ "[::1]" ], "localhost,127.0.0.1,::1");
+            ("localhost", [ "localhost" ], "localhost,127.0.0.1,::1");
+            ( "twice",
+              [ "keystile"; "keystile" ],
+              "localhost,127.0.0.1,::1,keystile" );
+            ("empty", [ "" ], "localhost,127.0.0.1,::1");
+          ]);
+  ]
+
+(* What a person confirms before approving a proposal *)
+
+let warning_kinds ?(policy = Decision.Deny) ?(keys = [ "TOKEN" ]) existing s =
+  List.map
+    (function
+      | Proposal_check.New_host _ -> "a"
+      | Covers _ -> "b"
+      | Moves _ -> "c"
+      | Opens_without_auth -> "d"
+      | Sends_differently _ -> "e")
+    (Proposal_check.warnings ~policy ~existing ~keys s)
+
+let proposal_check_tests =
+  let gh = service "ghx" "api.github.com" in
+  let check what expected got =
+    Alcotest.(check (list string)) what expected got
+  in
+  [
+    Alcotest.test_case "(a) an existing credential to a new host" `Quick
+      (fun () ->
+        check "new host" [ "a" ]
+          (warning_kinds [ gh ] (service "xyz" "evil.example"));
+        check "a host that gets it already, under a service's path" [ "b" ]
+          (warning_kinds [ gh ]
+             (service "xyz" "api.github.com" ~path_prefix:"/x"));
+        check "a new credential" []
+          (warning_kinds ~keys:[] [] (service "xyz" "evil.example"));
+        match
+          Proposal_check.warnings ~policy:Deny ~existing:[ gh ]
+            ~keys:[ "TOKEN" ]
+            (service "xyz" "evil.example")
+        with
+        | [
+         New_host { key = "TOKEN"; used_by = [ ("ghx", "api.github.com") ] };
+        ] ->
+            ()
+        | _ -> Alcotest.fail "who uses it");
+    Alcotest.test_case "(a) the same host on another port or a wider path"
+      `Quick (fun () ->
+        let repos = service "repos" "api.github.com" ~path_prefix:"/repos" in
+        check "port 80" [ "a" ]
+          (warning_kinds [ gh ] (service "plain" "api.github.com" ~port:80));
+        check "port 443 is not HTTPS-only" [ "a"; "b" ]
+          (warning_kinds [ gh ] (service "four" "api.github.com" ~port:443));
+        check "a wider path" [ "a" ]
+          (warning_kinds [ repos ] (service "all" "api.github.com"));
+        check "a path inside: covered, not new" [ "b" ]
+          (warning_kinds [ repos ]
+             (service "issues" "api.github.com" ~path_prefix:"/repos/x"));
+        check "the same rule" []
+          (warning_kinds [ repos ]
+             (service "repos" "api.github.com" ~path_prefix:"/repos")));
+    Alcotest.test_case "(b) a more specific rule over a service" `Quick
+      (fun () ->
+        check "a path under it" [ "b" ]
+          (warning_kinds [ gh ]
+             (service "repos" "api.github.com" ~path_prefix:"/repos"));
+        check "a host under a wildcard" [ "b" ]
+          (warning_kinds
+             [ service "all" "*.example.com" ]
+             (service "one-host" "api.example.com"));
+        check "another port of the same host, not covered" [ "a" ]
+          (warning_kinds [ gh ] (service "port" "api.github.com" ~port:8443));
+        check "less specific, and a wider path for TOKEN" [ "a" ]
+          (warning_kinds
+             [ service "repos" "api.github.com" ~path_prefix:"/repos" ]
+             (service "all" "api.github.com")));
+    Alcotest.test_case "(c) a service moved to another host or port" `Quick
+      (fun () ->
+        check "host" [ "a"; "c" ]
+          (warning_kinds [ gh ] (service "ghx" "github.example"));
+        check "port" [ "a"; "c" ]
+          (warning_kinds [ gh ] (service "ghx" "api.github.com" ~port:8443));
+        check "path only" []
+          (warning_kinds [ gh ]
+             (service "ghx" "api.github.com" ~path_prefix:"/v3")));
+    Alcotest.test_case "(d) no auth through a deny vault" `Quick (fun () ->
+        let open_ = service "open" "status.example.com" ~auth:Auth.No_auth in
+        check "deny" [ "d" ] (warning_kinds [] open_);
+        check "passthrough" [] (warning_kinds ~policy:Passthrough [] open_);
+        let literal =
+          service "literal" "status.example.com"
+            ~auth:(Auth.Headers [ ("X-Team", ok (Template.parse "core")) ])
+        in
+        check "literal headers only" [ "d" ] (warning_kinds [] literal));
+    Alcotest.test_case "(e) an existing credential sent differently" `Quick
+      (fun () ->
+        let api_key header =
+          Auth.Api_key { key = "TOKEN"; header; prefix = "" }
+        in
+        let named = service "named" "api.example.com" ~auth:(api_key "X-Key") in
+        check "another header name" [ "e" ]
+          (warning_kinds [ named ]
+             (service "named" "api.example.com" ~auth:(api_key "X-Other")));
+        check "Bearer to an API key" [ "e" ]
+          (warning_kinds [ gh ]
+             (service "ghx" "api.github.com" ~auth:(api_key "X-Key")));
+        check "the same auth" [] (warning_kinds [ gh ] gh);
+        check "a new credential only" []
+          (warning_kinds ~keys:[] [ gh ]
+             (service "ghx" "api.github.com"
+                ~auth:(Auth.Bearer { token = "OTHER" }))));
+    Alcotest.test_case "the registrable domain" `Quick (fun () ->
+        let split = Proposal_check.split_registrable in
+        let pair = Alcotest.(pair string string) in
+        Alcotest.check pair "plain" ("api.", "example.com")
+          (split "api.example.com");
+        Alcotest.check pair "a country's second level" ("api.", "example.co.uk")
+          (split "api.example.co.uk");
+        Alcotest.check pair "three labels" ("", "example.co.jp")
+          (split "example.co.jp");
+        Alcotest.check pair "punycode stays"
+          ("api.", "xn--bcher-kva.example")
+          (split "api.xn--bcher-kva.example");
+        Alcotest.check pair "wildcard" ("*.", "example.com")
+          (split "*.example.com");
+        Alcotest.check pair "an address" ("", "192.0.2.1") (split "192.0.2.1"));
+  ]
+
+let () =
+  Alcotest.run "keystile.core"
+    [
+      ("name", name_tests);
+      ("host_pattern", host_pattern_tests);
+      ("path", path_tests);
+      ("auth", auth_tests);
+      ("substitution", substitution_tests);
+      ("decision", decision_tests);
+      ("proxy_env", proxy_env_tests);
+      ("proposal_check", proposal_check_tests);
+      ("properties", properties);
+    ]
