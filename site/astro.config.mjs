@@ -22,10 +22,13 @@ export default defineConfig({
       social: [{ icon: 'github', label: 'GitHub', href: repo }],
       editLink: { baseUrl: `${repo}/edit/main/site/` },
       customCss: ['./src/styles/custom.css'],
+      // No window frame without a title: no dots over a shell block.
+      expressiveCode: { defaultProps: { frame: 'code' } },
+      components: { Hero: './src/components/Hero.astro' },
       sidebar: [
         {
           label: 'Start here',
-          items: ['start/getting-started'],
+          items: ['start/getting-started', 'start/install'],
         },
         {
           label: 'Setting up agents',
@@ -44,7 +47,6 @@ export default defineConfig({
           label: 'Deployment',
           items: [
             'deploy',
-            'deploy/install',
             'deploy/master-password',
             'deploy/network',
             'deploy/openid-connect',

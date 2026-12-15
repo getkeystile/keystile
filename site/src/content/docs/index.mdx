@@ -6,6 +6,10 @@ editUrl: false
 hero:
   title: Credential proxy for AI agents
   tagline: The agent holds only a short-lived session token. keystile adds the credentials on the way to the API, so the agent never has them.
+  image:
+    light: ../../assets/log-light.png
+    dark: ../../assets/log-dark.png
+    alt: "The request log of a vault in the Web UI: requests with a credential added, and hosts refused with 403"
   actions:
     - text: Get started
       link: /keystile/start/getting-started/
@@ -16,20 +20,7 @@ hero:
       variant: minimal
 ---
 
-import { Image } from 'astro:assets';
 import HowItWorks from '../../components/HowItWorks.astro';
-import logLight from '../../assets/log-light.png';
-import logDark from '../../assets/log-dark.png';
-
-```sh frame="none"
-curl -fsSL https://github.com/getkeystile/keystile/releases/latest/download/install.sh | sh
-```
-
-Homebrew, mise, single binaries, the container image and Nix are in
-[Getting keystile](https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#getting-keystile).
-
-<Image src={logLight} alt="The request log of a vault in the Web UI: requests with a credential added, and hosts refused with 403" class="dark:sl-hidden" />
-<Image src={logDark} alt="The request log of a vault in the Web UI: requests with a credential added, and hosts refused with 403" class="light:sl-hidden" />
 
 ## How it works
 
@@ -37,27 +28,15 @@ Homebrew, mise, single binaries, the container image and Nix are in
 
 - Credential values never reach the agent, the request log, the logs or
   Web API responses. They are encrypted at rest under a master password.
-- A credential goes only to the hosts of the services that use it, and a
-  placeholder is replaced only in the headers and query parameters that the
-  service names, or in the body when a substitution asks for it. An upstream
-  that echoes a credential back still shows it to the agent
-  ([services](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#services)).
 - A host that no service names is refused, unless the vault's policy is
   `passthrough`: then the request goes on without credentials.
-- Every request made with a valid session is logged, and removing an agent's
-  access revokes its sessions ([proxy flow](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#proxy-flow)).
 
 ## Highlights
 
-- [A Web UI](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#web-ui) in English and Japanese, light and dark, that works without JavaScript.
-- A refused agent can send a [proposal](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#proposals) for the service it needs, and a person approves it in the Web UI.
-- [Agent skills](/keystile/agents/skills/) for the agent behind keystile and for setting keystile up.
-- [A Terraform and OpenTofu provider](https://github.com/getkeystile/keystile/blob/main/terraform-provider-keystile/README.md) for vaults, credentials, services and agents.
-- OAuth credentials whose access token keystile [refreshes](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#oauth-credentials) before it expires.
-- A [record of changes](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#record-of-changes): who changed what, never a value.
-- Login with [OpenID Connect](https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#log-in-with-an-openid-connect-provider), and [roles](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#users-and-roles) per instance and per vault.
-- [SQLite or PostgreSQL](https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#postgresql), with [several servers](https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#several-servers) on one PostgreSQL database.
-- `--json` on [every command](https://github.com/getkeystile/keystile/blob/main/docs/cli.md) but `server`, and `keystile doctor` to check a setup.
+- A Web UI in English and Japanese, light and dark, that works without JavaScript.
+- A refused agent can send a proposal for the service it needs, and a person approves it in the Web UI.
+- Agent skills for the agent behind keystile and for setting keystile up.
+- A Terraform and OpenTofu provider for vaults, credentials, services and agents.
+- Login with OpenID Connect, and roles per instance and per vault.
 
-keystile is MIT licensed, and inspired by
-[Infisical Agent Vault](https://github.com/Infisical/agent-vault).
+keystile is MIT licensed.

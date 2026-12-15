@@ -5,8 +5,8 @@ description: From a new server to an agent's first request through keystile.
 
 From a new server to an agent's first request through keystile: a vault with
 a GitHub token, a service for `api.github.com`, an agent, and a run token for
-`keystile run`. Getting keystile is in
-[deployment](https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#getting-keystile), and setting up Claude Code,
+`keystile run`. Installing keystile is in
+[Getting keystile](/keystile/start/install/), and setting up Claude Code,
 Codex, gh and git in [agents](/keystile/agents/).
 
 ## Start the server

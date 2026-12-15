@@ -23,6 +23,6 @@ so that systemd's `Restart=` or the container runtime notices. `SIGTERM` or
 
 Everything is in one SQLite database, `keystile.db`, in the data directory
 (`--data-dir` or `KEYSTILE_DATA_DIR`), or in a PostgreSQL database
-([PostgreSQL](#postgresql)). Credentials in it are encrypted with a
+([PostgreSQL](/keystile/deploy/postgresql/)). Credentials in it are encrypted with a
 data key, which is wrapped with the master password. The master password is
 not stored anywhere: the server needs it each time it starts.
