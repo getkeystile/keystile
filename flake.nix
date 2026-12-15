@@ -412,8 +412,16 @@
       packages = forAllSystems (
         pkgs:
         let
-          # On Linux, with musl, so that it links statically.
-          staticPkgs = if pkgs.stdenv.hostPlatform.isLinux then pkgs.pkgsMusl else pkgs;
+          # On Linux, with musl, so that it links statically. cache.nixos.org
+          # does not have musl's tzdata, and its tests (now.ck) depend on the
+          # date they run on and fail; they do not change what it builds.
+          staticPkgs =
+            if pkgs.stdenv.hostPlatform.isLinux then
+              pkgs.pkgsMusl.appendOverlays [
+                (final: prev: { tzdata = prev.tzdata.overrideAttrs { doCheck = false; }; })
+              ]
+            else
+              pkgs;
           inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) static licenses;
         in
         {
