@@ -599,6 +599,8 @@
               pkgs.tlaplus
               # To run the tests on PostgreSQL (README.md, Development).
               pkgs.postgresql
+              # For the website in site/ (Astro and Starlight).
+              pkgs.nodejs
             ];
           };
 

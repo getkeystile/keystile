@@ -1,0 +1,51 @@
+---
+// The diagram of README.md's "How it works", drawn by hand: Starlight does
+// not render Mermaid.
+---
+<figure class="how">
+  <svg viewBox="0 0 762 236" role="img" aria-labelledby="how-title">
+    <title id="how-title">The agent sends HTTPS through keystile with HTTPS_PROXY; keystile adds the credential on the way to api.github.com, and refuses with 403 and logs a host that no service names in a deny vault.</title>
+    <defs>
+      <marker id="how-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0 0L10 5L0 10z" fill="currentColor" />
+      </marker>
+    </defs>
+    <g class="box">
+      <rect x="1" y="20" width="168" height="64" rx="6" />
+      <rect x="297" y="20" width="168" height="64" rx="6" />
+      <rect x="593" y="20" width="168" height="64" rx="6" />
+      <rect x="297" y="170" width="168" height="48" rx="6" />
+    </g>
+    <g class="name" text-anchor="middle">
+      <text x="85" y="48">Agent</text>
+      <text x="381" y="48">keystile</text>
+      <text x="677" y="58">api.github.com</text>
+      <text x="381" y="199">403, logged</text>
+    </g>
+    <g class="note" text-anchor="middle">
+      <text x="85" y="70">session token only</text>
+      <text x="381" y="70">TLS with its own CA</text>
+    </g>
+    <g class="edge">
+      <path d="M169 52H295" marker-end="url(#how-arrow)" />
+      <path d="M465 52H591" marker-end="url(#how-arrow)" />
+      <path d="M381 84V168" stroke-dasharray="5 4" marker-end="url(#how-arrow)" />
+    </g>
+    <g class="note">
+      <text x="232" y="42" text-anchor="middle">HTTPS_PROXY</text>
+      <text x="529" y="42" text-anchor="middle">adds credential</text>
+      <text x="393" y="122">no service,</text>
+      <text x="393" y="140">deny vault</text>
+    </g>
+  </svg>
+</figure>
+
+<style>
+  .how { margin: 0; color: var(--sl-color-gray-3); overflow-x: auto; }
+  /* Readable on a phone: scroll sideways rather than shrink. */
+  .how svg { display: block; width: 100%; min-width: 560px; max-width: 762px; height: auto; }
+  .box rect { fill: var(--sl-color-bg); stroke: var(--sl-color-gray-4); }
+  .name { fill: var(--sl-color-white); font-size: 16px; font-weight: 600; }
+  .note { fill: var(--sl-color-gray-2); font-size: 13px; }
+  .edge path { fill: none; stroke: currentColor; stroke-width: 1.5; }
+</style>

@@ -1,0 +1,3 @@
+; The website (Astro), not OCaml: keep dune out of node_modules.
+
+(dirs)
