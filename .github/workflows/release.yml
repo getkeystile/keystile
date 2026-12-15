@@ -4,10 +4,9 @@ name: Release
 # amd64 and arm64, and the container image of the Linux ones for amd64 and
 # arm64, with Nix. Each image job pushes its X.Y.Z-amd64 or X.Y.Z-arm64 to
 # ghcr.io once its image is tried; once all are built and tried, it makes the
-# X.Y.Z tag and attests its provenance, copies it to Docker Hub and attests
-# it there, and attests the binaries and puts them in a draft GitHub release. On pull
-# requests that touch the build, and when run by hand, it only builds and
-# tries them. See docs/release.md.
+# X.Y.Z tag and attests its provenance, and attests the binaries and puts
+# them in a draft GitHub release. On pull requests that touch the build, and
+# when run by hand, it only builds and tries them. See docs/release.md.
 
 on:
   push:
@@ -109,8 +108,6 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    outputs:
-      digest: ${{ steps.index.outputs.digest }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,57 +138,6 @@ jobs:
         with:
           subject-name: ${{ steps.index.outputs.name }}
           subject-digest: ${{ steps.index.outputs.digest }}
-          push-to-registry: true
-
-  # The same image, by digest, on Docker Hub. The Docker Hub organization
-  # and its token are the owner's (docs/release.md).
-  docker-hub:
-    if: github.event_name == 'push'
-    needs: manifest
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      packages: read
-      id-token: write
-      attestations: write
-    env:
-      SOURCE: ghcr.io/${{ github.repository_owner }}/keystile
-      REPOSITORY: index.docker.io/getkeystile/keystile
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Nix
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-
-      - name: Copy the image to Docker Hub
-        id: copy
-        env:
-          TAG: ${{ github.ref_name }}
-          DIGEST: ${{ needs.manifest.outputs.digest }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          version=${TAG#v}
-          crane() { nix shell --inputs-from . nixpkgs#crane -c crane "$@"; }
-          echo "$GHCR_TOKEN" | crane auth login ghcr.io -u "$GHCR_USER" --password-stdin
-          # Also where the attestation step finds the credentials.
-          echo "$DOCKERHUB_TOKEN" | crane auth login index.docker.io \
-            -u "$DOCKERHUB_USERNAME" --password-stdin
-          crane copy "$SOURCE@$DIGEST" "$REPOSITORY:$version"
-          test "$(crane digest "$REPOSITORY:$version")" = "$DIGEST"
-          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
-
-      - name: Attest the image's provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ env.REPOSITORY }}
-          subject-digest: ${{ steps.copy.outputs.digest }}
           push-to-registry: true
 
   binary:
@@ -258,11 +204,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # After the image too, on ghcr.io and Docker Hub: publishing the draft also
-  # updates Homebrew, so a release whose image failed is never made.
+  # After the image too: publishing the draft also updates Homebrew, so a
+  # release whose image failed is never made.
   release:
     if: github.event_name == 'push'
-    needs: [binary, docker-hub]
+    needs: [binary, manifest]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
