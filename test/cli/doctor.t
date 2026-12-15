@@ -51,9 +51,9 @@ and a provider over plain HTTP.
                          fix: chmod 700 data
   skip  master_password  not given; give it as to keystile server to check it
   warn  proxy-exposed    the proxy listens on 0.0.0.0:0 over plain HTTP: keep it on a trusted network
-                         fix: https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#network
+                         fix: https://github.com/getkeystile/keystile/blob/v0.1.0/docs/deployment.md#network
   FAIL  oidc             --oidc-issuer "http://idp.test" is not HTTPS
-                         fix: https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#log-in-with-an-openid-connect-provider
+                         fix: https://github.com/getkeystile/keystile/blob/v0.1.0/docs/deployment.md#log-in-with-an-openid-connect-provider
   $ chmod 700 data
 
 A database that cannot be opened is not fixed by keystile init, which would
@@ -63,7 +63,7 @@ refuse an existing one.
   $ printf 'not a database' > broken/keystile.db
   $ keystile doctor --data-dir broken $ports | grep -A1 database
   FAIL  database         Request to <sqlite3:broken/keystile.db?write=false&busy_timeout=5000> failed: Sqlite3.prepare: file is not a database. Query: "SELECT version FROM schema_version".
-                         fix: check that the user running doctor owns broken and can write it, or restore it: https://github.com/getkeystile/keystile/blob/main/docs/deployment.md#backups
+                         fix: check that the user running doctor owns broken and can write it, or restore it: https://github.com/getkeystile/keystile/blob/v0.1.0/docs/deployment.md#backups
 
 The agent's side, outside keystile run, and with a session token that the
 proxy does not know. The token is never printed.

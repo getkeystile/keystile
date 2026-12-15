@@ -56,11 +56,57 @@ let promise =
           ("keystile-setup", "The person enters every secret themselves.");
         ])
 
+(* The positions where sub starts in s. *)
+let find_all s sub =
+  let n = String.length sub in
+  let rec go i acc =
+    if i + n > String.length s then List.rev acc
+    else if String.sub s i n = sub then go (i + 1) (i :: acc)
+    else go (i + 1) acc
+  in
+  go 0 []
+
+(* Links to the repository's files name the tag of the binary that carries
+   the skill, so that they keep working when the files move on main. *)
+let links =
+  Alcotest.test_case "links name this version's tag" `Quick (fun () ->
+      let tag = "v" ^ Keystile.version ^ "/" in
+      let prefixes =
+        [
+          "github.com/getkeystile/keystile/blob/";
+          "github.com/getkeystile/keystile/tree/";
+          "raw.githubusercontent.com/getkeystile/keystile/";
+        ]
+      in
+      let count =
+        List.fold_left
+          (fun count (name, contents) ->
+            List.fold_left
+              (fun count prefix ->
+                List.fold_left
+                  (fun count i ->
+                    let at = i + String.length prefix in
+                    let rest =
+                      String.sub contents at (String.length contents - at)
+                    in
+                    Alcotest.(check bool)
+                      (Printf.sprintf "%s: %s%s" name prefix
+                         (List.hd (String.split_on_char ')' rest)))
+                      true
+                      (String.starts_with ~prefix:tag rest);
+                    count + 1)
+                  count (find_all contents prefix))
+              count prefixes)
+          0 Keystile_skills.all
+      in
+      Alcotest.(check bool) "some links" true (count > 0))
+
 let () =
   Alcotest.run "keystile.skills"
     [
       ("skills", List.map check_skill Keystile_skills.all);
       ("rules", [ promise ]);
+      ("links", [ links ]);
       ( "set",
         [
           Alcotest.test_case "the two skills" `Quick (fun () ->

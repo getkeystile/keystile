@@ -63,4 +63,4 @@ show only a network error (`CONNECT tunnel failed, response 403`,
    again after 30 seconds, and if it keeps failing, ask the user to set the
    credential again.
 
-More: https://github.com/getkeystile/keystile/blob/main/docs/agents.md
+More: https://github.com/getkeystile/keystile/blob/v0.1.0/docs/agents.md
