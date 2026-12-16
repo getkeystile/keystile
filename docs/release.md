@@ -1,152 +1,165 @@
 # Releasing
 
 Nothing is published until an owner pushes a tag. The workflows build and
-check on pull requests; the steps below are done by hand.
+check on pull requests. The steps below are done by hand.
 
-## The public repository
+Each release of keystile and of the Terraform provider follows the first two
+sections. The setup that was done once, for v0.1.0, is at the end.
 
-keystile is published from `getkeystile/keystile`, a public repository that
-the owner makes from this repository's main as one commit, once the pull
-requests for the first release are merged. It has to be public before the
-first tag: on GitHub Free, Pro and Team, artifact attestations work only in
-public repositories (a private one needs GitHub Enterprise Cloud; see
-[Using artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)),
-and `release.yml` pushes the image before it attests it.
+## Each release of keystile
 
-Once the repository exists, before the first tag:
+The version is in `lib/keystile.ml`. `keystile --version`, the Nix package and
+the container image take it from there. Set the new version in your shell
+first; the commands below use it:
 
-1. Under Settings, "Advanced Security", enable:
-   - secret scanning, with push protection;
-   - private vulnerability reporting, which [SECURITY.md](../SECURITY.md)
-     points to;
-   - Dependabot alerts (`.github/dependabot.yml` only sets up the version
-     updates).
-2. Add the secret of the next section to it, `HOMEBREW_TAP_TOKEN`, and
-   that of [the Cachix cache](#the-cachix-cache), `CACHIX_AUTH_TOKEN`.
-3. Under Settings, "General", enable Discussions, and keep only a Q&A
-   category in it. `.github/ISSUE_TEMPLATE/config.yml` sends questions
-   there.
-4. Under Settings, "Pages", set the source to "GitHub Actions":
-   `.github/workflows/site.yml` deploys the website from main.
-5. After the first push to main, wait for the other workflows to pass, then
-   run Release by hand on main (Actions, "Release", "Run workflow"). It
-   builds and tries the image and the binaries, and fills the Cachix cache,
-   but publishes nothing. Tag only once both have passed: the tag's run is
-   the first to publish.
+```sh
+VERSION=0.2.0
+```
 
-## The Homebrew tap
-
-Once, before the first release:
-
-1. Create the public repository `getkeystile/homebrew-tap`, with a README
-   and an empty `Formula/` directory (a `.gitkeep` in it).
-2. Create a fine-grained personal access token (or a GitHub App's token)
-   for `getkeystile/homebrew-tap` only, with "Contents: Read and write", and
-   an expiry you will notice. Add it to this repository as the secret
-   `HOMEBREW_TAP_TOKEN`. When it expires, the Homebrew workflow fails and
-   the formula stays at the previous version: renew it and re-run the
-   workflow.
-
-## keystile (the server and the CLI)
-
-The version is in `lib/keystile.ml`; `keystile --version`, the Nix package and
-the container image take it from there.
-
-1. Open a pull request that sets the version in `lib/keystile.ml`, and merge it.
-2. Once the Release run of the merge on main has passed (it fills the
-   Cachix cache), tag the merge commit and push the tag:
+1. Open a pull request that sets the version in `lib/keystile.ml`, and merge
+   it.
+2. Wait for the Release run of the merge on main to pass. It fills
+   [the Cachix cache](#the-cachix-cache).
+3. Tag the merge commit and push the tag:
 
    ```sh
-   git tag -s v0.1.0 -m v0.1.0
-   git push origin v0.1.0
+   git tag -s "v$VERSION" -m "v$VERSION"
+   git push origin "v$VERSION"
    ```
 
-   For the first release, the version is set before `getkeystile/keystile` is
-   made: tag its one commit, once step 5 of
-   [The public repository](#the-public-repository) has passed.
-
-3. `.github/workflows/release.yml` checks that the tag is the version, and:
-   - builds the static binaries (`nix build .#archive`) on macOS arm64 and
-     Linux amd64 and arm64, and tries each without Nix (`--version`,
-     `init`, `doctor`);
-   - builds the container image of the Linux binary with Nix on amd64 and
-     arm64, tries it (`init`, then the server answers), and pushes it as
-     `ghcr.io/getkeystile/keystile:0.1.0-amd64` or `-arm64`;
-   - once all of them have passed, joins the two as
-     `ghcr.io/getkeystile/keystile:0.1.0`, and attests the image's
-     provenance;
-   - writes `checksums.txt`, attests the archives' provenance, and makes a
-     **draft** GitHub release with
-     `keystile_0.1.0_darwin_arm64.tar.gz`, `keystile_0.1.0_linux_amd64.tar.gz`,
-     `keystile_0.1.0_linux_arm64.tar.gz`, `install.sh` (the install script
-     from the tagged commit) and `checksums.txt`. Each archive holds
-     `keystile`, `LICENSE`, `THIRD_PARTY_LICENSES` (the licenses of the
-     libraries linked in, from `nix build .#licenses`) and `README.md`; the
-     image holds the two licenses, and `CA_CERTIFICATES` (the MPL-2.0 of the
-     CA certificates), in `/usr/share/doc/keystile`. The Linux
-     builds come from the Cachix cache (below); without it they take
-     25 to 40 minutes.
-4. The first push creates the package as private. Make it public once under
-   the package's settings on GitHub.
+4. Wait for the Release run of the tag to pass. It makes a **draft** GitHub
+   release with the archives, `install.sh` and `checksums.txt`, and pushes
+   the image. [What the Release workflow does](#what-the-release-workflow-does)
+   has the details.
 5. Write the release notes in the draft release on GitHub, check its files,
    and publish it:
 
    ```sh
-   gh release edit v0.1.0 --notes-file notes.md --draft=false
+   gh release edit "v$VERSION" --notes-file notes.md --draft=false
    ```
 
-   Publishing it runs `.github/workflows/homebrew.yml`, which writes the
-   formula from the release's `checksums.txt`
-   (`scripts/homebrew-formula.sh`) and pushes it to
-   `getkeystile/homebrew-tap` with the `HOMEBREW_TAP_TOKEN` secret. It
-   leaves the tap alone when a newer version is already published.
+   Publishing it runs `.github/workflows/homebrew.yml`, which updates the
+   Homebrew formula. See [The Homebrew tap](#the-homebrew-tap).
 6. Check the image and a binary:
 
    ```sh
-   gh attestation verify oci://ghcr.io/getkeystile/keystile:0.1.0 --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
-   docker run --rm ghcr.io/getkeystile/keystile:0.1.0 --version
-   gh release download v0.1.0 --repo getkeystile/keystile --pattern 'keystile_0.1.0_darwin_arm64.tar.gz' --pattern checksums.txt
+   gh attestation verify "oci://ghcr.io/getkeystile/keystile:$VERSION" --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
+   docker run --rm "ghcr.io/getkeystile/keystile:$VERSION" --version
+   gh release download "v$VERSION" --repo getkeystile/keystile --pattern "keystile_${VERSION}_darwin_arm64.tar.gz" --pattern checksums.txt
    shasum -a 256 --check --ignore-missing checksums.txt
-   gh attestation verify keystile_0.1.0_darwin_arm64.tar.gz --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
+   gh attestation verify "keystile_${VERSION}_darwin_arm64.tar.gz" --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
    ```
 
-   and the Homebrew formula, on a Mac:
+   `docker run` prints the version. `shasum` prints `OK` for the archive.
+
+7. Check the Homebrew formula, on a Mac:
 
    ```sh
    brew update && brew install getkeystile/tap/keystile && brew test keystile
    brew audit --strict --online getkeystile/tap/keystile
    ```
 
+## Each release of the Terraform provider
+
+The registries take the provider from its own repository,
+`getkeystile/terraform-provider-keystile`. See
+[The Terraform provider's repository](#the-terraform-providers-repository) for
+why. Set the provider's new version first:
+
+```sh
+VERSION=0.2.0
+```
+
+1. Merge the provider's changes here.
+2. Push the directory's history to the provider repository:
+
+   ```sh
+   git subtree split --prefix terraform-provider-keystile -b provider-release
+   git push git@github.com:getkeystile/terraform-provider-keystile.git provider-release:main
+   ```
+
+3. In the provider repository, tag `main` and push the tag:
+
+   ```sh
+   git tag -s "v$VERSION" -m "v$VERSION" && git push origin "v$VERSION"
+   ```
+
+4. Wait for its release workflow to pass. It builds the provider for Linux,
+   macOS, Windows and FreeBSD with GoReleaser, signs the checksums, and makes
+   a **draft** GitHub release.
+5. Check the files, and publish the release. The registries pick up
+   published releases.
+
+## What the Release workflow does
+
+`.github/workflows/release.yml` checks that the tag is the version. Then it
+does the following. `0.2.0` stands for the version.
+
+- It builds the static binaries (`nix build .#archive`) on macOS arm64 and
+  Linux amd64 and arm64. It tries each without Nix (`--version`, `init`,
+  `doctor`).
+- It builds the container image of the Linux binary with Nix on amd64 and
+  arm64, and tries it (`init`, then the server answers). It pushes it as
+  `ghcr.io/getkeystile/keystile:0.2.0-amd64` or `-arm64`.
+- Once all of them have passed, it joins the two images as
+  `ghcr.io/getkeystile/keystile:0.2.0`, and attests the image's provenance.
+- It writes `checksums.txt` and attests the archives' provenance.
+- It makes a **draft** GitHub release with
+  `keystile_0.2.0_darwin_arm64.tar.gz`, `keystile_0.2.0_linux_amd64.tar.gz`,
+  `keystile_0.2.0_linux_arm64.tar.gz`, `install.sh` and `checksums.txt`.
+  `install.sh` is the install script from the tagged commit.
+
+Each archive holds `keystile`, `LICENSE`, `THIRD_PARTY_LICENSES` and
+`README.md`. `THIRD_PARTY_LICENSES` has the licenses of the libraries linked
+in, from `nix build .#licenses`. The image holds the two licenses and
+`CA_CERTIFICATES`, the MPL-2.0 of the CA certificates, in
+`/usr/share/doc/keystile`.
+
+The Linux builds come from [the Cachix cache](#the-cachix-cache). Without it
+they take 25 to 40 minutes.
+
 The binaries are built with Nix, with OpenSSL, GMP, SQLite, libpq (without
-Kerberos) and libev linked statically (on Linux with musl); see
+Kerberos) and libev linked statically, and on Linux with musl. See
 [ADR 020](adr/020-release-static-binaries-built-with-nix.md). The image
 holds the Linux binary, the CA certificates and the licenses, nothing else
-([ADR 032](adr/032-build-the-image-from-the-static-binary.md)), and is
+([ADR 032](adr/032-build-the-image-from-the-static-binary.md)). It is
 published on ghcr.io only
 ([ADR 034](adr/034-publish-the-image-on-ghcr-only.md)). There is no
-macOS binary for Intel: nixpkgs no longer builds for `x86_64-darwin`. A fix
-to OpenSSL in nixpkgs reaches the binaries only with a new release.
+macOS binary for Intel, because nixpkgs no longer builds for
+`x86_64-darwin`. A fix to OpenSSL in nixpkgs reaches the binaries only with
+a new release.
+
+## The Homebrew tap
+
+`.github/workflows/homebrew.yml` writes the formula from the release's
+`checksums.txt` (`scripts/homebrew-formula.sh`). It pushes the formula to
+`getkeystile/homebrew-tap` with the `HOMEBREW_TAP_TOKEN` secret. It leaves the
+tap alone when a newer version is already published.
+
+`HOMEBREW_TAP_TOKEN` has an expiry. When it expires, the Homebrew workflow
+fails and the formula stays at the previous version. Renew the token, and
+run the workflow again.
 
 ## The Cachix cache
 
-Little of the static Linux build is in cache.nixos.org: musl, OCaml and the
+Little of the static Linux build is in cache.nixos.org. musl, OCaml and the
 libraries are built from source, which takes 25 to 40 minutes per job.
 The Release workflow reads them from the public Cachix cache
 [`getkeystile`](https://getkeystile.cachix.org), on the free plan for open
 source.
 
-- Runs on main and on tags write to it: the push to main that changes the
+- Runs on main and on tags write to it. The push to main that changes the
   build (`flake.nix`, `flake.lock`, `lib/keystile.ml` or `release.yml`)
-  fills it, so the tag's run finds everything but keystile itself. Pull
-  requests only read it: one that changes the build builds what the cache
-  does not have. A pull request from a branch of this repository could
-  still write with the token by changing the workflow, so before giving
+  fills it, so the tag's run finds everything but keystile itself.
+- Pull requests only read it. One that changes the build builds what the
+  cache does not have. A pull request from a branch of this repository could
+  still write with the token by changing the workflow. So before giving
   anyone else write access, move the token to the secret of an Environment
   limited to main and `v*` tags.
-- keystile's own paths are not written: they change with every commit.
-  `pushFilter` leaves out those with `keystile` in the name and the
-  image's `layers.json` and `excludePaths`, the only other paths whose
-  closures hold keystile (Cachix pushes whole closures).
+- keystile's own paths are not written, because they change with every
+  commit. `pushFilter` leaves out those with `keystile` in the name. It also
+  leaves out the image's `layers.json` and `excludePaths`, the only other
+  paths whose closures hold keystile. Cachix pushes whole closures.
 - The token is the repository secret `CACHIX_AUTH_TOKEN`, a token of the
   cache that can write. Pull requests from forks get no secrets.
 - The cache holds 5 GB. Past that, Cachix removes the paths used least
@@ -197,31 +210,85 @@ After the first release, so that the registries can check a real one:
    registry, `mise use github:getkeystile/keystile` installs it from the
    releases.
 
-## The Terraform provider
+## opam
+
+`keystile.opam` is generated from `dune-project`. Publishing to
+opam-repository (`opam publish`) is left for later.
+
+## One-time setup (done for v0.1.0)
+
+This is the record of what was set up before the first release. Do it again
+only for a new repository.
+
+### The public repository
+
+keystile is published from `getkeystile/keystile`. It had to be public before
+the first tag, for two reasons:
+
+- On GitHub Free, Pro and Team, artifact attestations work only in public
+  repositories. A private one needs GitHub Enterprise Cloud. See
+  [Using artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
+- `release.yml` pushes the image before it attests it.
+
+Before the first tag:
+
+1. Under Settings, "Advanced Security", enable:
+   - secret scanning, with push protection;
+   - private vulnerability reporting, which [SECURITY.md](../SECURITY.md)
+     points to;
+   - Dependabot alerts (`.github/dependabot.yml` only sets up the version
+     updates).
+2. Add the secrets `HOMEBREW_TAP_TOKEN` (see [the tap](#the-tap)) and
+   `CACHIX_AUTH_TOKEN` (see [the Cachix cache](#the-cachix-cache)).
+3. Under Settings, "General", enable Discussions, and keep only a Q&A
+   category in it. `.github/ISSUE_TEMPLATE/config.yml` sends questions
+   there.
+4. Under Settings, "Pages", set the source to "GitHub Actions".
+   `.github/workflows/site.yml` deploys the website from main.
+5. After the first push to main, wait for the other workflows to pass. Then
+   run Release by hand on main (Actions, "Release", "Run workflow"). It
+   builds and tries the image and the binaries, and fills the Cachix cache,
+   but publishes nothing. Tag only once both have passed. The tag's run is
+   the first to publish.
+6. After the first tag's run, the image's package on ghcr.io is private.
+   Make it public under the package's settings on GitHub.
+
+### The tap
+
+1. Create the public repository `getkeystile/homebrew-tap`, with a README
+   and an empty `Formula/` directory (a `.gitkeep` in it).
+2. Create a fine-grained personal access token (or a GitHub App's token)
+   for `getkeystile/homebrew-tap` only, with "Contents: Read and write", and
+   an expiry you will notice. Add it to this repository as the secret
+   `HOMEBREW_TAP_TOKEN`.
+
+### The Terraform provider's repository
 
 The Terraform and OpenTofu registries take providers from a GitHub repository
-named `terraform-provider-<name>` whose releases are tagged `vX.Y.Z` and
+named `terraform-provider-<name>`. Its releases are tagged `vX.Y.Z` and
 signed with a GPG key that the registry knows. In this repository, `v*` tags
-belong to keystile, so the provider is released from its own repository,
+belong to keystile. So the provider is released from its own repository,
 `getkeystile/terraform-provider-keystile`, made from
-`terraform-provider-keystile/` here. That directory has everything the release
-needs: `.goreleaser.yml`, `terraform-registry-manifest.json`, `LICENSE`, the
-registries' pages in `docs/` (generated by `scripts/docs.sh`) and
-`.github/workflows/release.yml` (which GitHub runs only in that repository).
-CI here runs `goreleaser check` and a snapshot build on each change, and checks
-that `docs/` is generated from the current schema.
+`terraform-provider-keystile/` here.
 
-The first release, on the same day as keystile 0.1.0: the Terraform example
-in Getting started (`site/src/content/docs/start/getting-started.md`) works only once the provider is in the registries, and
-registry.terraform.io publishes a provider only once it has a published
-GitHub release.
+That directory has everything the release needs: `.goreleaser.yml`,
+`terraform-registry-manifest.json`, `LICENSE`, the registries' pages in
+`docs/` (generated by `scripts/docs.sh`) and `.github/workflows/release.yml`.
+GitHub runs that workflow only in the provider's repository. CI here runs
+`goreleaser check` and a snapshot build on each change, and checks that
+`docs/` is generated from the current schema.
+
+The first release was on the same day as keystile 0.1.0. The Terraform
+example in Getting started works only once the provider is in the
+registries, and registry.terraform.io publishes a provider only once it has
+a published GitHub release.
 
 1. Create the repository `getkeystile/terraform-provider-keystile`,
-   public and empty, and enable the settings in step 1 of "The public
-   repository" above when you create it. Its vulnerabilities are reported to
-   this repository (see [SECURITY.md](../SECURITY.md)).
+   public and empty. Enable the settings in step 1 of
+   [The public repository](#the-public-repository). Its vulnerabilities are
+   reported to this repository (see [SECURITY.md](../SECURITY.md)).
 2. Make a signing key without an expiry that would stop old releases from
-   verifying, keep its revocation certificate, and add the secrets
+   verifying. Keep its revocation certificate. Add the secrets
    `GPG_PRIVATE_KEY` and `PASSPHRASE` to the provider repository:
 
    ```sh
@@ -230,39 +297,11 @@ GitHub release.
    gpg --armor --export <fingerprint>               # for the registries
    ```
 
-3. Push the directory's history to the provider repository (step 2 of
-   "Each release" below).
-4. Tag `main` there with `v0.1.0` and push the tag (step 3).
-5. Check the draft release that its workflow makes, and publish it (step 4).
-6. On [registry.terraform.io](https://registry.terraform.io), sign in with
+3. Release `v0.1.0` as in
+   [Each release of the Terraform provider](#each-release-of-the-terraform-provider).
+4. On [registry.terraform.io](https://registry.terraform.io), sign in with
    GitHub, add the public key to the namespace, and publish the provider.
-7. On the [OpenTofu registry](https://github.com/opentofu/registry), open
+5. On the [OpenTofu registry](https://github.com/opentofu/registry), open
    the issue forms "Submit new Provider Signing Key" and "Submit new
-   Provider". Fill them in on the web: the registry closes pull requests and
+   Provider". Fill them in on the web. The registry closes pull requests and
    issues made with `gh` or the API.
-
-Each release:
-
-1. Merge the provider's changes here.
-2. Push the directory's history to the provider repository:
-
-   ```sh
-   git subtree split --prefix terraform-provider-keystile -b provider-release
-   git push git@github.com:getkeystile/terraform-provider-keystile.git provider-release:main
-   ```
-
-3. In the provider repository, tag `main` and push the tag:
-
-   ```sh
-   git tag -s v0.1.0 -m v0.1.0 && git push origin v0.1.0
-   ```
-
-4. Its release workflow builds the provider for Linux, macOS, Windows and
-   FreeBSD with GoReleaser, signs the checksums, and makes a **draft** GitHub
-   release. Check the files and publish it; the registries pick up published
-   releases.
-
-## opam
-
-`keystile.opam` is generated from `dune-project`. Publishing to
-opam-repository (`opam publish`) is left for later.
