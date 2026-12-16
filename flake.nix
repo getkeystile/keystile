@@ -274,6 +274,11 @@
           # seq on OCaml 4.07 and later is only a name for the standard
           # library's Seq: its source is a file in nixpkgs.
           stub = p: lib.hasPrefix "${nixpkgs}/" (srcOf p);
+          # Licenses that a source gives only in the first comment of a file,
+          # not in a license file: bstr's C stubs are under ISC.
+          licenseComments = {
+            bstr = [ "lib/bstr.c" ];
+          };
           # A package's licenses as SPDX expressions: nixpkgs lists the OCaml
           # linking exception as a license of its own.
           spdxOf =
@@ -293,12 +298,15 @@
           licenseOf = p: lib.concatStringsSep ", " (licensesOf p);
           section = names: p: ''
             section ${
-              lib.escapeShellArgs [
-                names
-                (p.version or "")
-                (licenseOf p)
-                p.src
-              ]
+              lib.escapeShellArgs (
+                [
+                  names
+                  (p.version or "")
+                  (licenseOf p)
+                  p.src
+                ]
+                ++ licenseComments.${nameOf p} or [ ]
+              )
             }
           '';
           # Libraries from one source, such as tls and tls-lwt, share a
@@ -334,11 +342,13 @@
             n=0
             section() {
               n=$((n + 1))
+              names=$1 version=$2 license=$3 src=$4
+              shift 4
               mkdir "src$n"
-              (cd "src$n" && unpackFile "$4") >&2
+              (cd "src$n" && unpackFile "$src") >&2
               {
                 printf '%s\n' "================================================================================"
-                printf '%s %s\nLicense: %s\n' "$1" "$2" "$3"
+                printf '%s %s\nLicense: %s\n' "$names" "$version" "$license"
               } >> $out
               found=
               while IFS= read -r -d "" file; do
@@ -350,8 +360,12 @@
                 -o -name 'LICENCE*' -o -name 'COPYING*' -o -name 'COPYRIGHT*' \) \
                 \( -path "src$n/*/*/*" -ipath "src$n/*/licenses/*" -o ! -path "src$n/*/*/*" \) \
                 -print0 | LC_ALL=C sort -z)
+              for file in "$@"; do
+                printf '\n--- %s (its first comment)\n\n' "$file" >> $out
+                sed -n '1,/\*\//p' "src$n"/*/"$file" >> $out
+              done
               if [ -z "$found" ]; then
-                echo "no license file in the source of $1" >&2
+                echo "no license file in the source of $names" >&2
                 exit 1
               fi
               printf '\n' >> $out
