@@ -1,7 +1,5 @@
 ---
 title: Run keystile with systemd
-sidebar:
-  label: systemd
 ---
 
 This page runs `keystile server` as a systemd service, under a user of its

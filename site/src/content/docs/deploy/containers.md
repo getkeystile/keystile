@@ -1,7 +1,5 @@
 ---
 title: Run keystile in a container
-sidebar:
-  label: Containers
 ---
 
 This page runs keystile from its container image,
@@ -92,7 +90,7 @@ credentials send browsers back to it. Do not set it to
 name.
 
 Agents under `keystile run` do not need to reach `--public-url`. See
-[Proposals](/keystile/how-it-works/proposals/).
+[Proposals](/keystile/how-it-works/proposals/#where-an-agent-proposes).
 
 ## With Podman
 
