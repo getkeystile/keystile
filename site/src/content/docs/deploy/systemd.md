@@ -1,19 +1,41 @@
 ---
-title: systemd
+title: Run keystile with systemd
+sidebar:
+  label: systemd
 ---
 
-The unit below runs `/usr/local/bin/keystile`. With Nix, put keystile there
-with an out link, which also keeps the build from being garbage-collected:
+This page runs `keystile server` as a systemd service, under a user of its
+own that systemd creates.
+
+## Before you begin
+
+- A Linux machine with systemd, and root on it.
+- The master password file, as in
+  [Create the master password file](/keystile/deploy/first-start/#create-the-master-password-file).
+
+## Install the binary
+
+The unit below runs `/usr/local/bin/keystile`. The
+[install script](/keystile/start/install/) puts keystile there when it runs
+as root:
+
+```sh
+curl -fsSL https://github.com/getkeystile/keystile/releases/latest/download/install.sh | sudo sh
+```
+
+With Nix, build keystile to an out link and link the binary there. The out
+link also keeps the build from being garbage-collected.
 
 ```sh
 sudo nix build github:getkeystile/keystile --out-link /opt/keystile
 sudo ln -s /opt/keystile/bin/keystile /usr/local/bin/keystile
 ```
 
-To upgrade, run the `nix build` again and restart the service.
+## Write the unit
+
+Save this as `/etc/systemd/system/keystile.service`:
 
 ```ini
-# /etc/systemd/system/keystile.service
 [Unit]
 Description=keystile
 After=network-online.target
@@ -42,15 +64,46 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-`/etc/keystile/master-password` is readable by root only; systemd hands a
-copy to the service. `RuntimeDirectory` makes `/run/keystile` for the socket,
-which only the service and the group `caddy` can connect to; without Caddy on
-the machine, leave out `--listen-socket`, `--listen-socket-group` and
-`SupplementaryGroups`. With `DynamicUser`, run `keystile init` once as a
-transient unit so that the data directory belongs to the service:
+What the unit does:
 
-```sh
-systemd-run --pty -p DynamicUser=yes -p StateDirectory=keystile \
-  -E KEYSTILE_DATA_DIR=/var/lib/keystile \
-  /usr/local/bin/keystile init --email you@example.com
-```
+- `LoadCredential` hands the service a copy of the master password file.
+  The file itself stays readable by root only.
+- `RuntimeDirectory` creates `/run/keystile` for the Web listener's socket.
+  Only the service and the group `caddy` can connect to it. See
+  [Put keystile on the network](/keystile/deploy/network/).
+- `Restart=on-failure` starts the server again if it exits with an error.
+  The server exits with an error when a listener cannot listen or stops.
+  `systemctl stop` sends `SIGTERM`, and the server exits with status 0.
+
+Without Caddy on the machine, leave out `--listen-socket`,
+`--listen-socket-group` and `SupplementaryGroups`.
+
+## Initialize and start
+
+1. Run `keystile init` as a transient unit, as in
+   [Initialize keystile](/keystile/deploy/first-start/#with-systemd).
+2. Start the service, and start it at boot too:
+
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now keystile
+   ```
+
+3. Check its log:
+
+   ```sh
+   journalctl -u keystile
+   ```
+
+   The server logs the addresses it listens on:
+
+   ```
+   keystile: [INFO] proxy listening on 127.0.0.1:14322
+   keystile: [INFO] API listening on /run/keystile/web.sock
+   keystile: [INFO] API listening on 127.0.0.1:14321
+   ```
+
+   `wrong master password` means that the file and `init` had different
+   master passwords.
+
+To upgrade, see [Upgrades](/keystile/deploy/backups-and-upgrades/#upgrades).

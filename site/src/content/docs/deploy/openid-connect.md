@@ -3,42 +3,71 @@ title: Log in with an OpenID Connect provider
 ---
 
 Users can log in to the Web UI with a provider such as Google, Authentik,
-Keycloak or Pocket ID, as well as with passwords. How it works is in
-[Authentication and permissions](/keystile/how-it-works/authentication/#openid-connect).
+Keycloak or Pocket ID, as well as with passwords. For how it works, see
+[OpenID Connect](/keystile/how-it-works/authentication/#openid-connect).
+
+## Before you begin
+
+- keystile behind a reverse proxy with HTTPS, as in
+  [Put keystile on the network](/keystile/deploy/network/). The examples use
+  `https://keystile.example.com`.
+- An account at the provider that can create clients.
+
+## Set up the provider
 
 1. At the provider, create a client (an application) with the redirect URI
-   `<public-url>/oidc/callback`, such as
    `https://keystile.example.com/oidc/callback`, and the scopes `openid` and
    `email`.
-2. Start the server with the provider's issuer, exactly as its
-   `/.well-known/openid-configuration` gives it (a trailing slash matters):
+2. Find the provider's issuer. Give it exactly as its
+   `/.well-known/openid-configuration` gives it. A trailing slash matters.
 
-   - Authentik: `https://<host>/application/o/<slug>/`, with the slash.
-   - Pocket ID: its `APP_URL`, such as `https://id.example.com`.
-   - Keycloak: copy `issuer` from
-     `https://<host>/realms/<realm>/.well-known/openid-configuration`.
+   | Provider | Issuer |
+   |---|---|
+   | Google | `https://accounts.google.com` |
+   | Authentik | `https://<host>/application/o/<slug>/`, with the slash |
+   | Pocket ID | Its `APP_URL`, such as `https://id.example.com` |
+   | Keycloak | `issuer` from `https://<host>/realms/<realm>/.well-known/openid-configuration` |
+
+3. Save the client secret in a file readable only by keystile, as you did
+   the [master password file](/keystile/deploy/first-start/#create-the-master-password-file).
+   A public client has no secret. Skip this step for one.
+4. Start the server with the provider's details:
 
    ```sh
    keystile server --secure-cookies \
      --public-url https://keystile.example.com \
      --oidc-issuer https://accounts.google.com \
      --oidc-client-id <client ID> \
-     --oidc-client-secret-file ${CREDENTIALS_DIRECTORY}/oidc-client-secret \
+     --oidc-client-secret-file /etc/keystile/oidc-client-secret \
      --oidc-name Google
    ```
 
-   Keep the secret file like the master password's: with the
-   [systemd unit](/keystile/deploy/systemd/), add
-   `LoadCredential=oidc-client-secret:/etc/keystile/oidc-client-secret`. Or
-   use `KEYSTILE_OIDC_CLIENT_SECRET`. A public client
-   needs no secret. `--oidc-ca-file` trusts a private CA for the provider.
-3. Link each user: they log in with their password and press "Link a ...
-   account" on the account page, or an owner creates a link URL for them
-   on the Users page (it works once, for 24 hours). Identities that are not
-   linked cannot log in; keystile never creates users.
+   With the [systemd unit](/keystile/deploy/systemd/), pass the secret file
+   as a credential, with
+   `LoadCredential=oidc-client-secret:/etc/keystile/oidc-client-secret`.
+   Then give `--oidc-client-secret-file ${CREDENTIALS_DIRECTORY}/oidc-client-secret`.
 
-`--no-password-login` then turns passwords off for every user, owners too,
-in the login form and for HTTP Basic on `POST /api/v1/tokens`, so link
-every user first. If the provider fails, restart the server without
-`--no-password-login` (or `KEYSTILE_NO_PASSWORD_LOGIN`) and log in with a
-password.
+   `KEYSTILE_OIDC_CLIENT_SECRET` works too. keystile empties the variable
+   after reading it. For a provider with a private CA, add `--oidc-ca-file`.
+
+## Link each user
+
+keystile never creates users. An identity that is not linked to a user
+cannot log in. Link each user in one of two ways:
+
+- The user logs in with their password, and selects
+  **Link a Google account** on their **Account** page.
+- An owner selects **Create link URL** for the user on the **Users** page,
+  and sends them the URL. It works once, for 24 hours.
+
+## Turn off passwords
+
+`--no-password-login` turns passwords off for every user, owners too. It
+turns them off in the login form, and for HTTP Basic on
+`POST /api/v1/tokens`.
+
+:::caution
+Link every user before you turn passwords off. If the provider fails,
+restart the server without `--no-password-login` (or
+`KEYSTILE_NO_PASSWORD_LOGIN`), and log in with a password.
+:::
