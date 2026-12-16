@@ -30,8 +30,10 @@ looks like a network failure:
    [Hosts without credentials](/keystile/agents/hosts-without-credentials/).
 
 When the vault takes proposals, the agent can also propose the service it
-needs, and a person approves it in the Web UI. See
-[Proposals](/keystile/how-it-works/proposals/).
+needs. A proposal names the credentials to create, never their values. A
+person enters the values and approves the proposal on the vault's
+**Proposals** tab. In a vault that Terraform manages, turn proposals off
+with `proposals_enabled`. See [Proposals](/keystile/how-it-works/proposals/).
 
 ## When nothing gets through
 
