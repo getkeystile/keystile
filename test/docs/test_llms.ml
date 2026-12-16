@@ -35,8 +35,8 @@ let links () =
       Alcotest.(check bool) p true (Sys.file_exists (Filename.concat root p)))
     (paths (llms ()))
 
-(* A new document or skill is listed too, and a page of each section of the
-   website. *)
+(* A new document or skill is listed too, and every page of each section of
+   the website. *)
 let complete () =
   let listed = paths (llms ()) in
   let docs =
@@ -61,9 +61,14 @@ let complete () =
   |> List.sort compare
   |> List.iter (fun d ->
       let dir = pages ^ d ^ "/" in
-      Alcotest.(check bool)
-        dir true
-        (List.exists (String.starts_with ~prefix:dir) listed))
+      Sys.readdir (Filename.concat root dir)
+      |> Array.to_list
+      |> List.filter (fun f ->
+          Filename.check_suffix f ".md" || Filename.check_suffix f ".mdx")
+      |> List.sort compare
+      |> List.iter (fun f ->
+          let p = dir ^ f in
+          Alcotest.(check bool) p true (List.mem p listed)))
 
 let () =
   Alcotest.run "llms.txt"
