@@ -12,6 +12,9 @@ have. For how the refreshes work, see
 
 - A vault, such as `main`.
 - The provider's authorization URL and token URL, from its documentation.
+- For the Web API, the shell variables `API` and `AUTH` with your API
+  token. You make them in the Web API path of
+  [Getting started](/keystile/start/getting-started/#with-the-web-api).
 
 ## Connect one in the Web UI
 
@@ -42,9 +45,7 @@ authorization URL asks for offline access.
 Use this when you already have a refresh token. The example adds a Google
 access token as `GOOGLE_TOKEN`.
 
-1. Set up `API` and `AUTH` with your API token, as in
-   [Getting started](/keystile/start/getting-started/#with-the-web-api).
-2. Read the client secret and the refresh token into shell variables.
+1. Read the client secret and the refresh token into shell variables.
    Nothing is shown while you paste them.
 
    ```sh
@@ -52,7 +53,7 @@ access token as `GOOGLE_TOKEN`.
    read -rs REFRESH_TOKEN    # paste the refresh token
    ```
 
-3. Set the credential. keystile refreshes the access token once to check
+2. Set the credential. keystile refreshes the access token once to check
    what you gave it, and keeps the refresh token encrypted.
 
    ```sh
@@ -70,6 +71,8 @@ access token as `GOOGLE_TOKEN`.
    ```
    {"error":"oauth_refresh_failed","message":"the token endpoint did not refresh: HTTP 401 invalid_client"}
    ```
+
+When you are done, `unset TOKEN AUTH`, or close the shell.
 
 With Terraform, use the `oauth` block of
 [keystile_credential](https://github.com/getkeystile/keystile/blob/main/terraform-provider-keystile/docs/resources/credential.md).
