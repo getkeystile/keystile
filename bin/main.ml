@@ -1555,18 +1555,26 @@ let () =
         (Buffer.contents buf);
       Buffer.contents b
     in
+    (* The line after "keystile: ", and the indented lines that cmdliner
+       wraps it onto, joined again. *)
     let message =
       let prefix = "keystile: " in
-      match
-        List.find_opt
-          (String.starts_with ~prefix)
-          (String.split_on_char '\n' plain)
-      with
-      | Some l ->
-          String.trim
-            (String.sub l (String.length prefix)
-               (String.length l - String.length prefix))
-      | None -> String.trim plain
+      let indented l = l <> "" && (l.[0] = ' ' || l.[0] = '\t') in
+      let rec more = function
+        | l :: rest when indented l -> String.trim l :: more rest
+        | _ -> []
+      in
+      let rec find = function
+        | [] -> String.trim plain
+        | l :: rest when String.starts_with ~prefix l ->
+            let first =
+              String.sub l (String.length prefix)
+                (String.length l - String.length prefix)
+            in
+            String.concat " " (String.trim first :: more rest)
+        | _ :: rest -> find rest
+      in
+      find (String.split_on_char '\n' plain)
     in
     prerr_string (Buffer.contents buf);
     if json then
