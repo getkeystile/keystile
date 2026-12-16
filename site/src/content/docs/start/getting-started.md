@@ -106,11 +106,16 @@ that runs as the same OS user, see
      -d '{"name": "cli"}' http://127.0.0.1:14321/api/v1/tokens
    ```
 
-   The answer is JSON. Its `"token"` field starts with `ks_api_`. Copy it
-   into a variable that is not shown and not exported:
+   The answer is JSON. Its `"token"` field starts with `ks_api_`. Paste it
+   and press Enter. Nothing is shown:
 
    ```sh
-   read -rs TOKEN   # paste the ks_api_... token and press Enter
+   read -rs TOKEN
+   ```
+
+   Then set the variables that the next steps use:
+
+   ```sh
    API=http://127.0.0.1:14321/api/v1
    AUTH="Authorization: Bearer $TOKEN"
    ```
@@ -119,7 +124,17 @@ that runs as the same OS user, see
 
    ```sh
    curl -H "$AUTH" -d '{"name": "main"}' $API/vaults
-   read -rs VALUE   # paste your GitHub token and press Enter
+   ```
+
+   Paste your GitHub token and press Enter. Nothing is shown:
+
+   ```sh
+   read -rs VALUE
+   ```
+
+   Then store it, and add the service:
+
+   ```sh
    printf '{"value": "%s"}' "$VALUE" |
      curl -H "$AUTH" -X PUT -d @- $API/vaults/main/credentials/GITHUB_TOKEN
    unset VALUE
@@ -204,11 +219,16 @@ write-only, and older versions do not support that.
 
    It ends with `OpenTofu has been successfully initialized!`
 
-4. Apply the configuration. Read your GitHub token into a variable that is
-   not shown, and give it and the API token to this command only:
+4. Apply the configuration. Paste your GitHub token and press Enter.
+   Nothing is shown:
 
    ```sh
-   read -rs VALUE   # paste your GitHub token and press Enter
+   read -rs VALUE
+   ```
+
+   Then give it and the API token to this command only:
+
+   ```sh
    TF_VAR_github_token=$VALUE KEYSTILE_TOKEN=$TOKEN tofu apply
    unset VALUE
    ```
@@ -229,10 +249,16 @@ The resources are in the
 
 ## Run the agent
 
-In a terminal other than the server's, and not the one that holds `TOKEN`:
+Open a terminal other than the server's, and not the one that holds
+`TOKEN`. Paste the run token and press Enter. Nothing is shown:
 
 ```sh
-read -rs RUN_TOKEN   # paste the token and press Enter; it is not shown
+read -rs RUN_TOKEN
+```
+
+Then run `curl` through keystile:
+
+```sh
 KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- curl https://api.github.com/user
 ```
 

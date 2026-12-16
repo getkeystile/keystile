@@ -8,8 +8,8 @@ keystile is a single binary for macOS 14 or later on Apple silicon, and for
 Linux on amd64 and arm64. On an Intel Mac or on Windows, run the
 [container image](#container-image) instead.
 
-Every way below installs the same binary. The install script is the
-quickest.
+Every way below gives you the same `keystile` command. The install script
+is the quickest.
 
 ## Install script
 
