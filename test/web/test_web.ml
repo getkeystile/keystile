@@ -83,7 +83,7 @@ let with_env f =
 
 type auth = Token of string | Basic of string * string | Anonymous
 
-let call env ?(auth = Token env.token) ?client meth target ?body () =
+let call env ?(auth = Token env.token) ?client ?raw meth target ?body () =
   let headers =
     match auth with
     | Token t -> [ ("Authorization", "Bearer " ^ t) ]
@@ -91,7 +91,12 @@ let call env ?(auth = Token env.token) ?client meth target ?body () =
         [ ("Authorization", "Basic " ^ Base64.encode_string (u ^ ":" ^ p)) ]
     | Anonymous -> []
   in
-  let body = match body with Some j -> Yojson.Safe.to_string j | None -> "" in
+  let body =
+    match (raw, body) with
+    | Some raw, _ -> raw
+    | None, Some j -> Yojson.Safe.to_string j
+    | None, None -> ""
+  in
   let req = Dream.request ~method_:meth ~target ~headers body in
   Option.iter (Dream.set_client req) client;
   let* resp = Api.handler env.api req in
@@ -159,6 +164,45 @@ let tests =
         Alcotest.(check string)
           "code" "not_found"
           (to_string (member "error" j)));
+    test "a body that is not JSON is refused without quoting it" (fun env ->
+        let* r =
+          call_json env `POST "/api/v1/vaults"
+            ~body:(`Assoc [ ("name", `String "main") ])
+            ()
+        in
+        let _ = expect "create vault" 201 r in
+        (* Yojson's message quotes the body from where it breaks. *)
+        let cases =
+          [
+            ( {|{"value": "sk-abcdefghijklmnop"x0123456789"}|},
+              "x0123456789",
+              "the body is not valid JSON (line 1, bytes 31-44)" );
+            ( {|{"value": "ab\qsecretrest"}|},
+              "qsecretrest",
+              "the body is not valid JSON (line 1, bytes 14-27)" );
+            ( {|{"value": "abcsecret|},
+              "abcsecret",
+              "the body is not valid JSON (line 1, bytes 19-20)" );
+            ("", "", "the body is not valid JSON");
+          ]
+        in
+        Lwt_list.iter_s
+          (fun (raw, secret, message) ->
+            let+ status, text =
+              call env `PUT "/api/v1/vaults/main/credentials/T" ~raw ()
+            in
+            Alcotest.(check int) "status" 400 status;
+            Alcotest.(check string)
+              "message" message
+              (to_string (member "message" (Yojson.Safe.from_string text)));
+            let n = String.length secret in
+            let rec go i =
+              i + n <= String.length text
+              && (String.sub text i n = secret || go (i + 1))
+            in
+            if n > 0 && go 0 then
+              Alcotest.failf "the value is in the answer: %s" text)
+          cases);
     test "vaults, credentials, services, agents and sessions" (fun env ->
         let* r =
           call_json env `POST "/api/v1/vaults"
