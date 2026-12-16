@@ -42,8 +42,9 @@ branch names in [CONTRIBUTING.md](CONTRIBUTING.md), a new decision as an ADR
 from [the template](docs/adr/template.md) ([how](docs/adr/README.md)),
 dependencies in [docs/dependencies.md](docs/dependencies.md).
 
-- Before a change is done, `nix build` passes (all the tests and the format
-  check) and `dune fmt` leaves no changes.
+- Before a change is done, `nix build` passes: it runs all the tests and the
+  format check, as CI does
+  ([CONTRIBUTING.md](CONTRIBUTING.md#before-you-open-a-pull-request)).
 - A change to the Web API changes [docs/openapi.yaml](docs/openapi.yaml) too;
   a test fails when the routes and the spec disagree.
 - A change in behavior changes the page of

@@ -7,8 +7,28 @@ Report vulnerabilities as [SECURITY.md](SECURITY.md) says, not in a pull request
 
 ## Development
 
-The development environment comes from the Nix flake, which pins OCaml, the
-OCaml libraries, ocamlformat and Go:
+You need Nix with flakes enabled. The flake pins OCaml, the OCaml libraries,
+ocamlformat and Go.
+
+### Before you open a pull request
+
+Run `nix build`. It builds keystile and runs all the tests and the format
+check, as CI does:
+
+```sh
+nix build
+```
+
+If the format check fails, run `nix develop -c dune fmt` and commit the
+changes. CI also runs the tests on PostgreSQL. To run those too, see
+[Tests on PostgreSQL](#tests-on-postgresql).
+
+A change to the Terraform provider passes its own checks too. They are in
+[Terraform provider](#terraform-provider).
+
+### While you work
+
+`dune` in the development shell is faster than `nix build`:
 
 ```sh
 nix develop
@@ -16,7 +36,11 @@ dune build @install @runtest
 dune fmt
 ```
 
-The coverage of the tests, with bisect_ppx ([ADR 038](docs/adr/038-measure-coverage-with-bisect-ppx-and-coveralls.md)); CI reports it to Coveralls:
+### Coverage
+
+To measure the coverage of the tests with bisect_ppx
+([ADR 038](docs/adr/038-measure-coverage-with-bisect-ppx-and-coveralls.md)),
+run these in the development shell. CI reports the coverage to Coveralls:
 
 ```sh
 rm -rf _coverage && mkdir -p _coverage/data && export BISECT_FILE=$PWD/_coverage/data/bisect
@@ -24,8 +48,21 @@ dune runtest --instrument-with bisect_ppx --build-dir "$PWD/_coverage/build"
 bisect-ppx-report summary --coverage-path _coverage/data --per-file
 ```
 
-The Terraform provider; its acceptance tests run against a keystile server
-given by `KEYSTILE_ENDPOINT` and `KEYSTILE_TOKEN`, with OpenTofu:
+### Terraform provider
+
+Before a pull request that changes the provider, run its checks, as CI does.
+`gofmt -l .` prints nothing:
+
+```sh
+cd terraform-provider-keystile
+nix develop .#go -c gofmt -l .
+nix develop .#go -c go mod tidy -diff
+nix develop .#go -c go vet ./...
+nix develop .#go -c go test ./...
+```
+
+Its acceptance tests run against a keystile server given by
+`KEYSTILE_ENDPOINT` and `KEYSTILE_TOKEN`, with OpenTofu:
 
 ```sh
 nix develop -c sh -c 'cd terraform-provider-keystile && go test ./...'
@@ -40,13 +77,15 @@ and is skipped without them. The server must trust the certificate's CA
 (`OCAML_EXTRA_CA_CERTS=ca.pem keystile server ...`) and run with
 `--allow-private-upstream 127.0.0.1/32`.
 
-Its pages for the registries, in `terraform-provider-keystile/docs/`, are
+The provider's pages for the registries, in `terraform-provider-keystile/docs/`, are
 generated from the schema and `examples/`; generate them again after changing
 either:
 
 ```sh
 nix develop .#tfacc -c sh -c 'cd terraform-provider-keystile && ./scripts/docs.sh'
 ```
+
+### Website
 
 The website in `site/` (Astro and Starlight) holds the documents for users
 and operators; GitHub Pages publishes it from `main`. Build it and look at it
@@ -56,13 +95,17 @@ locally with:
 nix develop .#site -c sh -c 'cd site && npm ci && npm run build && npm run preview'
 ```
 
-`nix flake check` builds keystile and runs the tests and the format check, as
-CI does, and runs the tests again on PostgreSQL (`checks.<system>.postgres`).
-To run them on a PostgreSQL server of your own (the devShell has
-`postgresql`), give its database in `KEYSTILE_TEST_DATABASE_URL`, such as
-`postgresql:///keystile_test?host=/tmp`; each test makes a schema there and
-drops it afterwards. The opam file is generated from `dune-project`, for publishing to
-opam.
+### Tests on PostgreSQL
+
+`nix flake check` runs the tests again on PostgreSQL
+(`checks.<system>.postgres`), as CI does. To run them on a PostgreSQL server of
+your own, give its database in `KEYSTILE_TEST_DATABASE_URL`, such as
+`postgresql:///keystile_test?host=/tmp`. The development shell has
+`postgresql`. Each test makes a schema there and drops it afterwards.
+
+### More
+
+The opam file is generated from `dune-project`, for publishing to opam.
 
 [docs/dependencies.md](docs/dependencies.md) says how to update the
 dependencies, [spec/README.md](spec/README.md) how to check the TLA+
