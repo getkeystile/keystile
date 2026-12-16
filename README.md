@@ -10,18 +10,19 @@
   <a href="https://github.com/getkeystile/keystile/releases/latest"><img src="https://img.shields.io/github/v/release/getkeystile/keystile?color=5a43db" alt="Latest release"></a>
 </p>
 
-keystile is a credential-brokering proxy for AI agents, written in OCaml.
-The agent holds only a short-lived session token: keystile adds the
-credentials on the way to the API, so the agent never has them.
+keystile keeps API keys out of your AI agents. An agent that holds a key can
+leak it through a log, a prompt or a malicious package. With keystile, the
+agent sends its HTTPS traffic through keystile's proxy and holds only a
+short-lived session token. keystile adds the real credential on the way to
+the API.
 
 ```sh
-keystile init --email you@example.com   # asks for the master and owner passwords
-keystile server                         # Web UI and API on :14321, proxy on :14322
-KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- curl https://api.github.com/user
+keystile init --email you@example.com   # asks for a master password and your Web UI password
+keystile server                         # Web UI on http://127.0.0.1:14321, proxy on 127.0.0.1:14322
 ```
 
-The third line needs a vault, a service for `api.github.com` and an agent
-with a run token in `RUN_TOKEN`: [Getting started](https://getkeystile.github.io/keystile/start/getting-started/).
+Then add a credential, a service and an agent, and run the agent through
+keystile: [Getting started](https://getkeystile.github.io/keystile/start/getting-started/).
 
 ## How it works
 
@@ -75,7 +76,7 @@ curl -fsSL https://github.com/getkeystile/keystile/releases/latest/download/inst
 ```
 
 Homebrew, mise, single binaries, the container image and Nix are in
-[Getting keystile](https://getkeystile.github.io/keystile/start/install/).
+[Install keystile](https://getkeystile.github.io/keystile/start/install/).
 
 ## Documentation
 
