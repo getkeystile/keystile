@@ -1,7 +1,7 @@
 # TLA+ specification
 
 `Keystile.tla` models the rules of the proxy described in
-[docs/architecture.md](../docs/architecture.md): users change credentials,
+[How keystile works](../site/src/content/docs/how-it-works/index.md): users change credentials,
 services, the unmatched host policy, grants, the members of vaults and
 sessions, while agents open
 connections and send requests, in any interleaving. `MC.tla` and `MC.cfg` give the model

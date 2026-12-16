@@ -1,0 +1,42 @@
+---
+title: keystile
+description: keystile is a credential-brokering proxy for AI agents. The agent holds only a short-lived session token; keystile adds the credentials on the way to the API.
+template: splash
+editUrl: false
+hero:
+  title: Credential proxy for AI agents
+  tagline: The agent holds only a short-lived session token. keystile adds the credentials on the way to the API, so the agent never has them.
+  image:
+    light: ../../../../docs/images/log-light.png
+    dark: ../../../../docs/images/log-dark.png
+    alt: "The request log of a vault in the Web UI: requests with a credential added, and hosts refused with 403"
+  actions:
+    - text: Get started
+      link: /keystile/start/getting-started/
+      icon: right-arrow
+    - text: GitHub
+      link: https://github.com/getkeystile/keystile
+      icon: external
+      variant: minimal
+---
+
+import HowItWorks from '../../components/HowItWorks.astro';
+
+## How it works
+
+<HowItWorks />
+
+- Credential values never reach the agent, the request log, the logs or
+  Web API responses. They are encrypted at rest under a master password.
+- A host that no service names is refused, unless the vault's policy is
+  `passthrough`: then the request goes on without credentials.
+
+## Highlights
+
+- A Web UI in English and Japanese, light and dark, that works without JavaScript.
+- A refused agent can send a proposal for the service it needs, and a person approves it in the Web UI.
+- Agent skills for the agent behind keystile and for setting keystile up.
+- A Terraform and OpenTofu provider for vaults, credentials, services and agents.
+- Login with OpenID Connect, and roles per instance and per vault.
+
+keystile is MIT licensed.

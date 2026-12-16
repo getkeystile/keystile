@@ -1,0 +1,116 @@
+---
+// Starlight's Hero (components/Hero.astro in @astrojs/starlight), with the
+// install commands under the buttons, and the image as wide as the text
+// beside it, so that the Web UI can be read.
+import { Image } from 'astro:assets';
+import { Code, LinkButton } from '@astrojs/starlight/components';
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, image, actions = [] } = data.hero || {};
+const brew = 'brew install getkeystile/tap/keystile';
+const script =
+  'curl -fsSL https://github.com/getkeystile/keystile/releases/latest/download/install.sh | sh';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const lightImage = image && 'light' in image ? image.light : undefined;
+const darkImage = image && 'dark' in image ? image.dark : image && 'file' in image ? image.file : undefined;
+const alt = image?.alt || '';
+---
+
+<div class="hero">
+  <div class="sl-flex stack">
+    <div class="sl-flex copy">
+      <h1 id="_top" data-page-title set:html={title} />
+      {tagline && <div class="tagline" set:html={tagline} />}
+    </div>
+    {actions.length > 0 && (
+      <div class="sl-flex actions">
+        {actions.map(({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
+          <LinkButton {href} {variant} icon={icon?.name} class:list={[className]} {...attrs}>
+            {text}
+          </LinkButton>
+        ))}
+      </div>
+    )}
+    <div class="sl-flex install">
+      <Code code={brew} lang="sh" frame="none" />
+      <p>Or with the install script:</p>
+      <div class="script"><Code code={script} lang="sh" frame="none" /></div>
+      <p>mise, single binaries, the container image and Nix are in <a href={`${base}/start/install/`}>Getting keystile</a>.</p>
+    </div>
+  </div>
+  {darkImage && <Image src={darkImage} {alt} loading="eager" class:list={['shot', { 'light:sl-hidden': Boolean(lightImage) }]} />}
+  {lightImage && <Image src={lightImage} {alt} loading="eager" class="shot dark:sl-hidden" />}
+</div>
+
+<style>
+  .hero {
+    display: grid;
+    grid-template-columns: 100%;
+    gap: 2rem;
+    padding-bottom: 1rem;
+  }
+  /* min-width: 0 lets the long command scroll instead of widening the column. */
+  .stack,
+  .install,
+  .script {
+    min-width: 0;
+  }
+  .stack {
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+  .copy {
+    flex-direction: column;
+    gap: 1rem;
+  }
+  h1 {
+    font-size: clamp(var(--sl-text-3xl), calc(0.25rem + 4vw), var(--sl-text-5xl));
+    line-height: var(--sl-line-height-headings);
+    font-weight: 600;
+    color: var(--sl-color-white);
+    text-wrap: balance;
+  }
+  .tagline {
+    font-size: clamp(var(--sl-text-base), calc(0.0625rem + 2vw), var(--sl-text-xl));
+    color: var(--sl-color-gray-2);
+    text-wrap: pretty;
+  }
+  .actions {
+    gap: 1rem 2rem;
+    flex-wrap: wrap;
+  }
+  .install {
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .install :global(.expressive-code) {
+    margin: 0;
+  }
+  .install p {
+    margin: 0;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  .install p a {
+    color: var(--sl-color-text-accent);
+  }
+  /* The long command scrolls sideways rather than break inside a word. */
+  .script :global(pre) {
+    font-size: var(--sl-text-xs);
+  }
+  /* A screenshot, set apart from the page by a border only. */
+  .shot {
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.5rem;
+  }
+  @media (min-width: 50rem) {
+    .hero {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+      align-items: center;
+      gap: 3rem;
+      padding-block: clamp(2.5rem, calc(1rem + 6vmin), 6rem);
+    }
+  }
+</style>

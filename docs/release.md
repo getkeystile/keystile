@@ -26,7 +26,9 @@ Once the repository exists, before the first tag:
 3. Under Settings, "General", enable Discussions, and keep only a Q&A
    category in it. `.github/ISSUE_TEMPLATE/config.yml` sends questions
    there.
-4. After the first push to main, wait for the other workflows to pass, then
+4. Under Settings, "Pages", set the source to "GitHub Actions":
+   `.github/workflows/site.yml` deploys the website from main.
+5. After the first push to main, wait for the other workflows to pass, then
    run Release by hand on main (Actions, "Release", "Run workflow"). It
    builds and tries the image and the binaries, and fills the Cachix cache,
    but publishes nothing. Tag only once both have passed: the tag's run is
@@ -60,7 +62,7 @@ the container image take it from there.
    ```
 
    For the first release, the version is set before `getkeystile/keystile` is
-   made: tag its one commit, once step 4 of
+   made: tag its one commit, once step 5 of
    [The public repository](#the-public-repository) has passed.
 
 3. `.github/workflows/release.yml` checks that the tag is the version, and:
@@ -210,7 +212,7 @@ CI here runs `goreleaser check` and a snapshot build on each change, and checks
 that `docs/` is generated from the current schema.
 
 The first release, on the same day as keystile 0.1.0: the Terraform example
-in `docs/getting-started.md` works only once the provider is in the registries, and
+in Getting started (`site/src/content/docs/start/getting-started.md`) works only once the provider is in the registries, and
 registry.terraform.io publishes a provider only once it has a published
 GitHub release.
 

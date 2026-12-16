@@ -1,8 +1,12 @@
-# The command line for scripts and agents
+---
+title: The command line for scripts and agents
+sidebar:
+  label: Command line
+---
 
 How `keystile` behaves when a script or an agent runs it. The commands and
 their options are in `keystile <command> --help`. Why it is this way is in
-[ADR 014](adr/014-json-output-and-exit-codes.md).
+[ADR 014](https://github.com/getkeystile/keystile/blob/main/docs/adr/014-json-output-and-exit-codes.md).
 
 ## Output
 
@@ -48,7 +52,7 @@ token in `HTTPS_PROXY`), the server's side otherwise; `--agent` and
 `--server` choose. It changes nothing, and prints no token, password or
 credential. Each check is `{"id", "status", "message", "fix"?}`, with
 `status` one of `pass`, `warn`, `fail` and `skip`. Why it does not fix
-anything is in [ADR 016](adr/016-doctor-checks-and-does-not-fix.md).
+anything is in [ADR 016](https://github.com/getkeystile/keystile/blob/main/docs/adr/016-doctor-checks-and-does-not-fix.md).
 
 | Side | Checks (`id`) |
 |---|---|
@@ -59,7 +63,7 @@ anything is in [ADR 016](adr/016-doctor-checks-and-does-not-fix.md).
 
 The commands that call the Web API (`run`, `run-token`, `doctor`) check an
 HTTPS endpoint's certificate with ocaml-tls
-([ADR 019](adr/019-the-cli-calls-the-web-api-with-ocaml-tls.md)). They
+([ADR 019](https://github.com/getkeystile/keystile/blob/main/docs/adr/019-the-cli-calls-the-web-api-with-ocaml-tls.md)). They
 trust the file in `SSL_CERT_FILE`, else the one in `NIX_SSL_CERT_FILE`, else
 the system's store: the System and system root keychains on macOS, the
 usual bundle under `/etc` on Linux. `SSL_CERT_FILE` wins when both are set;
@@ -87,5 +91,5 @@ verify fails with `unreachable` and a message that contains
 
 Adding a key, a code or a command is not a breaking change. Removing or
 renaming a key or a code, changing what one means, or changing an exit code
-is: it gets a `!` in the commit title ([CONTRIBUTING.md](../CONTRIBUTING.md))
+is: it gets a `!` in the commit title ([CONTRIBUTING.md](https://github.com/getkeystile/keystile/blob/main/CONTRIBUTING.md))
 and a line in the release notes.

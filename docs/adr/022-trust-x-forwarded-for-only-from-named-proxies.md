@@ -12,7 +12,7 @@ lock everyone out. Dream reads neither `X-Forwarded-For` nor `Forwarded`.
 ## Decision
 
 Read `X-Forwarded-For` only when the connection comes from a proxy named with
-`--trusted-proxy`, as [architecture.md](../architecture.md#ways-to-authenticate)
+`--trusted-proxy`, as [Ways to authenticate](https://getkeystile.github.io/keystile/how-it-works/authentication/#ways-to-authenticate)
 describes.
 
 ## Alternatives

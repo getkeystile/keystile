@@ -1,6 +1,7 @@
 (** Logging in to the Web UI with OpenID Connect: the authorization code flow
     with PKCE against one provider found by discovery, and the checks of its ID
-    tokens. See "Ways to authenticate" in [docs/architecture.md] and
+    tokens. See "Ways to authenticate" in
+    [site/src/content/docs/how-it-works/authentication.md] and
     [docs/adr/013-log-in-with-openid-connect.md].
 
     Only RS256 and ES256 signatures are accepted. HTTP goes through {!http}, so

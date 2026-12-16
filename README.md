@@ -21,7 +21,7 @@ KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- curl https://api.github.com/user
 ```
 
 The third line needs a vault, a service for `api.github.com` and an agent
-with a run token in `RUN_TOKEN`: [Getting started](docs/getting-started.md).
+with a run token in `RUN_TOKEN`: [Getting started](https://getkeystile.github.io/keystile/start/getting-started/).
 
 ## How it works
 
@@ -43,23 +43,23 @@ flowchart TB
   placeholder is replaced only in the headers and query parameters that the
   service names, or in the body when a substitution asks for it. An upstream
   that echoes a credential back still shows it to the agent
-  ([services](docs/architecture.md#services)).
+  ([services](https://getkeystile.github.io/keystile/how-it-works/services/)).
 - A host that no service names is refused, unless the vault's policy is
   `passthrough`: then the request goes on without credentials.
 - Every request made with a valid session is logged, and removing an agent's
-  access revokes its sessions ([proxy flow](docs/architecture.md#proxy-flow)).
+  access revokes its sessions ([proxy flow](https://getkeystile.github.io/keystile/how-it-works/proxy-flow/)).
 
 ## Highlights
 
-- [A Web UI](docs/architecture.md#web-ui) in English and Japanese, light and dark, that works without JavaScript.
-- A refused agent can send a [proposal](docs/architecture.md#proposals) for the service it needs, and a person approves it in the Web UI.
-- [Agent skills](docs/agents.md#agent-skills) for the agent behind keystile and for setting keystile up.
+- [A Web UI](https://getkeystile.github.io/keystile/how-it-works/web-ui/) in English and Japanese, light and dark, that works without JavaScript.
+- A refused agent can send a [proposal](https://getkeystile.github.io/keystile/how-it-works/proposals/) for the service it needs, and a person approves it in the Web UI.
+- [Agent skills](https://getkeystile.github.io/keystile/agents/skills/) for the agent behind keystile and for setting keystile up.
 - [A Terraform and OpenTofu provider](terraform-provider-keystile/README.md) for vaults, credentials, services and agents.
-- OAuth credentials whose access token keystile [refreshes](docs/architecture.md#oauth-credentials) before it expires.
-- A [record of changes](docs/architecture.md#record-of-changes): who changed what, never a value.
-- Login with [OpenID Connect](docs/deployment.md#log-in-with-an-openid-connect-provider), and [roles](docs/architecture.md#users-and-roles) per instance and per vault.
-- [SQLite or PostgreSQL](docs/deployment.md#postgresql), with [several servers](docs/deployment.md#several-servers) on one PostgreSQL database.
-- `--json` on [every command](docs/cli.md) but `server`, and `keystile doctor` to check a setup.
+- OAuth credentials whose access token keystile [refreshes](https://getkeystile.github.io/keystile/how-it-works/oauth-credentials/) before it expires.
+- A [record of changes](https://getkeystile.github.io/keystile/how-it-works/record-of-changes/): who changed what, never a value.
+- Login with [OpenID Connect](https://getkeystile.github.io/keystile/deploy/openid-connect/), and [roles](https://getkeystile.github.io/keystile/how-it-works/authentication/#users-and-roles) per instance and per vault.
+- [SQLite or PostgreSQL](https://getkeystile.github.io/keystile/deploy/postgresql/), with [several servers](https://getkeystile.github.io/keystile/deploy/several-servers/) on one PostgreSQL database.
+- `--json` on [every command](https://getkeystile.github.io/keystile/reference/cli/) but `server`, and `keystile doctor` to check a setup.
 
 ## Screenshots
 
@@ -75,15 +75,17 @@ curl -fsSL https://github.com/getkeystile/keystile/releases/latest/download/inst
 ```
 
 Homebrew, mise, single binaries, the container image and Nix are in
-[Getting keystile](docs/deployment.md#getting-keystile).
+[Getting keystile](https://getkeystile.github.io/keystile/start/install/).
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md): the first vault, service and agent.
-- [Setting up agents](docs/agents.md): Claude Code, Codex, gh, git, npm and pip.
-- [Deployment](docs/deployment.md): running the server.
-- [Architecture](docs/architecture.md): how keystile works, and what it promises.
-- [The command line](docs/cli.md) for scripts and agents, the [Web API](docs/openapi.yaml), and [llms.txt](llms.txt) for LLMs.
+The documents are on [the website](https://getkeystile.github.io/keystile/).
+
+- [Getting started](https://getkeystile.github.io/keystile/start/getting-started/): the first vault, service and agent.
+- [Setting up agents](https://getkeystile.github.io/keystile/agents/): Claude Code, Codex, gh, git, npm and pip.
+- [Deployment](https://getkeystile.github.io/keystile/deploy/): running the server.
+- [How keystile works](https://getkeystile.github.io/keystile/how-it-works/), and what it promises.
+- [The command line](https://getkeystile.github.io/keystile/reference/cli/) for scripts and agents, the [Web API](docs/openapi.yaml), and [llms.txt](llms.txt) for LLMs.
 - [Decisions](docs/adr/README.md), [Security](SECURITY.md) and [Contributing](CONTRIBUTING.md).
 
 keystile is inspired by

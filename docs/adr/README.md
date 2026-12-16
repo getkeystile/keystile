@@ -1,7 +1,7 @@
 # Architecture decision records
 
 Why keystile is built the way it is. How it works is in
-[architecture.md](../architecture.md). A new record copies
+[How keystile works](https://getkeystile.github.io/keystile/how-it-works/). A new record copies
 [template.md](template.md) and takes the next number; Status is Proposed,
 Accepted, or Superseded by the record that replaces it.
 
@@ -23,7 +23,7 @@ Accepted, or Superseded by the record that replaces it.
 | [014](014-json-output-and-exit-codes.md) | Promise a JSON form for the command line's results, with keystile's own exit codes | Accepted | `--json` prints `ok` and `data` or `error`, without prompts; exit codes 0, 1, 2, and 125 to 127 in `keystile run`. |
 | [015](015-ship-agent-skills-in-the-binary.md) | Keep the agent skills in the repository, and ship them in the binary | Accepted | `keystile-agent` and `keystile-setup` in `skills/`, embedded; `keystile skills add` writes them with a version and a hash, and keeps changed ones. |
 | [016](016-doctor-checks-and-does-not-fix.md) | Check the setup with keystile doctor, without fixing it | Accepted | Agent or server side, read-only, no secrets printed, exit 3 on a failed check; `keystile run` passes `KEYSTILE_ENDPOINT`. |
-| [017](017-llms-txt-in-the-repository.md) | Put llms.txt at the root of the repository, not on the server | Accepted | An index of the documents and skills as raw Markdown links, checked by a test; no copies per page, no `llms-full.txt`. |
+| [017](017-llms-txt-in-the-repository.md) | Put llms.txt at the root of the repository, not on the server | Accepted; `llms-full.txt` on the site by [035](035-publish-the-documents-as-a-starlight-site.md) | An index of the documents and skills as raw Markdown links, checked by a test; no copies per page, no `llms-full.txt`. |
 | [018](018-pass-the-original-trust-to-doctor.md) | Pass the trust that keystile run started with, for doctor's Web API calls | Accepted | `KEYSTILE_ENDPOINT_CA_FILE` for an HTTPS Web API: the original `SSL_CERT_FILE` or `NIX_SSL_CERT_FILE`, or the system's trust; not secret. |
 | [019](019-the-cli-calls-the-web-api-with-ocaml-tls.md) | Call the Web API from the command line with ocaml-tls and ca-certs | Accepted | One client for `run`, `run-token` and `doctor`; the trust is read as the proxy reads it, so public CAs verify without `SSL_CERT_FILE`. |
 | [020](020-release-static-binaries-built-with-nix.md) | Release static binaries built with Nix | Accepted | OpenSSL, GMP, SQLite and libev linked statically (musl on Linux), as `keystile_<version>_<os>_<arch>.tar.gz` with checksums and attestations; no macOS on Intel. |
@@ -41,4 +41,5 @@ Accepted, or Superseded by the record that replaces it.
 | [032](032-build-the-image-from-the-static-binary.md) | Build the container image from the static binary | Accepted | The image holds the Linux binary of the archives, the CA certificates and the licenses; one `THIRD_PARTY_LICENSES`, made from the sources, covers both. |
 | [033](033-write-the-ui-html-with-a-module-of-its-own.md) | Write the Web UI's HTML with a module of keystile's own | Accepted | dream-html and pure-html are GPL; `lib/web/html.ml` has only what the UI uses, and escapes text, attributes and URLs. |
 | [034](034-publish-the-image-on-ghcr-only.md) | Publish the container image on ghcr.io only | Accepted | A Docker Hub organization needs a paid plan; ghcr.io is free for public images and takes `GITHUB_TOKEN`. |
+| [035](035-publish-the-documents-as-a-starlight-site.md) | Publish the documents for users and operators as a Starlight site | Accepted | Pages in `site/src/content/docs/`, built with Astro and Starlight and published by GitHub Pages; `docs/` keeps what contributors read; the site serves `llms.txt` and `llms-full.txt` too. |
 | [036](036-cache-the-linux-release-build-on-cachix.md) | Cache the Linux release build on Cachix | Accepted | The public cache `getkeystile`, written only by runs on main and on tags; pull requests read it. |

@@ -1,0 +1,6 @@
+; The website (Astro), not OCaml: dune sees only its pages, as data for
+; test/docs, and never node_modules.
+
+(dirs src)
+
+(data_only_dirs src)

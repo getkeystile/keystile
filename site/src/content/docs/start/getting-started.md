@@ -1,10 +1,12 @@
-# Getting started
+---
+title: Getting started
+---
 
 From a new server to an agent's first request through keystile: a vault with
 a GitHub token, a service for `api.github.com`, an agent, and a run token for
-`keystile run`. Getting keystile is in
-[deployment](deployment.md#getting-keystile), and setting up Claude Code,
-Codex, gh and git in [agents](agents.md).
+`keystile run`. Installing keystile is in
+[Getting keystile](/keystile/start/install/), and setting up Claude Code,
+Codex, gh and git in [Setting up agents](/keystile/agents/).
 
 ## Start the server
 
@@ -22,11 +24,11 @@ access to the vault; then create a run token on the agent's page.
 A value entered in the Web UI stays out of the shell altogether.
 
 How the UI picks its language and theme is in
-[Web UI](architecture.md#web-ui). Users can also log in with
-[OpenID Connect](deployment.md#log-in-with-an-openid-connect-provider).
-Who can do what is in [users and roles](architecture.md#users-and-roles),
+[Web UI](/keystile/how-it-works/web-ui/). Users can also log in with
+[OpenID Connect](/keystile/deploy/openid-connect/).
+Who can do what is in [users and roles](/keystile/how-it-works/authentication/#users-and-roles),
 and where changes are recorded in
-[record of changes](architecture.md#record-of-changes).
+[record of changes](/keystile/how-it-works/record-of-changes/).
 
 ## With the Web API
 
@@ -57,7 +59,7 @@ curl -H "$AUTH" -X PUT $API/agents/bot/vaults/main
 KEYSTILE_TOKEN=$TOKEN keystile run-token create --name laptop --agent bot --vault main   # prints ks_run_...
 ```
 
-The other routes are in [openapi.yaml](openapi.yaml).
+The other routes are in [openapi.yaml](https://github.com/getkeystile/keystile/blob/main/docs/openapi.yaml).
 
 ## With Terraform
 
@@ -106,9 +108,9 @@ resource "keystile_agent_vault_access" "bot_main" {
 ```
 
 The resources are in the
-[provider's documentation](../terraform-provider-keystile/docs/index.md),
+[provider's documentation](https://github.com/getkeystile/keystile/blob/main/terraform-provider-keystile/docs/index.md),
 an OAuth credential's `oauth` block in
-[keystile_credential](../terraform-provider-keystile/docs/resources/credential.md).
+[keystile_credential](https://github.com/getkeystile/keystile/blob/main/terraform-provider-keystile/docs/resources/credential.md).
 Create the run token in the Web UI or with `keystile run-token create`, as
 above.
 
@@ -125,11 +127,11 @@ KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- curl https://api.github.com/user
 `keystile run` takes only a run token, since the command it runs can read
 whatever token it was given. To stop an agent, revoke its run token (on the
 agent's page, or `keystile run-token revoke`), which also revokes its
-sessions ([run tokens](architecture.md#run-tokens)). To tell one job's
+sessions ([run tokens](/keystile/how-it-works/authentication/#run-tokens)). To tell one job's
 requests from another's in the request log, give the session a label:
 `keystile run --label job-42 -- <cmd>`
-([sessions](architecture.md#sessions)).
-`keystile doctor` checks the setup from either side ([cli](cli.md#doctor)).
+([sessions](/keystile/how-it-works/authentication/#sessions)).
+`keystile doctor` checks the setup from either side ([Command line](/keystile/reference/cli/#doctor)).
 
 ## OAuth credentials
 
@@ -149,9 +151,9 @@ curl -H "$AUTH" -X PUT -d @- $API/vaults/main/credentials/GOOGLE_TOKEN
 When you are done, `unset TOKEN AUTH REFRESH_TOKEN`, or close the shell.
 
 With `--public-url`, the Web UI can instead connect one through the
-provider's consent page ([deployment](deployment.md#connect-oauth-credentials)).
+provider's consent page ([Connect OAuth credentials](/keystile/deploy/oauth-credentials/)).
 How the refreshes work is in
-[OAuth credentials](architecture.md#oauth-credentials).
+[OAuth credentials](/keystile/how-it-works/oauth-credentials/).
 
 ## When a host is refused
 
@@ -159,5 +161,5 @@ An agent can propose the service it needs, with the credentials to create but
 never their values; a member of the vault enters the values and approves it
 on the vault's Proposals tab. In a vault that Terraform manages, turn
 proposals off with `proposals_enabled`. See
-[proposals](architecture.md#proposals), and what an agent sees in
-[agents](agents.md#when-keystile-refuses-a-request).
+[proposals](/keystile/how-it-works/proposals/), and what an agent sees in
+[When keystile refuses a request](/keystile/agents/refused-requests/).

@@ -1,5 +1,6 @@
 (** The client's address behind a trusted reverse proxy, from [X-Forwarded-For].
-    See "Ways to authenticate" in [docs/architecture.md]. *)
+    See "Ways to authenticate" in
+    [site/src/content/docs/how-it-works/authentication.md]. *)
 
 val prefix_of_string : string -> (Ipaddr.Prefix.t, string) result
 (** A range in CIDR notation, such as [127.0.0.1/32], or a single address. A

@@ -4,7 +4,8 @@
 |---|---|---|
 | GitHub Actions | commit SHA in `.github/workflows/` | Dependabot, weekly, releases at least 7 days old |
 | Go modules of the Terraform provider | `terraform-provider-keystile/go.sum` | Dependabot, weekly, releases at least 7 days old |
-| OCaml, the OCaml libraries, ocamlformat, Go, TLC | `flake.lock` (nixpkgs) | by hand, below |
+| npm packages of the website | `site/package-lock.json`, with exact versions in `site/package.json` | Dependabot, weekly, releases at least 7 days old; by hand, [below](#the-websites-npm-packages) |
+| OCaml, the OCaml libraries, ocamlformat, Go, TLC, Node | `flake.lock` (nixpkgs) | by hand, below |
 | Lower bounds of the OCaml libraries | `dune-project` (generates `keystile.opam`) | by hand, when the code needs a newer version |
 
 Dependabot does not update opam packages or Nix flakes, so the libraries
@@ -35,6 +36,46 @@ that keystile builds with come from the nixpkgs revision in `flake.lock`.
    advisories of the library's repository.
 5. Write the revision, the versions that changed and what was checked in the
    commit message.
+
+## The website's npm packages
+
+The website (`site/`) is built with Astro and its theme Starlight (both
+MIT), and `starlight-llms-txt` (MIT) writes its `llms.txt` and
+`llms-full.txt`. They are used only to build the site: nothing of them is in
+the `keystile` binary, the container image or `THIRD_PARTY_LICENSES`. The
+published site holds the HTML and CSS they write, the small scripts of
+Starlight and Expressive Code (the theme switch, the table of contents, the
+copy buttons), and the search of Pagefind (MIT) with its index.
+
+`npm ci` installs about 400 packages from `site/package-lock.json`. Most are
+MIT, ISC, BSD or Apache-2.0; besides those, the build uses:
+
+- MPL-2.0: `lightningcss`, which Vite uses for CSS, and its binary for the
+  platform.
+- BlueOak-1.0.0: `lru-cache`, `sax`, `common-ancestor-path`.
+- CC0-1.0: `mdn-data`.
+- LGPL-3.0-or-later: the libvips binaries of `sharp` (`@img/sharp-libvips-*`),
+  optional dependencies of Astro. `npm ci` installs `sharp` and the binary
+  for the platform, but the site does not call it: images are served as they
+  are (`passthroughImageService` in `site/astro.config.mjs`).
+
+To update by hand, in `nix develop .#site`, from `site/`:
+
+1. Pick a version at least 7 days old, unless it fixes a vulnerability, and
+   install it with the date, so that its dependencies are as old too:
+   `npm install --before=<date> <package>@<version>`. `.npmrc` saves exact
+   versions.
+2. Look at `git diff package-lock.json`: new packages, and their licenses.
+3. Look for advisories of every package in the lock in [OSV](https://osv.dev)
+   (the npm ecosystem), for example with `npm audit` and the
+   [querybatch](https://google.github.io/osv.dev/post-v1-querybatch/) API.
+4. `npm run build`, and look at the site with `npm run preview`.
+5. Write the versions and what was checked in the commit message.
+
+Dependabot's cooldown holds back only the packages it updates: the new
+dependencies that an update brings are the latest when it opens the pull
+request. In its pull requests too, look at `git diff package-lock.json` and
+at when each new package was published, as in steps 2 and 3.
 
 ## opam lower bounds
 

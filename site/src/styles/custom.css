@@ -1,0 +1,11 @@
+/* The accent of keystile's Web UI (lib/web/assets/style.css). */
+:root {
+  --sl-color-accent-low: #2a2357;
+  --sl-color-accent: #9c8bff;
+  --sl-color-accent-high: #b1a4ff;
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: #e4dfff;
+  --sl-color-accent: #5a43db;
+  --sl-color-accent-high: #2f2380;
+}

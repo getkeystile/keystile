@@ -105,7 +105,13 @@ let close fd =
 
 (* The agent's side *)
 
-let docs = Keystile.docs
+(* The pages of the website that the fixes link to. test/docs/test_site.ml
+   reads each page under Keystile.docs in bin/ and checks that it and its anchor
+   are in site/. *)
+let page_backups = Keystile.docs ^ "deploy/backups-and-upgrades/#backups"
+let page_master_password = Keystile.docs ^ "deploy/master-password/"
+let page_network = Keystile.docs ^ "deploy/network/"
+let page_oidc = Keystile.docs ^ "deploy/openid-connect/"
 
 (* The session token, the user of the proxy URL. *)
 let session_token proxy_url =
@@ -664,8 +670,8 @@ let server_checks (config : Server.config) ~master_password =
                   if Sys.file_exists (Server.db_path dir) then
                     Printf.sprintf
                       "check that the user running doctor owns %s and can \
-                       write it, or restore it: %sdeployment.md#backups"
-                      (shell_word dir) docs
+                       write it, or restore it: %s"
+                      (shell_word dir) page_backups
                   else init_fix
             in
             Lwt.return (dir_checks @ [ check ~fix "database" Fail (where ^ e) ])
@@ -679,9 +685,7 @@ let server_checks (config : Server.config) ~master_password =
                      "schema version %d is newer than this keystile knows (%d)"
                      version latest)
               else if version < latest then
-                check
-                  ~fix:(docs ^ "deployment.md#backups")
-                  "database" Warn
+                check ~fix:page_backups "database" Warn
                   (Printf.sprintf
                      "schema version %d; keystile server migrates it to %d \
                       when it starts: back it up first"
@@ -703,11 +707,7 @@ let server_checks (config : Server.config) ~master_password =
               | Some true ->
                   check "master_password" Pass "it opens the data key"
               | Some false ->
-                  check
-                    ~fix:
-                      (docs
-                     ^ "deployment.md#giving-the-server-the-master-password")
-                    "master_password" Fail
+                  check ~fix:page_master_password "master_password" Fail
                     "it does not open the data key: keystile server would stop"
             in
             let ca_check =
@@ -754,9 +754,7 @@ let server_checks (config : Server.config) ~master_password =
         else
           [
             c;
-            check
-              ~fix:(docs ^ "deployment.md#network")
-              "proxy-exposed" Warn
+            check ~fix:page_network "proxy-exposed" Warn
               (Printf.sprintf
                  "the proxy listens on %s over plain HTTP: keep it on a \
                   trusted network"
@@ -765,14 +763,7 @@ let server_checks (config : Server.config) ~master_password =
   in
   let* oidc_checks =
     match Server.oidc_client config with
-    | Error e ->
-        Lwt.return
-          [
-            check
-              ~fix:
-                (docs ^ "deployment.md#log-in-with-an-openid-connect-provider")
-              "oidc" Fail e;
-          ]
+    | Error e -> Lwt.return [ check ~fix:page_oidc "oidc" Fail e ]
     | Ok None -> Lwt.return [ check "oidc" Skip "no --oidc-issuer" ]
     | Ok (Some (o : Keystile_web.Api.oidc)) -> (
         let public_url =

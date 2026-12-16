@@ -40,6 +40,14 @@ either:
 nix develop .#tfacc -c sh -c 'cd terraform-provider-keystile && ./scripts/docs.sh'
 ```
 
+The website in `site/` (Astro and Starlight) holds the documents for users
+and operators; GitHub Pages publishes it from `main`. Build it and look at it
+locally with:
+
+```sh
+nix develop .#site -c sh -c 'cd site && npm ci && npm run build && npm run preview'
+```
+
 `nix flake check` builds keystile and runs the tests and the format check, as
 CI does, and runs the tests again on PostgreSQL (`checks.<system>.postgres`).
 To run them on a PostgreSQL server of your own (the devShell has

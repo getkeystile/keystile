@@ -14,4 +14,4 @@ Fixes #NNN
 - [ ] `nix build` (all the tests and the format check) passes, and `dune fmt` leaves no changes.
 - [ ] `go vet ./...`, `go test ./...` and `gofmt -l .` run in `terraform-provider-keystile/`, if the provider changed.
 - [ ] `docs/openapi.yaml` updated, if the Web API changed.
-- [ ] For any user-facing changes: the document in `docs/` updated (and `README.md` when the highlights, installation or first steps change), and the UI's `en` and `ja` text.
+- [ ] For any user-facing changes: the page in `site/src/content/docs/` updated (and `README.md` when the highlights, installation or first steps change), and the UI's `en` and `ja` text.

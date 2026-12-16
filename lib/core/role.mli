@@ -1,5 +1,6 @@
 (** Roles. A user has one role on the instance, and may have a role on each
-    vault (see "Users and roles" in docs/architecture.md). Agents have no role:
+    vault (see "Users and roles" in
+    site/src/content/docs/how-it-works/authentication.md). Agents have no role:
     they are not users. *)
 
 type instance =

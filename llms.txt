@@ -4,14 +4,17 @@
 
 The `keystile` command runs the server (`keystile server`), runs an agent with a session (`keystile run`), and checks a setup (`keystile doctor`); every command but `server` takes `--json`. Vaults, credentials, services and agents are managed in the Web UI, the Web API or Terraform.
 
+The documents are pages of the website, https://getkeystile.github.io/keystile/, which also serves them in one file: https://getkeystile.github.io/keystile/llms-full.txt. The links below are their Markdown sources.
+
 ## Docs
 
 - [README](https://raw.githubusercontent.com/getkeystile/keystile/main/README.md): what keystile is, how it works, and where the documents are
-- [Getting started](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/getting-started.md): the API token, the first vault, service and agent, with the Web UI, the Web API or Terraform, and `keystile run`
-- [Setting up agents](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/agents.md): services, dummy values and allowed hosts for Claude Code, Codex, gh, git, npm and pip; what an agent sees when a host is refused
-- [The command line for scripts and agents](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/cli.md): the JSON form of `--json`, error codes, exit codes, and `keystile doctor`'s checks
-- [Deployment](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/deployment.md): running the server, the master password, the network, OpenID Connect, systemd, containers, backups and upgrades
-- [Architecture](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/architecture.md): how keystile works: the data model, services, the proxy flow, keys, authentication and the Web API
+- [Getting started](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/start/getting-started.md): the API token, the first vault, service and agent, with the Web UI, the Web API or Terraform, and `keystile run`
+- [Getting keystile](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/start/install.md): the install script, Homebrew, mise, single binaries, Nix and the container image
+- [Setting up agents](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/agents/index.md): the pattern of services, dummy values and allowed hosts; then a page for each of [Claude Code](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/agents/claude-code.md), [Codex](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/agents/codex.md), [gh](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/agents/gh.md), [git](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/agents/git.md), [hosts without credentials, such as npm and pip](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/agents/hosts-without-credentials.md), and [what an agent sees when a host is refused](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/agents/refused-requests.md)
+- [The command line for scripts and agents](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/reference/cli.md): the JSON form of `--json`, error codes, exit codes, and `keystile doctor`'s checks
+- [Deploying keystile](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/deploy/index.md): running the server; its pages are the master password, the network, OpenID Connect, systemd, containers, PostgreSQL, backups and upgrades, in `site/src/content/docs/deploy/`
+- [How keystile works](https://raw.githubusercontent.com/getkeystile/keystile/main/site/src/content/docs/how-it-works/index.md): the purpose and scope; its pages are the components, the data model, services, proposals, the proxy flow, keys, authentication, the request log and the record of changes, in `site/src/content/docs/how-it-works/`
 - [Web API](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/openapi.yaml): OpenAPI 3.1, written by hand
 
 ## Skills
@@ -23,6 +26,7 @@ The `keystile` command runs the server (`keystile server`), runs an agent with a
 
 - [Decisions](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/adr/README.md): the architecture decision records, with why keystile is built this way
 - [Terraform provider](https://raw.githubusercontent.com/getkeystile/keystile/main/terraform-provider-keystile/README.md): managing vaults, credentials, services and agents with Terraform or OpenTofu
+- [Architecture for contributors](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/architecture.md): the Web API's rules, storage, the provider, the libraries and the development environment
 - [Formal specification](https://raw.githubusercontent.com/getkeystile/keystile/main/spec/README.md): the TLA+ specification of the proxy's rules
 - [Releasing](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/release.md) and [dependencies](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/dependencies.md): for maintainers
 - [Contributing](https://raw.githubusercontent.com/getkeystile/keystile/main/CONTRIBUTING.md) and [agent instructions](https://raw.githubusercontent.com/getkeystile/keystile/main/AGENTS.md): for changes to keystile
