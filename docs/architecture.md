@@ -240,3 +240,5 @@ invariants.
 
 Why TLA+, and the other methods compared, are in
 [ADR 003](adr/003-tla-plus-for-the-proxy-rules.md).
+
+<!-- try the required check -->
