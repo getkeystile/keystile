@@ -475,6 +475,21 @@
                     install -Dm755 ${static}/bin/keystile $out/bin/keystile
                     remove-references-to -t ${(staticLibsFor staticPkgs).openssl.etc} $out/bin/keystile
                   '';
+              # The CA certificates trusted for TLS servers. ca-bundle.crt
+              # also holds OpenSSL's TRUSTED CERTIFICATE blocks: the same
+              # roots with their trust rules, and the roots for e-mail only.
+              # x509 cannot read them, and ca-certs warned "Ignored N trust
+              # anchors" at every start, so only the plain certificates go in.
+              caBundle = pkgs.runCommand "keystile-ca-bundle-${pkgs.cacert.version}" { } ''
+                mkdir -p $out/etc/ssl/certs
+                awk '/^-----BEGIN CERTIFICATE-----$/ { p = 1 } p { print } /^-----END CERTIFICATE-----$/ { p = 0 }' \
+                  ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt > $out/etc/ssl/certs/ca-bundle.crt
+                n=$(grep -c '^-----BEGIN CERTIFICATE-----$' $out/etc/ssl/certs/ca-bundle.crt)
+                if [ "$n" -lt 100 ] || grep -q TRUSTED $out/etc/ssl/certs/ca-bundle.crt; then
+                  echo "the CA bundle has $n certificates" >&2
+                  exit 1
+                fi
+              '';
               # The CA certificates come from NSS's certdata.txt, which has
               # no license file of its own: NSS's COPYING holds the MPL 2.0.
               docs = pkgs.runCommand "keystile-${version}-licenses" { } ''
@@ -482,7 +497,8 @@
                 install -Dm644 ${./LICENSE} $doc/LICENSE
                 install -Dm644 ${licenses} $doc/THIRD_PARTY_LICENSES
                 cat > $doc/CA_CERTIFICATES <<'EOF'
-                /etc/ssl/certs/ca-bundle.crt is made from certdata.txt of Mozilla NSS
+                /etc/ssl/certs/ca-bundle.crt, the CA certificates trusted for TLS
+                servers, is made from certdata.txt of Mozilla NSS
                 ${pkgs.cacert.version}, licensed under the Mozilla Public License 2.0
                 (MPL-2.0). Its source is
                 ${builtins.head pkgs.cacert.src.urls}.
@@ -509,7 +525,7 @@
               name = "keystile";
               tag = version;
               contents = [
-                pkgs.cacert
+                caBundle
                 docs
               ];
               fakeRootCommands = ''
@@ -529,7 +545,7 @@
                 User = "65532:65532";
                 Env = [
                   "KEYSTILE_DATA_DIR=/data"
-                  "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+                  "SSL_CERT_FILE=${caBundle}/etc/ssl/certs/ca-bundle.crt"
                 ];
                 ExposedPorts = {
                   "14321/tcp" = { };
