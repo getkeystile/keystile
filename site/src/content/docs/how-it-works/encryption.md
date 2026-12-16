@@ -32,7 +32,7 @@ title: Encryption and keys
   DEK in memory. A wrong password stops the server.
 - **Change**: changing the master password wraps the DEK again. Credentials
   are not re-encrypted. The server reads the master password only when it
-  starts (see [deployment.md](/keystile/deploy/master-password/)).
+  starts (see [Giving the server the master password](/keystile/deploy/master-password/)).
   There is no command to rotate the DEK itself.
 - **Tokens** (UI sessions, API tokens, run tokens, proxy sessions): 256
   random bits, encoded in base64url with a prefix (`ks_ui_`, `ks_api_`,

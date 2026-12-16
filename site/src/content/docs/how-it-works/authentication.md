@@ -90,7 +90,7 @@ than 1 MiB under `/api/`, or 64 KiB for the forms of the Web UI.
 
 With `--oidc-issuer`, users can also log in with one OpenID Connect
 provider; the reasons are in [ADR 013](https://github.com/getkeystile/keystile/blob/main/docs/adr/013-log-in-with-openid-connect.md),
-and the setup in [deployment.md](/keystile/deploy/openid-connect/).
+and the setup in [Log in with an OpenID Connect provider](/keystile/deploy/openid-connect/).
 
 - `/oidc/login` starts the authorization code flow with PKCE (S256), a state
   and a nonce, kept for 10 minutes and used once; a cookie
@@ -187,4 +187,4 @@ run tokens and sessions there.
 starts them, such as a coding agent on a laptop. An agent under another OS
 user gets only a run token, or only the output of `keystile run --print-env`,
 never that person's API token; the steps are in
-[deployment.md](/keystile/deploy/keep-agents-apart/).
+[Keep agents apart from the server](/keystile/deploy/keep-agents-apart/).

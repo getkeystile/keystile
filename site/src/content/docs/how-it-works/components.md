@@ -43,4 +43,4 @@ the rules can be tested without sockets or a database:
 | `keystile` | The version. |
 | `keystile.skills` | The agent skills in `skills/`, embedded for `keystile skills add`. |
 | `keystile.catalog` | The service templates of `catalog/services.json`, embedded and checked as services. |
-| `bin/` | The `keystile` command (cmdliner). With `--json`, each command prints its result or error as JSON ([cli.md](/keystile/reference/cli/)). `keystile doctor` checks the agent's or the server's setup. |
+| `bin/` | The `keystile` command (cmdliner). With `--json`, each command prints its result or error as JSON ([Command line](/keystile/reference/cli/)). `keystile doctor` checks the agent's or the server's setup. |

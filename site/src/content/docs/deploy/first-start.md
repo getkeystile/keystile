@@ -15,4 +15,4 @@ from the backups: without it, the credentials cannot be decrypted.
 `keystile doctor` checks the setup before the server starts, with the same
 options as `keystile server`: the data directory and its mode, the database,
 the CA, the addresses and the OpenID Connect provider, and the master
-password when it is given. It changes nothing; see [cli.md](/keystile/reference/cli/#doctor).
+password when it is given. It changes nothing; see [Command line](/keystile/reference/cli/#doctor).

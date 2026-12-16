@@ -12,7 +12,7 @@ upstream. See [README.md](README.md) and
 | [`bin/`](bin/main.ml) | The `keystile` command (cmdliner): `init`, `server`, `run`, `ca`, `migrate-db`, `run-token`, `doctor` (`doctor.ml`), `skills` (`skills.ml`); `output.ml` is the `--json` form of [the command line](site/src/content/docs/reference/cli.md). |
 | [`install.sh`](install.sh) | The install script, attached to each release; `test/install/` tests it against a fake release. |
 | [`scripts/`](scripts/) | `homebrew-formula.sh` writes the Homebrew formula of a release; `test/homebrew/` tests it. |
-| [`llms.txt`](llms.txt) | The documents and skills for LLMs; a test in `test/docs/` checks its links and that every document is listed. |
+| [`llms.txt`](llms.txt) | The documents and skills for LLMs; a test in `test/docs/` checks its links, and that it lists every document of `docs/` and `skills/` and a page of each section of the site. |
 | [`catalog/`](catalog/services.json) | The service templates of `GET /api/v1/catalog` and the service form, embedded by `catalog/dune`; `test/catalog/` checks each one. |
 | [`skills/`](skills/) | The agent skills that `keystile skills add` writes, embedded by `skills/dune`; a new skill is added to its rule. |
 | [`lib/core/`](lib/core/) | Domain types, host patterns, service matching, substitution, the decision for a request. No I/O. |

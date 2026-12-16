@@ -4,7 +4,7 @@ title: Log in with an OpenID Connect provider
 
 Users can log in to the Web UI with a provider such as Google, Authentik,
 Keycloak or Pocket ID, as well as with passwords. How it works is in
-[architecture.md](/keystile/how-it-works/authentication/#openid-connect).
+[Authentication and permissions](/keystile/how-it-works/authentication/#openid-connect).
 
 1. At the provider, create a client (an application) with the redirect URI
    `<public-url>/oidc/callback`, such as

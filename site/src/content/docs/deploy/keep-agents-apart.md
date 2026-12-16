@@ -15,7 +15,7 @@ Do that only with agents that you would trust with the credentials anyway.
 `keystile run` takes only a run token (`ks_run_...`), which can create, and
 revoke, the sessions of one agent on one vault, and refuses API tokens,
 since the agent can read whatever token `keystile run` was given
-(see [architecture.md](/keystile/how-it-works/authentication/#run-tokens)). For an agent under
+(see [Authentication and permissions](/keystile/how-it-works/authentication/#run-tokens)). For an agent under
 another OS user:
 
 1. As a member of the vault, create a run token for the agent and the

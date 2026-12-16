@@ -6,7 +6,7 @@ From a new server to an agent's first request through keystile: a vault with
 a GitHub token, a service for `api.github.com`, an agent, and a run token for
 `keystile run`. Installing keystile is in
 [Getting keystile](/keystile/start/install/), and setting up Claude Code,
-Codex, gh and git in [agents](/keystile/agents/).
+Codex, gh and git in [Setting up agents](/keystile/agents/).
 
 ## Start the server
 
@@ -131,7 +131,7 @@ sessions ([run tokens](/keystile/how-it-works/authentication/#run-tokens)). To t
 requests from another's in the request log, give the session a label:
 `keystile run --label job-42 -- <cmd>`
 ([sessions](/keystile/how-it-works/authentication/#sessions)).
-`keystile doctor` checks the setup from either side ([cli](/keystile/reference/cli/#doctor)).
+`keystile doctor` checks the setup from either side ([Command line](/keystile/reference/cli/#doctor)).
 
 ## OAuth credentials
 
@@ -151,7 +151,7 @@ curl -H "$AUTH" -X PUT -d @- $API/vaults/main/credentials/GOOGLE_TOKEN
 When you are done, `unset TOKEN AUTH REFRESH_TOKEN`, or close the shell.
 
 With `--public-url`, the Web UI can instead connect one through the
-provider's consent page ([deployment](/keystile/deploy/oauth-credentials/)).
+provider's consent page ([Connect OAuth credentials](/keystile/deploy/oauth-credentials/)).
 How the refreshes work is in
 [OAuth credentials](/keystile/how-it-works/oauth-credentials/).
 
@@ -162,4 +162,4 @@ never their values; a member of the vault enters the values and approves it
 on the vault's Proposals tab. In a vault that Terraform manages, turn
 proposals off with `proposals_enabled`. See
 [proposals](/keystile/how-it-works/proposals/), and what an agent sees in
-[agents](/keystile/agents/refused-requests/).
+[When keystile refuses a request](/keystile/agents/refused-requests/).

@@ -20,7 +20,7 @@ that were not checked say so.
 The agent never gets the real value. keystile sets the header of the
 service's auth type and replaces any header of the same name that the agent
 sent. Most tools refuse to start without a key, so the agent gets a dummy
-value instead, such as `ANTHROPIC_API_KEY=dummy`.
+value instead, such as `GH_TOKEN=dummy`.
 
 For each agent:
 
@@ -34,7 +34,7 @@ For each agent:
    [getting started](/keystile/start/getting-started/#run-the-agent):
 
    ```sh
-   KEYSTILE_TOKEN=$RUN_TOKEN ANTHROPIC_API_KEY=dummy keystile run -- claude
+   KEYSTILE_TOKEN=$RUN_TOKEN GH_TOKEN=dummy keystile run -- gh pr list
    ```
 
 The API examples assume `API` and `AUTH` as in

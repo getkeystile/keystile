@@ -5,7 +5,7 @@ sidebar:
 ---
 
 How keystile works: its parts, its data, the proxy's rules, and how agents
-and owners authenticate. Running it is in [deployment.md](/keystile/deploy/).
+and owners authenticate. Running it is in [Deploying keystile](/keystile/deploy/).
 
 ## Purpose
 

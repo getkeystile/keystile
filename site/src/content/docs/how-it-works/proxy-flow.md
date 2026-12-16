@@ -26,7 +26,7 @@ requests directly, without credentials.
 doctor` uses only to call the Web API
 ([ADR 018](https://github.com/getkeystile/keystile/blob/main/docs/adr/018-pass-the-original-trust-to-doctor.md)).
 The command line checks an HTTPS Web API's certificate with ocaml-tls
-against the trust in [docs/cli.md](/keystile/reference/cli/#an-https-web-api)
+against the trust in [Command line](/keystile/reference/cli/#an-https-web-api)
 ([ADR 019](https://github.com/getkeystile/keystile/blob/main/docs/adr/019-the-cli-calls-the-web-api-with-ocaml-tls.md)), and
 against the host name, or the IP address when the endpoint gives one. Like the proxy
 upstream, a host that is neither (a last label of digits only) is refused

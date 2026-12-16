@@ -9,4 +9,4 @@ At the provider, create a client with the redirect URL
 URL and token URL, from its documentation; add the parameters it needs to give
 a refresh token to the authorization URL, such as Google's
 `access_type=offline&prompt=consent`. How it works is in
-[architecture.md](/keystile/how-it-works/oauth-credentials/).
+[OAuth credentials](/keystile/how-it-works/oauth-credentials/).

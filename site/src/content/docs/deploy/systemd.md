@@ -44,7 +44,7 @@ WantedBy=multi-user.target
 
 `/etc/keystile/master-password` is readable by root only; systemd hands a
 copy to the service. `RuntimeDirectory` makes `/run/keystile` for the socket,
-which only the service and the group `caddy` can connect to; without Caddy ([Network](/keystile/deploy/network/)) on
+which only the service and the group `caddy` can connect to; without Caddy on
 the machine, leave out `--listen-socket`, `--listen-socket-group` and
 `SupplementaryGroups`. With `DynamicUser`, run `keystile init` once as a
 transient unit so that the data directory belongs to the service:

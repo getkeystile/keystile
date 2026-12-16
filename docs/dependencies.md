@@ -72,6 +72,11 @@ To update by hand, in `nix develop .#site`, from `site/`:
 4. `npm run build`, and look at the site with `npm run preview`.
 5. Write the versions and what was checked in the commit message.
 
+Dependabot's cooldown holds back only the packages it updates: the new
+dependencies that an update brings are the latest when it opens the pull
+request. In its pull requests too, look at `git diff package-lock.json` and
+at when each new package was published, as in steps 2 and 3.
+
 ## opam lower bounds
 
 `dune-project` gives lower bounds for publishing to opam. Raise a bound when

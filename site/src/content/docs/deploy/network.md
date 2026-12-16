@@ -15,7 +15,7 @@ put a reverse proxy in front, such as Caddy, nginx, Traefik or Envoy, that:
 3. Adds the address it was reached from to `X-Forwarded-For`, rather than
    passing on what the client sent. keystile reads the header only from a
    proxy named with `--trusted-proxy`
-   ([architecture](/keystile/how-it-works/authentication/#ways-to-authenticate)); without it, every
+   ([Authentication and permissions](/keystile/how-it-works/authentication/#ways-to-authenticate)); without it, every
    client has the proxy's address and shares one limit on failed logins.
    Anyone who can connect to the Web listener directly from a trusted range can
    claim any address, agents on the same machine included; for them only the
@@ -31,8 +31,7 @@ put a reverse proxy in front, such as Caddy, nginx, Traefik or Envoy, that:
    Put the socket in a directory that only keystile (and root) can write to,
    such as the `RuntimeDirectory` of the [systemd unit](/keystile/deploy/systemd/); keystile refuses any other.
 
-For example, Caddy on the same machine, with the [systemd unit](/keystile/deploy/systemd/)
-below:
+For example, Caddy on the same machine, with the [systemd unit](/keystile/deploy/systemd/):
 
 ```
 keystile.example.com {

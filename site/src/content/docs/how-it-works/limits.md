@@ -43,7 +43,7 @@ The Web API and UI:
 
 When a listener is full, or `accept` fails, a warning is logged the first
 time and then at most once a minute. The file descriptors that the defaults
-need are in [deployment.md](/keystile/deploy/network/).
+need are in [Network](/keystile/deploy/network/).
 
 Errors that keystile itself returns to the agent are JSON:
 `{"error": "host_not_allowed", "message": "...", "host": "...", "vault": "..."}`,
