@@ -38,7 +38,7 @@ keystile init --email you@example.com
 - The **master password** encrypts the credentials. The server asks for it
   each time it starts. Keep it somewhere safe: without it, nobody can
   decrypt the credentials. See
-  [Master password](/keystile/deploy/master-password/).
+  [Give the server the master password](/keystile/deploy/master-password/).
 - The **owner password** is your password for the Web UI.
 
 It ends with `Initialized keystile in <directory>.`
@@ -272,7 +272,7 @@ KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- keystile doctor
 - Add an OAuth credential that keystile refreshes:
   [Connect OAuth credentials](/keystile/deploy/oauth-credentials/).
 - Run keystile on a server for a team:
-  [Deploying keystile](/keystile/deploy/).
+  [Deploy keystile](/keystile/deploy/).
 
 To stop the agent, revoke its run token on the agent's page. Its sessions
 end with it.

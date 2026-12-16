@@ -107,7 +107,7 @@ gh attestation verify oci://ghcr.io/getkeystile/keystile:<version> \
   --signer-workflow getkeystile/keystile/.github/workflows/release.yml
 ```
 
-To run it, see [Containers](/keystile/deploy/containers/).
+To run it, see [Run keystile in a container](/keystile/deploy/containers/).
 
 ## Check the installation
 
