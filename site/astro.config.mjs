@@ -122,3 +122,5 @@ export default defineConfig({
     }),
   ],
 });
+
+// try the required check
