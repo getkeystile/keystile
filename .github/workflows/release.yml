@@ -6,32 +6,20 @@ name: Release
 # ghcr.io once its image is tried; once all are built and tried, it makes the
 # X.Y.Z tag and attests its provenance, and attests the binaries and puts
 # them in a draft GitHub release. On pull requests and pushes to main that
-# touch the build, and when run by hand, it only builds and tries them. Runs
-# on main and on tags write what they build to the Cachix cache getkeystile;
-# the others only read it. See docs/release.md.
+# touch the build (called by ci.yml), and when run by hand, it only builds
+# and tries them. Runs on main and on tags write what they build to the
+# Cachix cache getkeystile; the others only read it. See docs/release.md.
 
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
-    # Not checked for tags: every tag runs.
-    paths:
-      - flake.nix
-      - flake.lock
-      - lib/keystile.ml
-      - .github/workflows/release.yml
   workflow_dispatch:
-  pull_request:
-    paths:
-      - flake.nix
-      - flake.lock
-      - lib/keystile.ml
-      - .github/workflows/release.yml
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Named here: in a called workflow, github.workflow is the caller's.
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:

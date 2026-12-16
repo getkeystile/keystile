@@ -1,29 +1,12 @@
 name: Terraform provider
 
+# Called by ci.yml, which runs it when a change touches its files.
 on:
-  pull_request:
-    paths:
-      - terraform-provider-keystile/**
-      # The acceptance tests run against the Web API.
-      - lib/web/**
-      - docs/openapi.yaml
-      - flake.nix
-      - flake.lock
-      - .github/workflows/terraform-provider.yml
-  push:
-    branches:
-      - main
-    paths:
-      - terraform-provider-keystile/**
-      # The acceptance tests run against the Web API.
-      - lib/web/**
-      - docs/openapi.yaml
-      - flake.nix
-      - flake.lock
-      - .github/workflows/terraform-provider.yml
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Named here: in a called workflow, github.workflow is the caller's.
+  group: terraform-provider-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
