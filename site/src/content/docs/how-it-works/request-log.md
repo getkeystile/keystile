@@ -33,6 +33,7 @@ the log because of its bytes.
 
 ## Retention
 
-Rows are kept for 7 days, and at most 10,000 rows for each vault, whichever
-limit is reached first. Both can be changed in the settings. A background
-job trims the log every 15 minutes.
+By default, rows are kept for 7 days, and at most 10,000 rows for each
+vault, whichever limit is reached first. An owner changes both under
+**Settings** in the Web UI, or with `PATCH /api/v1/settings`. A background job
+trims the log every 15 minutes.
