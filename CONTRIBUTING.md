@@ -10,8 +10,10 @@ you need to build them comes from the Nix flake.
 
 The map of the repository and the rules for changing it are in
 [AGENTS.md](AGENTS.md). They are written for agents, and they apply to people
-too. What reviewers check is in [REVIEW.md](REVIEW.md). How to build and test
-keystile is in [Development](#development) below.
+too. What reviewers check is in [REVIEW.md](REVIEW.md). CodeRabbit reviews a
+pull request once, when it opens, by AGENTS.md and REVIEW.md
+([.coderabbit.yaml](.coderabbit.yaml)). How to build and test keystile is in
+[Development](#development) below.
 
 ## Development
 
