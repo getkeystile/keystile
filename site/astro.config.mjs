@@ -53,10 +53,7 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Start here',
-          items: [
-            { slug: 'start/install', label: 'Install' },
-            'start/getting-started',
-          ],
+          items: ['start/install', 'start/getting-started'],
         },
         {
           label: 'Setting up agents',
