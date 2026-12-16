@@ -21,8 +21,7 @@ Once the repository exists, before the first tag:
      points to;
    - Dependabot alerts (`.github/dependabot.yml` only sets up the version
      updates).
-2. Add the secrets of the next two sections to it: `HOMEBREW_TAP_TOKEN`,
-   `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
+2. Add the secret of the next section to it: `HOMEBREW_TAP_TOKEN`.
 3. Under Settings, "General", enable Discussions, and keep only a Q&A
    category in it. `.github/ISSUE_TEMPLATE/config.yml` sends questions
    there.
@@ -43,28 +42,6 @@ Once, before the first release:
    `HOMEBREW_TAP_TOKEN`. When it expires, the Homebrew workflow fails and
    the formula stays at the previous version: renew it and re-run the
    workflow.
-
-## Docker Hub
-
-The image is also on Docker Hub as `getkeystile/keystile`, copied from
-ghcr.io by digest. Once, before the first release:
-
-1. Create the Docker Hub organization `getkeystile` and, in it, the public
-   repository `keystile`.
-2. Create a token that can push to `getkeystile/keystile`, and add it to
-   this repository as the secret `DOCKERHUB_TOKEN`:
-   - with Docker Team or Business, an organization access token with image
-     push for that repository only; `DOCKERHUB_USERNAME` is the
-     organization's name, `getkeystile`;
-   - otherwise, a personal access token ("Read & Write") of an account in
-     the organization; `DOCKERHUB_USERNAME` is that account's name. It is
-     not limited to one repository, so use an account that has nothing else
-     to push to.
-3. Apply to the
-   [Docker-Sponsored Open Source program](https://www.docker.com/community/open-source/application/).
-   Without it, people who pull anonymously share Docker Hub's limit of 100
-   pulls per 6 hours per address; with it, pulls of the image are not
-   limited.
 
 ## keystile (the server and the CLI)
 
@@ -92,9 +69,7 @@ the container image take it from there.
      `ghcr.io/getkeystile/keystile:0.1.0-amd64` or `-arm64`;
    - once all of them have passed, joins the two as
      `ghcr.io/getkeystile/keystile:0.1.0`, and attests the image's
-     provenance; then copies it, with the same digest, to
-     `docker.io/getkeystile/keystile:0.1.0` with the `DOCKERHUB_USERNAME`
-     and `DOCKERHUB_TOKEN` secrets, and attests it there too;
+     provenance;
    - writes `checksums.txt`, attests the archives' provenance, and makes a
      **draft** GitHub release with
      `keystile_0.1.0_darwin_arm64.tar.gz`, `keystile_0.1.0_linux_amd64.tar.gz`,
@@ -124,7 +99,6 @@ the container image take it from there.
    ```sh
    gh attestation verify oci://ghcr.io/getkeystile/keystile:0.1.0 --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
    docker run --rm ghcr.io/getkeystile/keystile:0.1.0 --version
-   gh attestation verify oci://docker.io/getkeystile/keystile:0.1.0 --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
    gh release download v0.1.0 --repo getkeystile/keystile --pattern 'keystile_0.1.0_darwin_arm64.tar.gz' --pattern checksums.txt
    shasum -a 256 --check --ignore-missing checksums.txt
    gh attestation verify keystile_0.1.0_darwin_arm64.tar.gz --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
@@ -141,7 +115,9 @@ The binaries are built with Nix, with OpenSSL, GMP, SQLite, libpq (without
 Kerberos) and libev linked statically (on Linux with musl); see
 [ADR 020](adr/020-release-static-binaries-built-with-nix.md). The image
 holds the Linux binary, the CA certificates and the licenses, nothing else
-([ADR 032](adr/032-build-the-image-from-the-static-binary.md)). There is no
+([ADR 032](adr/032-build-the-image-from-the-static-binary.md)), and is
+published on ghcr.io only
+([ADR 034](adr/034-publish-the-image-on-ghcr-only.md)). There is no
 macOS binary for Intel: nixpkgs no longer builds for `x86_64-darwin`. A fix
 to OpenSSL in nixpkgs reaches the binaries only with a new release.
 
