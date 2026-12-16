@@ -105,7 +105,7 @@ let close fd =
 
 (* The agent's side *)
 
-let docs = "https://github.com/getkeystile/keystile/blob/main/docs/"
+let docs = Keystile.docs
 
 (* The session token, the user of the proxy URL. *)
 let session_token proxy_url =

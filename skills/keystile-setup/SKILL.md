@@ -37,7 +37,7 @@ behind it has the `keystile-agent` skill.
   person sets.
 - The commands and options are in `keystile --help` and `keystile <command>
   --help`; trust them over memory. The JSON form and exit codes are in
-  [docs/cli.md](https://github.com/getkeystile/keystile/blob/main/docs/cli.md).
+  [docs/cli.md](https://github.com/getkeystile/keystile/blob/v0.1.0/docs/cli.md).
 - Vaults, credentials, services and agents are managed in the Web UI, the
   Web API or Terraform; there is no command for them.
 - Do not run commands that need `KEYSTILE_TOKEN` (`keystile run-token create`,
@@ -68,8 +68,8 @@ takes them (`proposals`).
 
 ## Where things are
 
-- The API token and the first vault, service and agent: [docs/getting-started.md](https://github.com/getkeystile/keystile/blob/main/docs/getting-started.md)
-- Services, dummy values and hosts for Claude Code, Codex, gh, git, npm, pip: [docs/agents.md](https://github.com/getkeystile/keystile/blob/main/docs/agents.md)
+- The API token and the first vault, service and agent: [docs/getting-started.md](https://github.com/getkeystile/keystile/blob/v0.1.0/docs/getting-started.md)
+- Services, dummy values and hosts for Claude Code, Codex, gh, git, npm, pip: [docs/agents.md](https://github.com/getkeystile/keystile/blob/v0.1.0/docs/agents.md)
 - The host and header of a common API: "From a template" in the service form, or `GET /api/v1/catalog`. Check the header against its `docs_url`.
-- Running the server: [docs/deployment.md](https://github.com/getkeystile/keystile/blob/main/docs/deployment.md)
-- The Web API: [docs/openapi.yaml](https://github.com/getkeystile/keystile/blob/main/docs/openapi.yaml)
+- Running the server: [docs/deployment.md](https://github.com/getkeystile/keystile/blob/v0.1.0/docs/deployment.md)
+- The Web API: [docs/openapi.yaml](https://github.com/getkeystile/keystile/blob/v0.1.0/docs/openapi.yaml)
