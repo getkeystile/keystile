@@ -1,9 +1,17 @@
 # Contributing
 
-How to build and test keystile is in [Development](#development) below.
+keystile is written in OCaml, and its Terraform provider in Go. Everything
+you need to build them comes from the Nix flake.
+
+- Ask questions in [Discussions](https://github.com/getkeystile/keystile/discussions).
+- Open an issue before a large change, so that we can agree on it first.
+- Report vulnerabilities as [SECURITY.md](SECURITY.md) says, not in an issue
+  or a pull request.
+
 The map of the repository and the rules for changing it are in
-[AGENTS.md](AGENTS.md), and what reviewers check is in [REVIEW.md](REVIEW.md).
-Report vulnerabilities as [SECURITY.md](SECURITY.md) says, not in a pull request.
+[AGENTS.md](AGENTS.md). They are written for agents, and they apply to people
+too. What reviewers check is in [REVIEW.md](REVIEW.md). How to build and test
+keystile is in [Development](#development) below.
 
 ## Development
 
