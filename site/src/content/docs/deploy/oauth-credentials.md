@@ -4,9 +4,9 @@ title: Connect OAuth credentials
 
 An OAuth credential is an access token that keystile refreshes before it
 expires. You can connect one in the Web UI through the provider's consent
-page, or add one with the Web API from a refresh token that you already
-have. For how the refreshes work, see
-[OAuth credentials](/keystile/how-it-works/oauth-credentials/).
+page, or add one from a refresh token that you already have, with
+**Add an OAuth credential** in the Web UI or with the Web API. For how the
+refreshes work, see [OAuth credentials](/keystile/how-it-works/oauth-credentials/).
 
 ## Before you begin
 
@@ -45,12 +45,18 @@ authorization URL asks for offline access.
 Use this when you already have a refresh token. The example adds a Google
 access token as `GOOGLE_TOKEN`.
 
-1. Read the client secret and the refresh token into shell variables.
-   Nothing is shown while you paste them.
+1. Read the client secret into a shell variable. Paste the client secret
+   and press Enter. Nothing is shown.
 
    ```sh
-   read -rs CLIENT_SECRET    # paste the client secret
-   read -rs REFRESH_TOKEN    # paste the refresh token
+   read -rs CLIENT_SECRET
+   ```
+
+   Then read the refresh token. Paste the refresh token and press Enter.
+   Nothing is shown.
+
+   ```sh
+   read -rs REFRESH_TOKEN
    ```
 
 2. Set the credential. keystile refreshes the access token once to check

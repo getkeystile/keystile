@@ -35,11 +35,16 @@ on one vault. `keystile run` refuses API tokens, because the agent can read
 whatever token `keystile run` was given. See
 [Run tokens](/keystile/how-it-works/authentication/#run-tokens).
 
-1. As yourself, read your API token into `KEYSTILE_TOKEN`. Nothing is shown
-   while you paste it.
+1. As yourself, read your API token into `KEYSTILE_TOKEN`. Paste the
+   `ks_api_...` token and press Enter. Nothing is shown.
 
    ```sh
-   read -rs KEYSTILE_TOKEN   # paste the ks_api_... token
+   read -rs KEYSTILE_TOKEN
+   ```
+
+   Then export it:
+
+   ```sh
    export KEYSTILE_TOKEN
    ```
 
@@ -54,11 +59,16 @@ whatever token `keystile run` was given. See
    the agent's page of the Web UI, under **Run tokens**.
 
 3. Give the run token to the agent's user, and to no one else.
-4. As the agent's user, read the run token into `KEYSTILE_TOKEN`, and run
-   the agent with `keystile run`:
+4. As the agent's user, read the run token into `KEYSTILE_TOKEN`. Paste the
+   `ks_run_...` token and press Enter. Nothing is shown.
 
    ```sh
-   read -rs KEYSTILE_TOKEN   # paste the ks_run_... token
+   read -rs KEYSTILE_TOKEN
+   ```
+
+   Then export it, and run the agent with `keystile run`:
+
+   ```sh
    export KEYSTILE_TOKEN
    keystile run -- <command>
    ```

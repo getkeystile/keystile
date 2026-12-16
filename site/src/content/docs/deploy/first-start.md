@@ -29,6 +29,9 @@ nobody can decrypt the credentials, and a backup cannot be restored.
 
 ## Create the master password file
 
+If you start the server by hand, skip this section. The server asks for the
+master password when it starts.
+
 The server reads the master password from a file when it starts. The file
 holds the password on one line, readable only by root. The
 [systemd unit](/keystile/deploy/systemd/) and the
@@ -64,8 +67,8 @@ holds the password on one line, readable only by root. The
 ## Run init
 
 `init` asks for the master password and the owner's password twice each.
-Type the same master password as in the file. Run only the command for your
-setup.
+If you created the master password file, type the same master password as
+in the file. Run only the command for your setup.
 
 ### With systemd
 
@@ -99,21 +102,22 @@ sudo keystile init --email you@example.com \
 
 ### By hand
 
-Run `init` as the user that will run the server. Without `--data-dir`, the
-data goes to `~/.local/share/keystile`.
+Run `init` as the user that will run the server. The data goes to
+`~/.local/share/keystile`.
 
 ```sh
-keystile init --email you@example.com --data-dir /var/lib/keystile
+keystile init --email you@example.com
 ```
 
-For every setup, the end of the output names where the data went:
+For every setup, the end of the output names where the data went. By hand,
+it looks like this:
 
 ```
 Master password:
 Repeat the master password:
 Owner password:
 Repeat the owner password:
-Initialized keystile in /var/lib/keystile.
+Initialized keystile in /home/you/.local/share/keystile.
 ```
 
 `init` also reads the passwords from `--master-password-file` and
@@ -124,17 +128,17 @@ Initialized keystile in /var/lib/keystile.
 
 `keystile doctor` checks the setup without starting the server or changing
 anything. Run it as the server's user, with the same options as
-`keystile server`. By hand, that is:
+`keystile server`. By hand, that is `keystile doctor`. Without
+`--master-password-file`, it skips the `master_password` check.
 
 ```sh
-keystile doctor --data-dir /var/lib/keystile \
-  --master-password-file /etc/keystile/master-password
+keystile doctor
 ```
 
 ```
-ok    data_dir         /var/lib/keystile is private to its owner
+ok    data_dir         /home/you/.local/share/keystile is private to its owner
 ok    database         schema version 13
-ok    master_password  it opens the data key
+skip  master_password  not given; give it as to keystile server to check it
 ok    ca               the CA is valid for 3650 more days
 ok    listen           the Web API can listen on 127.0.0.1:14321
 ok    proxy-listen     the proxy can listen on 127.0.0.1:14322
