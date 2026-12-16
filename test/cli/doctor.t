@@ -23,7 +23,7 @@ The master password is checked only when it is given.
   $ keystile doctor --data-dir data $ports
   ok    data_dir         data is private to its owner
   ok    database         schema version 13
-  skip  master_password  not given; give it as to keystile server to check it
+  skip  master_password  not given; give it with --master-password-file, --password-stdin or KEYSTILE_MASTER_PASSWORD to check it
   ok    ca               the CA is valid for 3650 more days
   ok    listen           the Web API can listen on 127.0.0.1:0
   ok    proxy-listen     the proxy can listen on 127.0.0.1:0
@@ -49,7 +49,7 @@ and a provider over plain HTTP.
   $ keystile doctor --data-dir data --listen 127.0.0.1:0 --proxy-listen 0.0.0.0:0 --public-url http://keystile.test --oidc-issuer http://idp.test --oidc-client-id keystile | grep -v '^ok'
   warn  data_dir         data has mode 755: others can read it
                          fix: chmod 700 data
-  skip  master_password  not given; give it as to keystile server to check it
+  skip  master_password  not given; give it with --master-password-file, --password-stdin or KEYSTILE_MASTER_PASSWORD to check it
   warn  proxy-exposed    the proxy listens on 0.0.0.0:0 over plain HTTP: keep it on a trusted network
                          fix: https://getkeystile.github.io/keystile/deploy/network/
   FAIL  oidc             --oidc-issuer "http://idp.test" is not HTTPS
