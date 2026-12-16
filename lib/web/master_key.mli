@@ -1,5 +1,5 @@
 (** The data key, wrapped with the master password. See "Encryption and keys" in
-    [site/src/content/docs/how-it-works/]. *)
+    [site/src/content/docs/how-it-works/encryption.md]. *)
 
 module Crypto = Keystile_crypto.Crypto
 module Store = Keystile_store.Store

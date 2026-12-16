@@ -1,6 +1,6 @@
 (** How a request is changed before it goes upstream: step 5.2 of "Proxy flow"
-    in [site/src/content/docs/how-it-works/]. Values are looked up by credential
-    key; the caller decrypts them. *)
+    in [site/src/content/docs/how-it-works/proxy-flow.md]. Values are looked up
+    by credential key; the caller decrypts them. *)
 
 open Keystile_core
 

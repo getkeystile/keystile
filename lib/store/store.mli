@@ -1,5 +1,5 @@
 (** The database: SQLite or PostgreSQL through caqti. See "Data model" in
-    [site/src/content/docs/how-it-works/] and "Storage" in
+    [site/src/content/docs/how-it-works/data-model.md] and "Storage" in
     [docs/architecture.md].
 
     Values are stored as the caller gives them: credential values arrive sealed
@@ -711,7 +711,7 @@ val trim_audit : t -> older_than:Ptime.t -> unit r
     What an agent asks a person to set up in its vault: services, and slots for
     credentials whose values the person enters. A proposal holds no value. It is
     applied only when a person approves it in the Web UI. See "Proposals" in
-    [site/src/content/docs/how-it-works/]. *)
+    [site/src/content/docs/how-it-works/proposals.md]. *)
 
 type slot = {
   key : string;

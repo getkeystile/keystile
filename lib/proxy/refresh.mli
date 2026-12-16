@@ -1,5 +1,6 @@
 (** Refreshing the access token of an OAuth credential when the proxy is about
-    to use it. See "OAuth credentials" in [site/src/content/docs/how-it-works/].
+    to use it. See "OAuth credentials" in
+    [site/src/content/docs/how-it-works/oauth-credentials.md].
 
     An access token that expires in less than 5 minutes is refreshed. Requests
     of one process wait for one refresh; servers take a lease in the database,

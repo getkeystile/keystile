@@ -997,7 +997,7 @@ let set_oauth_credential t ~(vault : Store.vault) ~key (i : oauth_input) =
    to /oauth/callback with a code, which is exchanged for tokens. Meanwhile
    the flow waits in the database, sealed with the data key under the hash of
    a key that only the browser's cookie holds, so that any server finishes it,
-   once. See "OAuth credentials" in site/src/content/docs/how-it-works/. *)
+   once. See "OAuth credentials" in site/src/content/docs/how-it-works/oauth-credentials.md. *)
 
 type connect_input = {
   authorize_url : string;

@@ -33,7 +33,7 @@ let exits =
       info exit_failure
         ~doc:
           "on a failure, such as an error from the Web API (see \
-           site/src/content/docs/reference/cli.md).";
+           https://getkeystile.github.io/keystile/reference/cli/).";
       info exit_input
         ~doc:"on an error on the command line, or an input that is missing.";
     ]

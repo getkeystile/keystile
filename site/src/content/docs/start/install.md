@@ -33,13 +33,11 @@ title: Getting keystile
   `nix run github:getkeystile/keystile/v<version> -- --help`, or
   `nix profile install github:getkeystile/keystile/v<version>` (without
   `/v<version>`, it builds main).
-- As a container image: `ghcr.io/getkeystile/keystile:<version>`, or the
-  same image on Docker Hub as `getkeystile/keystile:<version>`, for
+- As a container image: `ghcr.io/getkeystile/keystile:<version>`, for
   amd64 and arm64. The image holds only the Linux binary above, the CA
   certificates, and `LICENSE`,
   `THIRD_PARTY_LICENSES` and `CA_CERTIFICATES` (their license) in
   `/usr/share/doc/keystile`: no shell. It runs as
   user 65532, keeps its data in the `/data` volume and starts
   `keystile server` on `0.0.0.0:14321` and `0.0.0.0:14322`. Its provenance can be checked with
-  `gh attestation verify oci://ghcr.io/getkeystile/keystile:<version> --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml`
-  (or `oci://docker.io/getkeystile/keystile:<version>`).
+  `gh attestation verify oci://ghcr.io/getkeystile/keystile:<version> --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml`.

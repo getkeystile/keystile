@@ -1,6 +1,6 @@
 (** The [Proxy-Authorization] header that agents send: the session token, and
     optionally the vault name. See "Proxy flow" in
-    [site/src/content/docs/how-it-works/]. *)
+    [site/src/content/docs/how-it-works/proxy-flow.md]. *)
 
 type t = { token : string; vault : string option }
 

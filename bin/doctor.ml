@@ -664,7 +664,8 @@ let server_checks (config : Server.config) ~master_password =
                   if Sys.file_exists (Server.db_path dir) then
                     Printf.sprintf
                       "check that the user running doctor owns %s and can \
-                       write it, or restore it: %sdeployment.md#backups"
+                       write it, or restore it: \
+                       %sdeploy/backups-and-upgrades/#backups"
                       (shell_word dir) docs
                   else init_fix
             in
@@ -680,7 +681,7 @@ let server_checks (config : Server.config) ~master_password =
                      version latest)
               else if version < latest then
                 check
-                  ~fix:(docs ^ "deployment.md#backups")
+                  ~fix:(docs ^ "deploy/backups-and-upgrades/#backups")
                   "database" Warn
                   (Printf.sprintf
                      "schema version %d; keystile server migrates it to %d \
@@ -704,9 +705,7 @@ let server_checks (config : Server.config) ~master_password =
                   check "master_password" Pass "it opens the data key"
               | Some false ->
                   check
-                    ~fix:
-                      (docs
-                     ^ "deployment.md#giving-the-server-the-master-password")
+                    ~fix:(docs ^ "deploy/master-password/")
                     "master_password" Fail
                     "it does not open the data key: keystile server would stop"
             in
@@ -754,9 +753,7 @@ let server_checks (config : Server.config) ~master_password =
         else
           [
             c;
-            check
-              ~fix:(docs ^ "deployment.md#network")
-              "proxy-exposed" Warn
+            check ~fix:(docs ^ "deploy/network/") "proxy-exposed" Warn
               (Printf.sprintf
                  "the proxy listens on %s over plain HTTP: keep it on a \
                   trusted network"
@@ -767,12 +764,7 @@ let server_checks (config : Server.config) ~master_password =
     match Server.oidc_client config with
     | Error e ->
         Lwt.return
-          [
-            check
-              ~fix:
-                (docs ^ "deployment.md#log-in-with-an-openid-connect-provider")
-              "oidc" Fail e;
-          ]
+          [ check ~fix:(docs ^ "deploy/openid-connect/") "oidc" Fail e ]
     | Ok None -> Lwt.return [ check "oidc" Skip "no --oidc-issuer" ]
     | Ok (Some (o : Keystile_web.Api.oidc)) -> (
         let public_url =

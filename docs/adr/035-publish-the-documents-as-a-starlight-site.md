@@ -25,5 +25,6 @@ the repository's `llms.txt` stays, and links the pages' Markdown.
 ## Consequences
 
 - Node and npm packages build the site (`docs/dependencies.md`); none is in the binary.
-- Changes of behavior change a page of the site in the same pull request; the binaries of v0.1.0 link to `docs/` at their tag.
+- Changes of behavior change a page of the site in the same pull request.
+- `keystile doctor` and the skills link to pages of the site (`Keystile.docs`).
 - [017](017-llms-txt-in-the-repository.md) is superseded in part: the site serves `llms-full.txt`.

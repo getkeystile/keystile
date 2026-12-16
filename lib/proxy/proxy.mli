@@ -1,5 +1,6 @@
 (** The proxy: [CONNECT] with TLS interception, and plain HTTP requests in
-    absolute form. See "Proxy flow" in [site/src/content/docs/how-it-works/]. *)
+    absolute form. See "Proxy flow" in
+    [site/src/content/docs/how-it-works/proxy-flow.md]. *)
 
 type limits = {
   max_connections : int;
@@ -52,7 +53,8 @@ type config = {
 }
 
 val default_max_body : int
-(** 1 MiB, as in "Services" in [site/src/content/docs/how-it-works/]. *)
+(** 1 MiB, as in "Services" in [site/src/content/docs/how-it-works/services.md].
+*)
 
 val system_resolve : string -> Ipaddr.t list Lwt.t
 (** [getaddrinfo]. *)

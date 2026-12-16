@@ -1,5 +1,5 @@
 (** The Web UI: pages rendered on the server, with htmx. See "Web UI" in
-    [site/src/content/docs/how-it-works/]. *)
+    [site/src/content/docs/how-it-works/web-ui.md]. *)
 
 val cookie_name : string
 (** [keystile_session]. *)

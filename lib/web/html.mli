@@ -1,6 +1,6 @@
 (** HTML for the Web UI: the elements and attributes that [Ui] uses, written as
     functions, and rendered to a string with every text and attribute value
-    escaped. See "Web UI" in site/src/content/docs/how-it-works/. *)
+    escaped. See "Web UI" in site/src/content/docs/how-it-works/web-ui.md. *)
 
 type attr
 (** An attribute: a name and a value, or a name alone (a boolean attribute). *)
