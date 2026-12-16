@@ -21,14 +21,16 @@ Once the repository exists, before the first tag:
      points to;
    - Dependabot alerts (`.github/dependabot.yml` only sets up the version
      updates).
-2. Add the secret of the next section to it: `HOMEBREW_TAP_TOKEN`.
+2. Add the secret of the next section to it, `HOMEBREW_TAP_TOKEN`, and
+   that of [the Cachix cache](#the-cachix-cache), `CACHIX_AUTH_TOKEN`.
 3. Under Settings, "General", enable Discussions, and keep only a Q&A
    category in it. `.github/ISSUE_TEMPLATE/config.yml` sends questions
    there.
 4. After the first push to main, wait for the other workflows to pass, then
    run Release by hand on main (Actions, "Release", "Run workflow"). It
-   builds and tries the image and the binaries, and pushes nothing. Tag only
-   once both have passed: the tag's run is the first to push.
+   builds and tries the image and the binaries, and fills the Cachix cache,
+   but publishes nothing. Tag only once both have passed: the tag's run is
+   the first to publish.
 
 ## The Homebrew tap
 
@@ -49,7 +51,8 @@ The version is in `lib/keystile.ml`; `keystile --version`, the Nix package and
 the container image take it from there.
 
 1. Open a pull request that sets the version in `lib/keystile.ml`, and merge it.
-2. Tag the merge commit and push the tag:
+2. Once the Release run of the merge on main has passed (it fills the
+   Cachix cache), tag the merge commit and push the tag:
 
    ```sh
    git tag -s v0.1.0 -m v0.1.0
@@ -79,7 +82,8 @@ the container image take it from there.
      libraries linked in, from `nix build .#licenses`) and `README.md`; the
      image holds the two licenses, and `CA_CERTIFICATES` (the MPL-2.0 of the
      CA certificates), in `/usr/share/doc/keystile`. The Linux
-     builds take long: nothing of them is in cache.nixos.org.
+     builds come from the Cachix cache (below); without it they take
+     25 to 40 minutes.
 4. The first push creates the package as private. Make it public once under
    the package's settings on GitHub.
 5. Write the release notes in the draft release on GitHub, check its files,
@@ -120,6 +124,33 @@ published on ghcr.io only
 ([ADR 034](adr/034-publish-the-image-on-ghcr-only.md)). There is no
 macOS binary for Intel: nixpkgs no longer builds for `x86_64-darwin`. A fix
 to OpenSSL in nixpkgs reaches the binaries only with a new release.
+
+## The Cachix cache
+
+Little of the static Linux build is in cache.nixos.org: musl, OCaml and the
+libraries are built from source, which takes 25 to 40 minutes per job.
+The Release workflow reads them from the public Cachix cache
+[`getkeystile`](https://getkeystile.cachix.org), on the free plan for open
+source.
+
+- Runs on main and on tags write to it: the push to main that changes the
+  build (`flake.nix`, `flake.lock`, `lib/keystile.ml` or `release.yml`)
+  fills it, so the tag's run finds everything but keystile itself. Pull
+  requests only read it: one that changes the build builds what the cache
+  does not have. A pull request from a branch of this repository could
+  still write with the token by changing the workflow, so before giving
+  anyone else write access, move the token to the secret of an Environment
+  limited to main and `v*` tags.
+- keystile's own paths are not written: they change with every commit.
+  `pushFilter` leaves out those with `keystile` in the name and the
+  image's `layers.json` and `excludePaths`, the only other paths whose
+  closures hold keystile (Cachix pushes whole closures).
+- The token is the repository secret `CACHIX_AUTH_TOKEN`, a token of the
+  cache that can write. Pull requests from forks get no secrets.
+- The cache holds 5 GB. Past that, Cachix removes the paths used least
+  recently, and the next run on main writes them again. One nixpkgs
+  revision takes about 0.7 GB for both architectures.
+- See [ADR 036](adr/036-cache-the-linux-release-build-on-cachix.md).
 
 ## aqua and mise
 
