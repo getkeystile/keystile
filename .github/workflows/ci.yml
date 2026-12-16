@@ -126,11 +126,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check that no job failed
+      # Only success and skipped pass: a job that never got a runner is
+      # "abandoned", not "failure".
+      - name: Check that every job passed or was skipped
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "results: $RESULTS"
-          case " $RESULTS " in
-            *" failure "* | *" cancelled "*) exit 1 ;;
-          esac
+          for r in $RESULTS; do
+            case $r in
+              success | skipped) ;;
+              *) exit 1 ;;
+            esac
+          done

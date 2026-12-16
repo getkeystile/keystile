@@ -13,8 +13,8 @@ requests that do not run it.
 
 `ci.yml` runs on every pull request and push to main, matches the changed
 files against each workflow's paths, calls those workflows with
-`workflow_call`, and ends with the job `Required`, which fails when any of
-them failed or was cancelled. The ruleset requires `Required`.
+`workflow_call`, and ends with the job `Required`, which passes only when each
+of them passed or was skipped. The ruleset requires `Required`.
 
 ## Alternatives
 
