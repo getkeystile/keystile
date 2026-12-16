@@ -2,9 +2,15 @@
 title: When keystile refuses a request
 ---
 
-keystile refuses a host by answering `CONNECT` with 403. Its body names the
-host and the vault, but most clients do not show it, so the agent sees only
-an error that looks like a network failure:
+keystile refuses a request to a host that no service in the vault names,
+unless the vault's policy is `passthrough`. This page shows what the agent
+sees, how to find the refusal, and what to tell the agent.
+
+## What the agent sees
+
+keystile answers the agent's `CONNECT` with 403. The body names the host and
+the vault, but most clients do not show it. The agent sees an error that
+looks like a network failure:
 
 | Client | What it shows |
 |---|---|
@@ -14,31 +20,77 @@ an error that looks like a network failure:
 | pip | `No matching distribution found` |
 | npm | `403 Forbidden - GET https://... - host_not_allowed` |
 
-The log tab of the vault shows each refusal with the host. When the vault
-takes proposals, the body also has `proposals_url`; under `keystile run`, the
-agent then proposes the service it needs at
-`$KEYSTILE_ENDPOINT/api/v1/session/proposals`, for a member of the vault to
-approve ([Proposals](/keystile/how-it-works/proposals/)).
+## Find the refusal
 
-A request that would use an OAuth credential whose access token keystile
-could not refresh gets 502 with `credential_refresh_failed`
-([OAuth credentials](/keystile/how-it-works/oauth-credentials/)). The credential's
-page in the Web UI shows why; a member of the vault sets it again with a new
-refresh token.
+1. Open the vault's **Log** tab in the Web UI. It shows each refusal with
+   the host and the reason. The Web API has the same in
+   `GET /api/v1/vaults/{vault}/logs`.
+2. Let the host through. Add a service for it, or set the vault's policy to
+   `passthrough`. See
+   [Hosts without credentials](/keystile/agents/hosts-without-credentials/).
 
-An agent can ask keystile what its session allows. `GET /api/v1/session`
-takes the session token (the user part of `HTTPS_PROXY`) and answers with
-the vault, the agent, the vault's policy, the expiry and the services (name,
-host, port, path prefix and credential keys, never values). `keystile run`
-passes the address of the Web API in `KEYSTILE_ENDPOINT`, and its host in
-`NO_PROXY`, so that the agent calls the Web API directly. `keystile doctor
---json`, run by the agent, checks the proxy, the session and the CA, and
-lists the hosts that the session reaches, without showing the token. For an HTTPS
-Web API, `keystile run` passes the trust it started with in
-`KEYSTILE_ENDPOINT_CA_FILE`, since `SSL_CERT_FILE` then trusts only
-keystile's CA (with curl, `--cacert "$KEYSTILE_ENDPOINT_CA_FILE"`); without it, a person checks the session on the Web UI. `keystile skills add keystile-agent` in the agent's project adds the
-`keystile-agent` skill, which tells the agent all this. Otherwise tell the
-agent, for example in `CLAUDE.md` or `AGENTS.md`:
+When the vault takes proposals, the agent can also propose the service it
+needs. A proposal names the credentials to create, never their values. A
+person enters the values and approves the proposal on the vault's
+**Proposals** tab. In a vault that Terraform manages, turn proposals off
+with `proposals_enabled`. See [Proposals](/keystile/how-it-works/proposals/).
+
+## When nothing gets through
+
+Run `keystile doctor` in the agent's place, under `keystile run`:
+
+```sh
+KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- keystile doctor
+```
+
+It checks the proxy variables, the proxy, the session and the CA. Each line
+starts with `ok`, `warn`, `FAIL` or `skip`. A line that does not start with
+`ok` says what to fix. When all is well, it looks like this:
+
+```
+ok    environment      the proxy variables are set, with a session token
+ok    proxy            127.0.0.1:14322 answers
+ok    session          agent bot on vault main (deny), 1 services (api.github.com:443), until ...
+ok    proposals        the vault takes proposals at http://127.0.0.1:14321/api/v1/session/proposals
+ok    ca               SSL_CERT_FILE is keystile's CA
+ok    tls              the proxy's certificate for api.github.com is trusted (no request was sent)
+```
+
+## When a credential cannot be refreshed
+
+A request that would use an OAuth credential gets 502 with
+`credential_refresh_failed` when keystile could not refresh its access
+token. The credential's page in the Web UI shows why. Set the credential
+again with a new refresh token. See
+[OAuth credentials](/keystile/how-it-works/oauth-credentials/).
+
+## What the agent can check itself
+
+The agent can run `keystile doctor --json` itself. Its `session` check
+lists the hosts that the session reaches, without showing the token.
+
+The same list is in `GET $KEYSTILE_ENDPOINT/api/v1/session`. The agent calls
+it with its session token, the user part of `HTTPS_PROXY`, as a bearer
+token. The answer has the vault, the agent, the vault's policy, the expiry
+and the services. A service shows its name, host, port, path prefix and
+credential keys, never values.
+
+`keystile run` gives the agent the Web API's address in `KEYSTILE_ENDPOINT`.
+When the Web API uses HTTPS, curl needs
+`--cacert "$KEYSTILE_ENDPOINT_CA_FILE"`, because `SSL_CERT_FILE` trusts
+only keystile's CA. See [Proxy flow](/keystile/how-it-works/proxy-flow/).
+
+## Tell the agent
+
+In the agent's project, add the `keystile-agent` skill. It tells the agent
+all of the above. See [Agent skills](/keystile/agents/skills/).
+
+```sh
+keystile skills add keystile-agent
+```
+
+If the agent does not read skills, put this in its `CLAUDE.md` or
+`AGENTS.md`:
 
 ```markdown
 Network access goes through keystile. If a request fails with a 403, a
