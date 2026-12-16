@@ -1,5 +1,7 @@
 (executable
  (name main)
+ (instrumentation
+  (backend bisect_ppx))
  (public_name keystile)
  (libraries
   keystile

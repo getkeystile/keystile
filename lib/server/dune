@@ -1,5 +1,7 @@
 (library
  (name keystile_server)
+ (instrumentation
+  (backend bisect_ppx))
  (public_name keystile.server)
  (libraries
   keystile.crypto

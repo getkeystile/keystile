@@ -595,6 +595,8 @@
               pkgs.ocamlPackages.ocaml-lsp
               # Keep in sync with the version in .ocamlformat.
               pkgs.ocamlformat_0_29_0
+              # To measure the coverage of the tests (CONTRIBUTING.md).
+              pkgs.ocamlPackages.bisect_ppx
               # For terraform-provider-keystile.
               pkgs.go
               pkgs.gopls
@@ -609,6 +611,11 @@
 
           # Smaller shells for CI, so that each job fetches only what it uses.
           ocaml = pkgs.mkShell { inputsFrom = [ keystile ]; };
+          # bisect_ppx from nixpkgs, not opam: see ADR 038.
+          coverage = pkgs.mkShell {
+            inputsFrom = [ keystile ];
+            packages = [ pkgs.ocamlPackages.bisect_ppx ];
+          };
           go = pkgs.mkShell { packages = [ pkgs.go ]; };
           # The provider's acceptance tests, with OpenTofu (Terraform is unfree).
           tfacc = pkgs.mkShell {

@@ -1,3 +1,12 @@
+;; cmdliner styles its errors by TERM: without TERM it quotes an option's
+;; name ('--bogus'), with one it makes it bold, and keystile removes the
+;; colours. GitHub Actions' runners have no TERM, so fix it here.
+
+(env
+ (_
+  (env-vars
+   (TERM xterm))))
+
 (cram
  (deps %{bin:keystile}))
 

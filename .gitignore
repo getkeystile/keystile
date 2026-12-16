@@ -4,3 +4,4 @@ _opam/
 states/
 *_TTrace_*.tla
 *.bin
+_coverage/

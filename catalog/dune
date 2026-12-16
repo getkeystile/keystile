@@ -3,6 +3,8 @@
 
 (library
  (name keystile_catalog)
+ (instrumentation
+  (backend bisect_ppx))
  (public_name keystile.catalog)
  (libraries keystile.core yojson))
 

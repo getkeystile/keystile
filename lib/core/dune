@@ -1,4 +1,6 @@
 (library
  (name keystile_core)
+ (instrumentation
+  (backend bisect_ppx))
  (public_name keystile.core)
  (libraries yojson))
