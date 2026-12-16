@@ -2,45 +2,80 @@
 title: Encryption and keys
 ---
 
-- **Data key (DEK)**: 256 random bits, created by `keystile init`. Every
-  secret at rest is encrypted with it: credential values, the refresh
-  tokens and client secrets of OAuth credentials, the OAuth credentials
-  being connected, and the CA key.
-  `init` writes the wrapped key only if there is none, in one statement, and
-  then creates the CA and the owner: of inits run at once on one database,
-  one does, and the others stop as already initialized.
-- **Key encryption key (KEK)**: derived from the master password with a
-  memory-hard function, scrypt (see [ADR 010](https://github.com/getkeystile/keystile/blob/main/docs/adr/010-scrypt-and-mirage-crypto.md)), and a random
-  128-bit salt. It wraps the DEK. It is never stored.
-- **Cipher**: AES-256-GCM with a random 96-bit nonce for each encryption.
-  The stored value is `version || nonce || ciphertext || tag`. The
-  associated data binds a ciphertext to its place, such as
-  `keystile:credential:<vault id>:<key>` (`keystile:oauth-refresh:...` and
-  `keystile:oauth-client-secret:...` for an OAuth credential's refresh token
-  and client secret), so that a value copied to another row or column does
-  not decrypt.
-- **Data directory**: the database lives in `keystile.db` in a directory
-  given by `--data-dir` or `KEYSTILE_DATA_DIR`, by default
-  `$XDG_DATA_HOME/keystile` or `~/.local/share/keystile`, created with mode
-  0700. With PostgreSQL, the database is in a URL instead
-  ([Storage](https://github.com/getkeystile/keystile/blob/main/docs/architecture.md#storage)), and there is no data directory. The master password and the passwords of users have at least 12
-  characters.
-- **Start**: `keystile server` reads the master password from
-  `KEYSTILE_MASTER_PASSWORD` (then removes it from the environment), from a
-  file given by `--master-password-file`, from stdin with `--password-stdin`,
-  or from a prompt. It derives the KEK, unwraps the DEK and keeps only the
-  DEK in memory. A wrong password stops the server.
-- **Change**: changing the master password wraps the DEK again. Credentials
-  are not re-encrypted. The server reads the master password only when it
-  starts (see [Giving the server the master password](/keystile/deploy/master-password/)).
-  There is no command to rotate the DEK itself.
-- **Tokens** (UI sessions, API tokens, run tokens, proxy sessions): 256
-  random bits, encoded in base64url with a prefix (`ks_ui_`, `ks_api_`,
-  `ks_run_`, `ks_sess_`) so
-  that secret scanners can find them. Only their SHA-256 hash is stored. The
-  raw token is shown once.
-- **User passwords**: hashed with the same function as the KEK, with a salt
-  per user and the parameters stored next to the hash so that they can be
-  raised later. Compared in constant time.
-- **Memory**: secrets are OCaml strings; the garbage collector can copy them,
-  so keystile does not promise to wipe them from memory.
+keystile encrypts every secret that it stores with one data key, and keeps
+that key encrypted with a key derived from the master password. Tokens and
+user passwords are stored only as hashes.
+
+## The data key
+
+The data key is 256 random bits, made by `keystile init`. It encrypts every
+secret at rest:
+
+- credential values,
+- the refresh tokens and client secrets of OAuth credentials,
+- the OAuth credentials that are being connected,
+- the CA's key.
+
+`keystile init` also makes the CA and the first owner. If several
+`keystile init` run at once on one database, only the first one writes a
+data key. The others stop with "already initialized".
+
+## The master password
+
+keystile derives a key encryption key from the master password, with
+scrypt and a random 128-bit salt. scrypt is a memory-hard function, so
+guessing the password is slow (see
+[ADR 010](https://github.com/getkeystile/keystile/blob/main/docs/adr/010-scrypt-and-mirage-crypto.md)).
+The key encryption key wraps the data key, and is never stored.
+
+At start, `keystile server` reads the master password, derives the key
+encryption key, unwraps the data key, and keeps only the data key in memory.
+A wrong password stops the server. For the ways to give the password, see
+[Giving the server the master password](/keystile/deploy/master-password/).
+
+Changing the master password wraps the data key again, and does not
+re-encrypt the credentials. The server reads the master password only when
+it starts. There is no command to rotate the data key itself.
+
+The master password has at least 12 characters.
+
+## How values are encrypted
+
+Each value is encrypted with AES-256-GCM and a random 96-bit nonce. The
+stored value is `version || nonce || ciphertext || tag`.
+
+The associated data binds a ciphertext to its place, such as
+`keystile:credential:<vault id>:<key>`. An OAuth credential's refresh token
+and client secret use `keystile:oauth-refresh:...` and
+`keystile:oauth-client-secret:...`. So a value copied to another row or
+column does not decrypt.
+
+## Tokens
+
+UI sessions, API tokens, run tokens and sessions use tokens of 256 random
+bits, in base64url, with a prefix: `ks_ui_`, `ks_api_`, `ks_run_` and
+`ks_sess_`. The prefix lets secret scanners find them.
+
+keystile stores only the SHA-256 hash of a token, and shows the token once.
+
+## User passwords
+
+User passwords are hashed with scrypt, as the master password is, with a
+salt for each user. The parameters are stored next to the hash, so they can
+be raised later. Hashes are compared in constant time.
+
+A user's password has at least 12 characters.
+
+## Where the data is
+
+With SQLite, the database is `keystile.db` in the data directory. It is
+given by `--data-dir` or `KEYSTILE_DATA_DIR`, by default
+`$XDG_DATA_HOME/keystile` or `~/.local/share/keystile`, and created with
+mode 0700. With PostgreSQL, the database is given as a URL, and there is no
+data directory. See
+[PostgreSQL](/keystile/deploy/postgresql/).
+
+## Memory
+
+Secrets in memory are OCaml strings, and the garbage collector can copy
+them. So keystile does not promise to wipe secrets from memory.

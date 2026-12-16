@@ -2,10 +2,16 @@
 title: Components
 ---
 
+For contributors: this page shows the process and the libraries that make
+up keystile. keystile is one process, `keystile server`, with two
+listeners. Agents send their traffic through the proxy. People, the command
+line and Terraform use the Web listener, which serves the Web UI and the
+Web API.
+
 ```
                   +------------------------------ keystile server ---------------------------+
  agent process    |                                                                          |
- HTTPS_PROXY=...  |  proxy listener (:14322)                   API/UI listener (:14321)       |
+ HTTPS_PROXY=...  |  proxy listener (:14322)                   Web listener (:14321)          |
  ---------------->|   CONNECT / absolute-form HTTP               Dream: Web API, Web UI       |
                   |   -> session check                           -> users, API tokens        |
                   |   -> TLS interception (CA)                                               |
@@ -16,14 +22,17 @@ title: Components
                   |  crypto: data key, credential encryption, tokens, password hashes        |
                   |  store: SQLite or PostgreSQL through caqti, migrations                   |
                   +--------------------------------------------------------------------------+
- browser / CLI / Terraform  ------------------------------------------------> API/UI listener
+ browser / CLI / Terraform  ------------------------------------------------> Web listener
 ```
 
-One process, `keystile server`, runs both listeners. The API and UI listen on
-`127.0.0.1:14321` and the proxy on `127.0.0.1:14322` by default. Both
-addresses can be changed, and the proxy can be turned off. Proxy URLs name
-the proxy's address, with loopback for `0.0.0.0` and `::`, or the address
-given with `--proxy-public-address`.
+By default, the Web listener is on `127.0.0.1:14321` and the proxy on
+`127.0.0.1:14322`. Both addresses can be changed, and the proxy can be
+turned off. See [Deploying keystile](/keystile/deploy/).
+
+The proxy URL that keystile gives an agent, in `HTTPS_PROXY`, names the
+proxy's address. It names loopback when the proxy listens on `0.0.0.0` or
+`::`, and the address given with `--proxy-public-address` when there is
+one.
 
 The OCaml code is split into libraries under `lib/`, so that the parts with
 the rules can be tested without sockets or a database:

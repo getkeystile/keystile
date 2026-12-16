@@ -2,24 +2,37 @@
 title: Request log
 ---
 
-A row for each request that the proxy handles with a valid session, including
-denied ones (a request without one gets 407 and no row):
+The request log has a row for each request that the proxy handles with a
+valid session, including the requests that it refuses. A request without a
+valid session gets 407 and no row. The Web UI shows the log on a vault's
+**Log** tab.
 
-`id`, `time`, `vault_id`, `agent_name`, `session_id`, `session_label` (the
-session's label, if it has one), `method`, `scheme`,
-`host`, `port`, `path` (as the agent sent it, without
-the query), `service_name` (null when nothing matched), `decision`
-(`injected`, `passthrough`, `denied`, `error`), `credential_keys` (names of
-the credentials used, never values), `status` (sent to the agent),
-`upstream_status`, `error`, `duration_ms`, `request_bytes`,
-`response_bytes`.
+## What a row holds
+
+Credential values are never in the log.
+
+| Field | What |
+|---|---|
+| `id`, `time` | The row. |
+| `vault_id`, `agent_name`, `session_id` | Whose request it was. |
+| `session_label` | The session's label, if it has one. |
+| `method`, `scheme`, `host`, `port` | The request. |
+| `path` | The path as the agent sent it, without the query. |
+| `service_name` | The service that matched, or null. |
+| `decision` | `injected`, `passthrough`, `denied` or `error`. |
+| `credential_keys` | The names of the credentials used. |
+| `status` | The status sent to the agent. |
+| `upstream_status`, `error` | What the upstream answered, or what went wrong. |
+| `duration_ms`, `request_bytes`, `response_bytes` | How long, and how much. |
 
 The text that comes from the agent's request (`method`, `host`, `path`,
-`error`, `session_label`, `service_name`) is kept as UTF-8 on both
-databases: a byte that is not part of valid UTF-8, and a 0x00, is written as
-`%XX`. PostgreSQL refuses such text, and a request must not stay out of the
-log because of its bytes.
+`error`, `session_label` and `service_name`) is kept as UTF-8 on both
+databases. A byte that is not part of valid UTF-8, and a 0x00, is written
+as `%XX`. PostgreSQL refuses such text, and a request must not stay out of
+the log because of its bytes.
 
-Retention: 7 days and 10,000 rows per vault by default, whichever is reached
-first, set in the settings. A background job trims the table every 15
-minutes.
+## Retention
+
+Rows are kept for 7 days, and at most 10,000 rows for each vault, whichever
+limit is reached first. Both can be changed in the settings. A background
+job trims the log every 15 minutes.
