@@ -5,13 +5,23 @@ name: Release
 # arm64, with Nix. Each image job pushes its X.Y.Z-amd64 or X.Y.Z-arm64 to
 # ghcr.io once its image is tried; once all are built and tried, it makes the
 # X.Y.Z tag and attests its provenance, and attests the binaries and puts
-# them in a draft GitHub release. On pull requests that touch the build, and
-# when run by hand, it only builds and tries them. See docs/release.md.
+# them in a draft GitHub release. On pull requests and pushes to main that
+# touch the build, and when run by hand, it only builds and tries them. Runs
+# on main and on tags write what they build to the Cachix cache getkeystile;
+# the others only read it. See docs/release.md.
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+    # Not checked for tags: every tag runs.
+    paths:
+      - flake.nix
+      - flake.lock
+      - lib/keystile.ml
+      - .github/workflows/release.yml
   workflow_dispatch:
   pull_request:
     paths:
@@ -51,6 +61,16 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
+      # Only runs on main and on tags get the token and write; keystile's
+      # own paths change with each commit and are not kept.
+      - name: Use the Cachix cache
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: getkeystile
+          authToken: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.CACHIX_AUTH_TOKEN || '' }}
+          skipPush: ${{ !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+          pushFilter: keystile
+
       - name: Build the image
         run: nix build --print-build-logs --out-link image .#container
 
@@ -78,13 +98,13 @@ jobs:
           docker rm licenses
 
       - name: Check that the tag is the version
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           TAG: ${{ github.ref_name }}
         run: test "$TAG" = "v$(nix eval --raw .#default.version)"
 
       - name: Push the image
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           TAG: ${{ github.ref_name }}
           ARCH: ${{ matrix.arch }}
@@ -99,7 +119,7 @@ jobs:
   # After the binaries too, so that no multi-architecture tag is made for a
   # release whose binaries failed.
   manifest:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [image, binary]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -151,8 +171,8 @@ jobs:
           - platform: linux_arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # Nothing of the static build is in cache.nixos.org on Linux: OCaml and
-    # every library are built here.
+    # Little of the static build is in cache.nixos.org on Linux: without
+    # the Cachix cache, OCaml and every library are built here.
     timeout-minutes: 150
     permissions:
       contents: read
@@ -164,6 +184,16 @@ jobs:
 
       - name: Install Nix
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      # Only runs on main and on tags get the token and write; keystile's
+      # own paths change with each commit and are not kept.
+      - name: Use the Cachix cache
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: getkeystile
+          authToken: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.CACHIX_AUTH_TOKEN || '' }}
+          skipPush: ${{ !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+          pushFilter: keystile
 
       # The build checks the version and that only system libraries (macOS)
       # or none (Linux) are linked.
@@ -191,7 +221,7 @@ jobs:
           run doctor --data-dir try/data
 
       - name: Check that the tag is the version
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           TAG: ${{ github.ref_name }}
         run: test "$TAG" = "v$(nix eval --raw .#default.version)"
@@ -207,7 +237,7 @@ jobs:
   # After the image too: publishing the draft also updates Homebrew, so a
   # release whose image failed is never made.
   release:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [binary, manifest]
     runs-on: ubuntu-latest
     timeout-minutes: 10
