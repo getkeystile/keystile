@@ -30,9 +30,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # A changed file runs each workflow whose patterns it matches; in
-      # `case`, `*` matches `/` too. A change to this file, or a push whose
-      # base is unknown, runs them all.
+      # A changed file (both paths of a rename) runs each workflow whose
+      # patterns it matches; in `case`, `*` matches `/` too. A change to this
+      # file, or a push whose base is unknown, runs them all.
       - name: Match the changed files
         id: match
         env:
@@ -40,7 +40,7 @@ jobs:
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
           if git cat-file -e "$BASE^{commit}" 2> /dev/null; then
-            files=$(git diff --name-only "$BASE...$HEAD")
+            files=$(git diff --name-only --no-renames "$BASE...$HEAD")
           else
             files=.github/workflows/ci.yml
           fi
@@ -50,9 +50,12 @@ jobs:
               .github/workflows/ci.yml | flake.nix | flake.lock)
                 ocaml=true provider=true release=true site=true tla=true ;;
             esac
+            # The OCaml build and what its tests read (the deps in test/*/dune).
             case $f in
-              bin/* | lib/* | test/* | dune-project | keystile.opam | .ocamlformat | \
-                docs/openapi.yaml | llms.txt | site/src/content/docs/* | .github/workflows/ocaml.yml)
+              bin/* | lib/* | test/* | catalog/* | skills/* | scripts/* | install.sh | \
+                dune-project | keystile.opam | .ocamlformat | docs/* | spec/* | llms.txt | \
+                README.md | CONTRIBUTING.md | AGENTS.md | terraform-provider-keystile/README.md | \
+                site/dune | site/src/content/docs/* | .github/workflows/ocaml.yml)
                 ocaml=true ;;
             esac
             case $f in
