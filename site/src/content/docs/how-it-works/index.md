@@ -6,7 +6,7 @@ sidebar:
 
 These pages explain what keystile does with a request, a credential and a
 login, for anyone who wants to check how it keeps credentials from agents.
-To run keystile, see [Deploying keystile](/keystile/deploy/).
+To run keystile, see [Deploy keystile](/keystile/deploy/).
 
 ## Purpose
 

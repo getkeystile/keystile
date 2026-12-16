@@ -79,13 +79,13 @@ vault's **Proposals** tab. The page shows:
 The person enters the value of each slot. A service needs its box checked
 before it can be approved when the service:
 
-- (a) sends an existing credential to a host, port or path that no service
-  with that credential covers yet.
-- (b) is more specific than another service, and takes over some of its
+- sends an existing credential to a host, port or path that no service with
+  that credential covers yet.
+- is more specific than another service, and takes over some of its
   requests.
-- (c) moves an existing service to another host or port.
-- (d) has no credential, in a `deny` vault.
-- (e) changes how a service sends an existing credential: the auth type, a
+- moves an existing service to another host or port.
+- has no credential, in a `deny` vault.
+- changes how a service sends an existing credential: the auth type, a
   header name, the prefix or a template.
 
 The form carries a hash of the proposal's status, the vault's policy, and

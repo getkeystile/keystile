@@ -47,9 +47,9 @@ known. Read the whole object, and ignore the keys that you do not know.
 | `doctor` | `side`, `failed`, `warnings`, `checks` (below) |
 | `skills add` | `version`, `directories`, `skills` (`name`, `path`, `action`: `added`, `updated` or `unchanged`), one entry for each skill written, both when none is named |
 
-`keystile run` leaves standard output to the command. So with `--json`, its
-own errors go to standard error. With `--print-env` there is no command,
-and the result goes to standard output.
+`keystile run` leaves standard output to the command, so with `--json` its
+own errors go to standard error. With `--print-env`, the variables go to
+standard output, and errors still go to standard error.
 
 ## Asking for input
 

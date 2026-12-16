@@ -27,7 +27,7 @@ Web API.
 
 By default, the Web listener is on `127.0.0.1:14321` and the proxy on
 `127.0.0.1:14322`. Both addresses can be changed, and the proxy can be
-turned off. See [Deploying keystile](/keystile/deploy/).
+turned off. See [Deploy keystile](/keystile/deploy/).
 
 The proxy URL that keystile gives an agent, in `HTTPS_PROXY`, names the
 proxy's address. It names loopback when the proxy listens on `0.0.0.0` or
