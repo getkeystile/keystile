@@ -412,10 +412,7 @@
       packages = forAllSystems (
         pkgs:
         let
-          # On Linux, with musl, so that it links statically. cache.nixos.org
-          # does not have musl's tzdata, and its tests (now.ck) depend on the
-          # date they run on and fail; they do not change what it builds.
-          # Little of musl is in cache.nixos.org, so the OCaml libraries
+          # On Linux, with musl, so that it links statically. Little of musl is in cache.nixos.org, so the OCaml libraries
           # take what keystile links anyway rather than more to build: the
           # libpq of [staticLibsFor] (not one with curl and Kerberos), and
           # for ca-certs' tests the CA certificates of glibc (not musl's,
@@ -424,7 +421,6 @@
             if pkgs.stdenv.hostPlatform.isLinux then
               pkgs.pkgsMusl.appendOverlays [
                 (final: prev: {
-                  tzdata = prev.tzdata.overrideAttrs { doCheck = false; };
                   ocamlPackages = prev.ocamlPackages.overrideScope (
                     ofinal: oprev: {
                       postgresql = oprev.postgresql.override { inherit (staticLibsFor final) libpq; };
@@ -558,7 +554,8 @@
             postgresqlTestSetupPost = ''
               export KEYSTILE_TEST_DATABASE_URL="postgresql:///$PGDATABASE?host=$PGHOST&user=$PGUSER"
             '';
-            # Only the tests matter.
+            # Only the tests matter: no dev, doc or man outputs either.
+            outputs = [ "out" ];
             installPhase = "touch $out";
             dontFixup = true;
           });
