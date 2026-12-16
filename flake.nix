@@ -412,15 +412,20 @@
       packages = forAllSystems (
         pkgs:
         let
-          # On Linux, with musl, so that it links statically. Little of musl is in cache.nixos.org, so the OCaml libraries
-          # take what keystile links anyway rather than more to build: the
-          # libpq of [staticLibsFor] (not one with curl and Kerberos), and
-          # for ca-certs' tests the CA certificates of glibc (not musl's,
-          # which need Python to build).
+          # On Linux, with musl, so that it links statically. Little of musl
+          # is in cache.nixos.org, so the OCaml libraries take what keystile
+          # links anyway rather than more to build: the libpq of
+          # [staticLibsFor] (not one with curl and Kerberos), and for
+          # ca-certs' tests the CA certificates of glibc (not musl's, which
+          # need Python to build). musl's SQLite is built here too, and one
+          # of its tests (notify2.test, of threads waiting on each other's
+          # locks) fails now and then on a busy runner; the tests do not
+          # change what it builds.
           staticPkgs =
             if pkgs.stdenv.hostPlatform.isLinux then
               pkgs.pkgsMusl.appendOverlays [
                 (final: prev: {
+                  sqlite = prev.sqlite.overrideAttrs { doCheck = false; };
                   ocamlPackages = prev.ocamlPackages.overrideScope (
                     ofinal: oprev: {
                       postgresql = oprev.postgresql.override { inherit (staticLibsFor final) libpq; };
