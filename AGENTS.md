@@ -55,6 +55,9 @@ dependencies in [docs/dependencies.md](docs/dependencies.md).
   it belongs to, in `README.md` too when it changes the highlights, the installation or
   the first steps, and in both the `en` and `ja` records in
   `lib/web/i18n.ml`.
+- A page of the site keeps its URL: released binaries and skills link to it.
+  A page that moves leaves its old URL in `redirects` of
+  `site/astro.config.mjs`.
 - AI attribution is allowed: commits may have a `Co-Authored-By` line for an
   AI, and pull requests a "Generated with" note.
 

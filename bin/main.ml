@@ -194,10 +194,9 @@ let mode_term ?(json = true) () =
         value & flag
         & info [ "json" ]
             ~doc:
-              "Print one JSON object on standard output, with $(b,ok) and \
-               $(b,data) or $(b,error), instead of text. Implies \
-               $(b,--no-input). See \
-               https://getkeystile.github.io/keystile/reference/cli/.")
+              ("Print one JSON object on standard output, with $(b,ok) and \
+                $(b,data) or $(b,error), instead of text. Implies \
+                $(b,--no-input). See " ^ Keystile.docs ^ "reference/cli/."))
     else Term.const false
   in
   let no_input =

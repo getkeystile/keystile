@@ -26,5 +26,6 @@ the repository's `llms.txt` stays, and links the pages' Markdown.
 
 - Node and npm packages build the site (`docs/dependencies.md`); none is in the binary.
 - Changes of behavior change a page of the site in the same pull request.
-- `keystile doctor` and the skills link to pages of the site (`Keystile.docs`).
+- The binaries of 0.1.0 link to `docs/` at their tag; later versions link to pages of the site through `Keystile.docs`. The skills' link to `docs/openapi.yaml` keeps the version's tag (`test/skills` checks it).
+- Released binaries and skills keep their links, so a page keeps its URL: a page that moves leaves its old URL in `redirects` of `site/astro.config.mjs`. `test/docs/test_site.ml` checks that each link of `bin/` and `skills/` names a page and a heading.
 - [017](017-llms-txt-in-the-repository.md) is superseded in part: the site serves `llms-full.txt`.

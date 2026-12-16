@@ -11,3 +11,11 @@
   (source_tree ../../site/src/content/docs)
   (source_tree ../../spec))
  (libraries alcotest))
+
+(test
+ (name test_site)
+ (deps
+  (glob_files ../../bin/*.ml)
+  (source_tree ../../skills)
+  (source_tree ../../site/src/content/docs))
+ (libraries keystile alcotest))
