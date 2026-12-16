@@ -75,3 +75,55 @@ jobs:
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
       - run: nix build --print-build-logs .#checks.x86_64-linux.postgres
+
+  # The tests again, instrumented with bisect_ppx, on SQLite: the summary goes
+  # to the job's summary, the HTML report to an artifact, and the coverage to
+  # Coveralls. See ADR 038.
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      # The cram tests in test/cli run keystile in a temporary directory, so
+      # the coverage files need an absolute path, in a directory that exists.
+      # A build directory of its own keeps the instrumented build apart.
+      - name: Run the tests with coverage
+        env:
+          BISECT_FILE: ${{ github.workspace }}/_coverage/data/bisect
+        run: |
+          mkdir -p _coverage/data
+          nix develop .#coverage -c dune runtest --instrument-with bisect_ppx \
+            --build-dir "$PWD/_coverage/build" --cache=disabled
+
+      # Generated sources, such as lib/web/assets.ml, are in the build
+      # directory only.
+      - name: Summarize the coverage
+        run: |
+          {
+            echo '```'
+            nix develop .#coverage -c bisect-ppx-report summary --coverage-path _coverage/data --per-file
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          nix develop .#coverage -c bisect-ppx-report html --coverage-path _coverage/data \
+            --source-path _coverage/build/default -o _coverage/html
+
+      - name: Send the coverage to Coveralls
+        env:
+          COVERALLS_REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PULL_REQUEST_NUMBER: ${{ github.event.number }}
+        run: |
+          nix develop .#coverage -c bisect-ppx-report send-to Coveralls \
+            --coverage-path _coverage/data --source-path _coverage/build/default
+
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: _coverage/html

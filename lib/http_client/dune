@@ -1,5 +1,7 @@
 (library
  (name keystile_http_client)
+ (instrumentation
+  (backend bisect_ppx))
  (public_name keystile.http_client)
  (libraries
   uri

@@ -1,5 +1,7 @@
 (library
  (name keystile_proxy)
+ (instrumentation
+  (backend bisect_ppx))
  (public_name keystile.proxy)
  (libraries
   keystile.core

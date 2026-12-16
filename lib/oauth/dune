@@ -1,5 +1,7 @@
 (library
  (name keystile_oauth)
+ (instrumentation
+  (backend bisect_ppx))
  (public_name keystile.oauth)
  (libraries
   keystile.http_client

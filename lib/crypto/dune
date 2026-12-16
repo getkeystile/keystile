@@ -1,5 +1,7 @@
 (library
  (name keystile_crypto)
+ (instrumentation
+  (backend bisect_ppx))
  (public_name keystile.crypto)
  (libraries
   mirage-crypto

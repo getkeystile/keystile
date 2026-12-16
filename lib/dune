@@ -1,2 +1,4 @@
 (library
- (name keystile))
+ (name keystile)
+ (instrumentation
+  (backend bisect_ppx)))

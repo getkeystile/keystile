@@ -66,7 +66,16 @@ jobs:
 
       - run: nix develop .#go -c go vet ./...
 
-      - run: nix develop .#go -c go test ./...
+      # The coverage goes to the job's summary only, not to Coveralls: see
+      # ADR 038.
+      - name: Test, with coverage
+        run: |
+          nix develop .#go -c go test -coverprofile="$RUNNER_TEMP/cover.out" ./...
+          {
+            echo '```'
+            nix develop .#go -c go tool cover -func="$RUNNER_TEMP/cover.out"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the registry docs are up to date
         run: |

@@ -1,5 +1,7 @@
 (library
  (name keystile_ca)
+ (instrumentation
+  (backend bisect_ppx))
  (public_name keystile.ca)
  (libraries
   keystile.core
