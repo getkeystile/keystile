@@ -114,6 +114,12 @@ jobs:
           nix develop .#coverage -c bisect-ppx-report html --coverage-path _coverage/data \
             --source-path _coverage/build/default -o _coverage/html
 
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: _coverage/html
+
       - name: Send the coverage to Coveralls
         env:
           COVERALLS_REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -121,9 +127,3 @@ jobs:
         run: |
           nix develop .#coverage -c bisect-ppx-report send-to Coveralls \
             --coverage-path _coverage/data --source-path _coverage/build/default
-
-      - name: Upload the report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage
-          path: _coverage/html

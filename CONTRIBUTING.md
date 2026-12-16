@@ -19,7 +19,7 @@ dune fmt
 The coverage of the tests, with bisect_ppx ([ADR 038](docs/adr/038-measure-coverage-with-bisect-ppx-and-coveralls.md)); CI reports it to Coveralls:
 
 ```sh
-mkdir -p _coverage/data && export BISECT_FILE=$PWD/_coverage/data/bisect
+rm -rf _coverage && mkdir -p _coverage/data && export BISECT_FILE=$PWD/_coverage/data/bisect
 dune runtest --instrument-with bisect_ppx --build-dir "$PWD/_coverage/build"
 bisect-ppx-report summary --coverage-path _coverage/data --per-file
 ```
