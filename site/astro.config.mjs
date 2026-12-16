@@ -65,10 +65,10 @@ export default defineConfig({
             'agents/claude-code',
             'agents/codex',
             'agents/gh',
-            'agents/git',
+            { slug: 'agents/git', label: 'git' },
             'agents/hosts-without-credentials',
-            'agents/refused-requests',
-            'agents/skills',
+            { slug: 'agents/refused-requests', label: 'Refused requests' },
+            { slug: 'agents/skills', label: 'Skills' },
           ],
         },
         {
