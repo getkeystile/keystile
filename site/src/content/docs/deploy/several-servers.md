@@ -1,51 +1,81 @@
 ---
-title: Several servers
+title: Run several servers
+sidebar:
+  label: Several servers
 ---
 
-Servers on one PostgreSQL database share everything that matters: users,
-vaults, sessions, the CA, OpenID Connect logins and OAuth connections that
-wait for the provider, and the request log. A browser or an agent can reach any of them, so no
-sticky sessions are needed, and revoking a session or an access takes effect
-on all of them at once.
+Several keystile servers can share one PostgreSQL database. A browser or an
+agent can reach any of them, so no sticky sessions are needed.
 
-- Run `keystile init` once. Start every server with the same master
-  password; each one opens the data key with it.
-- Servers may start together: one applies the migrations, the others wait
-  for it. To upgrade, stop them all, then start the new version: an older
-  server does not open a database that a newer one migrated.
-- The Web API and UI: put an HTTP (L7) load balancer in front, which
-  terminates TLS and adds `X-Forwarded-For`, as in [Network](/keystile/deploy/network/). Name
-  it with `--trusted-proxy` on every server, and use `--secure-cookies`. A
-  TCP (L4) balancer works too, but then every client has the balancer's
-  address for the limits on failed logins. Name only the balancer in
-  `--trusted-proxy`, and let a firewall open `--listen` to the balancer
-  alone: otherwise an agent that reaches a server directly can claim any
-  address in `X-Forwarded-For`.
-- The proxy: agents connect with CONNECT and keep the connection, so only a
-  TCP (L4) balancer fits. Give every server the balancer's address with
-  `--proxy-public-address`, so that `keystile run` and the proxy URLs point
-  agents there.
-- Give every server the same flags, `--max-sessions-per-agent` above all:
-  the sessions are counted in the database, against the limit of the server
-  that creates one.
+## Before you begin
 
-The limits on login attempts and on connections are per server: each
-server keeps them in its memory, so they grow with the number of servers.
+- A PostgreSQL database, as in [PostgreSQL](/keystile/deploy/postgresql/).
+- An HTTP (L7) load balancer for the Web listener, and a TCP (L4) load
+  balancer for the proxy.
 
-- Failed logins, by client address and by email: with three servers, an
+## What the servers share
+
+The servers share the users, the vaults, the sessions, the CA and the
+request log. They also share the OpenID Connect logins and the OAuth
+connections that wait for the provider. Revoking a session or an agent's
+access takes effect on all of them at once.
+
+OAuth refreshes and the trimming of the request log are coordinated through
+the database. See
+[OAuth credentials](/keystile/how-it-works/oauth-credentials/).
+
+## Set up the servers
+
+1. Run `keystile init` once, as in
+   [Initialize keystile](/keystile/deploy/first-start/#with-postgresql).
+2. Start every server with the same master password. Each one opens the
+   data key with it.
+3. Give every server the same flags. `--max-sessions-per-agent` matters
+   most: the sessions are counted in the database, against the limit of the
+   server that creates one.
+
+The servers may start together. One applies the migrations, and the others
+wait for it.
+
+## Put load balancers in front
+
+### The Web listener
+
+Put an HTTP (L7) load balancer in front. It terminates TLS and adds
+`X-Forwarded-For`, as in [Put keystile on the network](/keystile/deploy/network/).
+
+- Name the load balancer with `--trusted-proxy` on every server.
+- Start every server with `--secure-cookies`.
+- Let a firewall open `--listen` to the load balancer only. Otherwise an
+  agent that reaches a server directly can claim any address in
+  `X-Forwarded-For`.
+
+A TCP (L4) load balancer works too. Then every client has the load
+balancer's address, and they share one limit on failed logins.
+
+### The proxy
+
+Agents connect to the proxy with CONNECT and keep the connection open, so
+only a TCP (L4) load balancer fits. Give every server the load balancer's
+address with `--proxy-public-address`. `keystile run` and the proxy URLs
+then point agents to the load balancer.
+
+## Limits are per server
+
+Each server keeps these limits in its own memory, so they grow with the
+number of servers:
+
+- Failed logins, by client address and by email. With three servers, an
   attacker gets three times the attempts.
 - `--proxy-max-connections`, `--proxy-max-connections-per-agent` and
-  `--web-max-connections`: they protect each process, so per server is what
+  `--web-max-connections`. They protect each process, so per server is what
   they mean.
 
-OAuth credentials are refreshed by one server at a time: the server that
-takes the lease in the database asks the token endpoint, and the others use
-the access token while it lasts or wait for the new one. A failure's pause
-is in the database too, so no server asks again before it ends. Each
-outcome raises the credential's generation, so that a server that was slow
-cannot write over a newer token.
+Each server also issues and caches its own leaf certificates for upstream
+hosts, all from the same CA.
 
-Each server also issues and caches its own leaf certificates for the
-upstream hosts, all from the same CA, and fetches the provider's discovery
-document and keys itself. Every server trims the request log every 15
-minutes; the same delete run twice leaves the same rows.
+## Upgrade
+
+Stop every server, then start the new version. An older server does not
+open a database that a newer one migrated. See
+[Upgrades](/keystile/deploy/backups-and-upgrades/#upgrades).

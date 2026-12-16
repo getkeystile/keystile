@@ -347,9 +347,8 @@ let login_term =
     opt "oidc-client-secret-file" ~docv:"FILE"
       ~doc:
         "A file with keystile's client secret at the provider. Without it, \
-         $(b,KEYSTILE_OIDC_CLIENT_SECRET), which keystile removes from its \
-         environment; without either, keystile is a public client and relies \
-         on PKCE."
+         $(b,KEYSTILE_OIDC_CLIENT_SECRET), which keystile then empties; \
+         without either, keystile is a public client and relies on PKCE."
   in
   let name =
     Arg.(
