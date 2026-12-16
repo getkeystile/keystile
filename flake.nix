@@ -333,10 +333,6 @@
         pkgs.runCommand "keystile-third-party-licenses-${version}"
           {
             nativeBuildInputs = [ pkgs.unzip ];
-            # The licenses as SPDX expressions, for the image's label.
-            passthru.spdx = lib.unique (
-              lib.concatMap licensesOf (cLibs ++ [ pkgs.ocamlPackages.ocaml ] ++ ocamlLibs) ++ [ "0BSD" ]
-            );
           }
           ''
             n=0
@@ -496,7 +492,19 @@
                 EOF
                 cat ${pkgs.nss.src}/COPYING >> $doc/CA_CERTIFICATES
               '';
+              # keystile's own license only: the third parties' are in
+              # THIRD_PARTY_LICENSES in the image. GHCR takes the licenses
+              # label up to 256 characters (its documentation, "Labelling
+              # container images"), and the assert keeps every label in it.
+              labels = {
+                "org.opencontainers.image.source" = "https://github.com/getkeystile/keystile";
+                "org.opencontainers.image.licenses" = "MIT";
+                "org.opencontainers.image.version" = version;
+              };
             in
+            assert pkgs.lib.assertMsg (pkgs.lib.all (l: builtins.stringLength l <= 256) (
+              builtins.attrValues labels
+            )) "a label of the image is longer than GHCR's 256 characters";
             pkgs.dockerTools.buildLayeredImage {
               name = "keystile";
               tag = version;
@@ -528,13 +536,7 @@
                   "14322/tcp" = { };
                 };
                 Volumes."/data" = { };
-                Labels = {
-                  "org.opencontainers.image.source" = "https://github.com/getkeystile/keystile";
-                  "org.opencontainers.image.licenses" = pkgs.lib.concatStringsSep " AND " (
-                    pkgs.lib.unique ([ "MIT" ] ++ licenses.spdx ++ [ "MPL-2.0" ])
-                  );
-                  "org.opencontainers.image.version" = version;
-                };
+                Labels = labels;
               };
             };
         }
