@@ -122,3 +122,5 @@ export default defineConfig({
     }),
   ],
 });
+
+this is not javascript (
