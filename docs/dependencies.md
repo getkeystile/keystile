@@ -77,6 +77,13 @@ dependencies that an update brings are the latest when it opens the pull
 request. In its pull requests too, look at `git diff package-lock.json` and
 at when each new package was published, as in steps 2 and 3.
 
+`overrides` in `site/package.json` raises a package that its parents hold
+back. It holds `css-what` at 8.1.0, which fixes GHSA-4x64-245j-54h4,
+GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff: `svgo` 4.1.0, which Astro
+depends on, asks for `^7.0.0`. css-what 8 changed only in being ESM only,
+and `svgo` and `css-select` 6 import it as ESM. Drop the override when
+`svgo` asks for `^8.1.0` itself.
+
 ## opam lower bounds
 
 `dune-project` gives lower bounds for publishing to opam. Raise a bound when
