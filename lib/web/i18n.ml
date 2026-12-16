@@ -707,7 +707,10 @@ let en =
     run_token_created = Printf.sprintf "Run token “%s” was created";
     run_token_lede = "Copy this token for keystile run.";
     run_agent = "Run the agent";
-    run_agent_lede = "In the shell that starts the agent, run:";
+    run_agent_lede =
+      "In the shell that starts the agent, run the following. read waits for \
+       the token: paste it and press Enter. The token is not shown and stays \
+       out of the shell's history.";
     confirm_revoke_run_token =
       Printf.sprintf "Revoke the run token %s and the sessions it created?";
     delete_agent = "Delete agent";
@@ -1168,7 +1171,9 @@ let ja =
     run_token_created = Printf.sprintf "run トークン「%s」を作りました";
     run_token_lede = "keystile run に渡すトークンです。";
     run_agent = "Agent を動かす";
-    run_agent_lede = "agent を起動するシェルで、次のように実行します。";
+    run_agent_lede =
+      "agent を起動するシェルで、次を実行します。read がトークンを待つので、貼り付けて Enter \
+       を押します。トークンは画面に出ず、シェルの履歴にも残りません。";
     confirm_revoke_run_token =
       Printf.sprintf "run トークン %s と、それが作ったセッションを失効させますか？";
     delete_agent = "Agent を削除";

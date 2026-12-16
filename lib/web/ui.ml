@@ -4312,9 +4312,9 @@ let post_agent_run_tokens (t : t) req =
                           [
                             p [ class_ "t2" ] [ txt "%s" m.run_agent_lede ];
                             code_block m ~id:"command"
-                              (Printf.sprintf
-                                 "KEYSTILE_TOKEN=%s keystile run -- <command>"
-                                 token);
+                              "read -rs RUN_TOKEN\n\
+                               KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- \
+                               <command>";
                           ];
                       ];
                   ]))

@@ -1891,7 +1891,12 @@ let ui_tests =
             [ ("name", "laptop"); ("vault", "prod") ]
         in
         Alcotest.(check int) "created" 200 p.status;
-        check_contains "token" p.text "KEYSTILE_TOKEN=ks_run_";
+        check_contains "token" p.text "ks_run_";
+        (* The command reads the token, so that it stays out of the shell's
+           history. *)
+        check_contains "command" p.text "read -rs RUN_TOKEN";
+        if contains p.text "KEYSTILE_TOKEN=ks_run_" then
+          Alcotest.fail "the token is in the command";
         let* p = ui env ~session `GET "/agents/claude" () in
         if contains p.text "ks_run_" then
           Alcotest.fail "the token is shown again";
