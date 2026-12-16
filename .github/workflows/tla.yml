@@ -1,23 +1,12 @@
 name: TLA+
 
+# Called by ci.yml, which runs it when a change touches its files.
 on:
-  pull_request:
-    paths:
-      - spec/**
-      - flake.nix
-      - flake.lock
-      - .github/workflows/tla.yml
-  push:
-    branches:
-      - main
-    paths:
-      - spec/**
-      - flake.nix
-      - flake.lock
-      - .github/workflows/tla.yml
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Named here: in a called workflow, github.workflow is the caller's.
+  group: tla-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

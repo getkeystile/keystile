@@ -1,28 +1,14 @@
 name: Site
 
 # The website in site/: built on pull requests, and published to GitHub Pages
-# from main (https://getkeystile.github.io/keystile/).
-
+# from main (https://getkeystile.github.io/keystile/). Called by ci.yml, which
+# runs it when a change touches its files.
 on:
-  pull_request:
-    paths:
-      - site/**
-      - docs/images/**
-      - flake.nix
-      - flake.lock
-      - .github/workflows/site.yml
-  push:
-    branches:
-      - main
-    paths:
-      - site/**
-      - docs/images/**
-      - flake.nix
-      - flake.lock
-      - .github/workflows/site.yml
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Named here: in a called workflow, github.workflow is the caller's.
+  group: site-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:

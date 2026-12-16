@@ -64,6 +64,10 @@ To run them on a PostgreSQL server of your own (the devShell has
 drops it afterwards. The opam file is generated from `dune-project`, for publishing to
 opam.
 
+On a pull request, `.github/workflows/ci.yml` runs the workflows whose files
+it changes, and its check `Required` must pass before merging
+([ADR 037](docs/adr/037-one-required-check-for-every-pull-request.md)).
+
 [docs/dependencies.md](docs/dependencies.md) says how to update the
 dependencies, [spec/README.md](spec/README.md) how to check the TLA+
 specification of the proxy's rules, and [docs/release.md](docs/release.md)
