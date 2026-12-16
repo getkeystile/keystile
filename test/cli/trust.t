@@ -6,6 +6,7 @@ showed "[WARNING] negative serial number". Such a warning is not keystile's,
 so it is not shown.
 
   $ export SSL_CERT_FILE=$PWD/negative-serial.pem
+  $ unset OCAML_EXTRA_CA_CERTS
   $ KEYSTILE_TOKEN=ks_api_secret keystile run-token list --endpoint https://127.0.0.1:9
   keystile: cannot reach https://127.0.0.1:9: Connection refused
   [1]
