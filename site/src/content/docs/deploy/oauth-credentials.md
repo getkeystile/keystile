@@ -54,7 +54,9 @@ access token as `GOOGLE_TOKEN`.
    ```
 
 2. Set the credential. keystile refreshes the access token once to check
-   what you gave it, and keeps the refresh token encrypted.
+   what you gave it, and keeps the refresh token encrypted. The command
+   assumes that the values hold no `"` or `\`, as client secrets and
+   refresh tokens usually do not.
 
    ```sh
    printf '{"oauth": {"token_url": "https://oauth2.googleapis.com/token",
