@@ -31,7 +31,7 @@ The key encryption key wraps the data key, and is never stored.
 At start, `keystile server` reads the master password, derives the key
 encryption key, unwraps the data key, and keeps only the data key in memory.
 A wrong password stops the server. For the ways to give the password, see
-[Giving the server the master password](/keystile/deploy/master-password/).
+[Give the server the master password](/keystile/deploy/master-password/).
 
 Changing the master password wraps the data key again, and does not
 re-encrypt the credentials. The server reads the master password only when
