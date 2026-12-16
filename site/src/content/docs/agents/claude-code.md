@@ -5,8 +5,8 @@ title: Claude Code
 keystile sends your API key to `api.anthropic.com` in the `x-api-key`
 header, so Claude Code works without holding the key.
 
-keystile holds only an API key for Claude Code. It does not hold the tokens
-of a subscription. See [With a subscription](#with-a-subscription).
+keystile holds only an API key for Claude Code. To use a subscription, see
+[With a subscription](#with-a-subscription).
 
 ## Before you begin
 
@@ -27,21 +27,27 @@ Use the Web API or Terraform. You need only one of them.
 
 ### With the Web API
 
-Store the key, then add the service:
+Store the key. Paste it at the prompt and press Enter:
 
 ```sh
-put_credential ANTHROPIC_API_KEY   # paste the key and press Enter
+put_credential ANTHROPIC_API_KEY
+```
+
+Then add the service:
+
+```sh
 curl -H "$AUTH" -d '{"name": "anthropic", "host": "api.anthropic.com",
   "auth": {"type": "api_key", "key": "ANTHROPIC_API_KEY", "header": "x-api-key"}}' \
   $API/vaults/main/services
 ```
 
-keystile answers the second command with the new service as JSON.
+keystile answers with the new service as JSON.
 
 ### With Terraform
 
-Add this to `main.tf`, and run `tofu apply` as in getting started. It asks
-for `anthropic_api_key`.
+Add this to `main.tf`, and apply it as in
+[Set up Terraform](/keystile/agents/#set-up-terraform), with
+`TF_VAR_anthropic_api_key`.
 
 ```hcl
 variable "anthropic_api_key" {

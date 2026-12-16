@@ -41,10 +41,15 @@ Use a terminal that does not run the agent, because the API token can do
 anything.
 
 1. Set `API` and `AUTH` as in
-   [Getting started](/keystile/start/getting-started/#with-the-web-api):
+   [Getting started](/keystile/start/getting-started/#with-the-web-api).
+   The API token starts with `ks_api_`. Paste it and press Enter. Nothing is
+   shown:
 
    ```sh
-   read -rs TOKEN   # paste the ks_api_... token and press Enter
+   read -rs TOKEN
+   ```
+
+   ```sh
    API=http://127.0.0.1:14321/api/v1
    AUTH="Authorization: Bearer $TOKEN"
    ```
@@ -91,12 +96,39 @@ attribute (`value_wo`) from a sensitive variable, so it stays out of the
 state. Declare the variable next to the resources, as getting started does
 for `github_token`.
 
-## Set up the terminal of the agent
+Use the terminal of getting started's
+[With Terraform](/keystile/start/getting-started/#with-terraform), with
+`TOKEN` set and the provider configured (steps 1 and 3). `tofu apply` asks
+for every variable that has no value, and shows what you type. So pass each
+secret with `TF_VAR_<name>` on every apply, `github_token` too. keystile
+uses a write-only value only when it creates the credential, so give the
+same GitHub token again.
 
-In the terminal that runs the agent, read the run token into `RUN_TOKEN`:
+For example, to add the key of [Claude Code](/keystile/agents/claude-code/),
+paste the GitHub token, then the new key, pressing Enter after each. Nothing
+is shown:
 
 ```sh
-read -rs RUN_TOKEN   # paste the ks_run_... token and press Enter
+read -rs GH_TOKEN
+```
+
+```sh
+read -rs VALUE
+```
+
+```sh
+TF_VAR_github_token=$GH_TOKEN TF_VAR_anthropic_api_key=$VALUE \
+  KEYSTILE_TOKEN=$TOKEN tofu apply
+unset GH_TOKEN VALUE
+```
+
+## Set up the terminal of the agent
+
+In the terminal that runs the agent, read the run token into `RUN_TOKEN`.
+It starts with `ks_run_`. Paste it and press Enter. Nothing is shown:
+
+```sh
+read -rs RUN_TOKEN
 ```
 
 The commands on each page start with `KEYSTILE_TOKEN=$RUN_TOKEN`.

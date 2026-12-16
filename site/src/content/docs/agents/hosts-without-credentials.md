@@ -3,12 +3,9 @@ title: Hosts without credentials
 ---
 
 A coding agent often needs hosts that take no credential, such as package
-registries and documentation sites. This page shows two ways to let it
-reach them.
-
-A vault refuses every host that no service names. This is the `deny`
-policy, the default for a new vault. There are two ways to allow other
-hosts:
+registries and documentation sites. A new vault refuses them: its policy for
+hosts that no service names is `deny`. There are two ways to let the agent
+reach them:
 
 - Keep `deny`, and add a service without credentials for each host. The
   agent can then send data only to those hosts.
@@ -36,7 +33,8 @@ curl -H "$AUTH" -d '{"name": "npm", "host": "registry.npmjs.org",
   "auth": {"type": "none"}}' $API/vaults/main/services
 ```
 
-With Terraform, add this to `main.tf` and run `tofu apply`:
+With Terraform, add this to `main.tf`, and apply it as in
+[Set up Terraform](/keystile/agents/#set-up-terraform):
 
 ```hcl
 resource "keystile_service" "open" {

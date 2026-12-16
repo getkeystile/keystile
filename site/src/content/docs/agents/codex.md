@@ -27,21 +27,27 @@ Use the Web API or Terraform. You need only one of them.
 
 ### With the Web API
 
-Store the key, then add the service:
+Store the key. Paste it at the prompt and press Enter:
 
 ```sh
-put_credential OPENAI_API_KEY   # paste the key and press Enter
+put_credential OPENAI_API_KEY
+```
+
+Then add the service:
+
+```sh
 curl -H "$AUTH" -d '{"name": "openai", "host": "api.openai.com",
   "auth": {"type": "bearer", "token": "OPENAI_API_KEY"}}' \
   $API/vaults/main/services
 ```
 
-keystile answers the second command with the new service as JSON.
+keystile answers with the new service as JSON.
 
 ### With Terraform
 
-Add this to `main.tf`, and run `tofu apply` as in getting started. It asks
-for `openai_api_key`.
+Add this to `main.tf`, and apply it as in
+[Set up Terraform](/keystile/agents/#set-up-terraform), with
+`TF_VAR_openai_api_key`.
 
 ```hcl
 variable "openai_api_key" {

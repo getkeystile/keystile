@@ -43,7 +43,8 @@ keystile answers the second command with the new service as JSON.
 
 ### With Terraform
 
-Add this to `main.tf`, and run `tofu apply` as in getting started:
+Add this to `main.tf`, and apply it as in
+[Set up Terraform](/keystile/agents/#set-up-terraform):
 
 ```hcl
 resource "keystile_credential" "github_git_user" {
