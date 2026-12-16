@@ -23,6 +23,6 @@ runs on main and on tags; pull requests read it.
 
 ## Consequences
 
-- A release builds keystile itself; the push to main that changes the build fills the cache first.
+- A release builds keystile itself: keystile and the paths whose closures hold it are not written. The push to main that changes the build fills the cache first.
 - The cache holds 5 GB and removes what is used least recently; a run on main writes it again.
 - The build depends on one more outside service, and its token is a repository secret.

@@ -61,15 +61,17 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
-      # Only runs on main and on tags get the token and write; keystile's
-      # own paths change with each commit and are not kept.
+      # Only runs on main and on tags get the token and write. keystile's
+      # own paths change with each commit and are not kept: those with
+      # keystile in the name, and the image's layers.json and excludePaths,
+      # whose closures hold keystile (the daemon pushes whole closures).
       - name: Use the Cachix cache
         uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: getkeystile
           authToken: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.CACHIX_AUTH_TOKEN || '' }}
           skipPush: ${{ !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-          pushFilter: keystile
+          pushFilter: (keystile|layers\.json|excludePaths)
 
       - name: Build the image
         run: nix build --print-build-logs --out-link image .#container
@@ -185,15 +187,17 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
-      # Only runs on main and on tags get the token and write; keystile's
-      # own paths change with each commit and are not kept.
+      # Only runs on main and on tags get the token and write. keystile's
+      # own paths change with each commit and are not kept: those with
+      # keystile in the name, and the image's layers.json and excludePaths,
+      # whose closures hold keystile (the daemon pushes whole closures).
       - name: Use the Cachix cache
         uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: getkeystile
           authToken: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.CACHIX_AUTH_TOKEN || '' }}
           skipPush: ${{ !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-          pushFilter: keystile
+          pushFilter: (keystile|layers\.json|excludePaths)
 
       # The build checks the version and that only system libraries (macOS)
       # or none (Linux) are linked.
