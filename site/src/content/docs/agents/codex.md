@@ -2,18 +2,52 @@
 title: Codex
 ---
 
-Only with an API key. When Codex logs in with ChatGPT, it refreshes its
-tokens itself, and keystile cannot hold them. keystile sends the key as a
-bearer token to `api.openai.com`.
+keystile sends your OpenAI API key to `api.openai.com` as a bearer token,
+so Codex works without holding the key.
+
+keystile works with Codex only through an API key. When Codex logs in with
+ChatGPT, it refreshes its tokens itself, so keystile cannot hold them.
+
+## Before you begin
+
+- The vault `main`, the agent `bot` and a run token from
+  [Getting started](/keystile/start/getting-started/).
+- For the Web API, `API`, `AUTH` and `put_credential` in a terminal that
+  does not run the agent
+  ([Setting up agents](/keystile/agents/#set-up-a-terminal-for-the-web-api)).
+  For Terraform, the `main.tf` of getting started
+  ([Setting up agents](/keystile/agents/#set-up-terraform)).
+- `RUN_TOKEN` in the terminal of the agent
+  ([Setting up agents](/keystile/agents/#set-up-the-terminal-of-the-agent)).
+- An OpenAI API key.
+
+## Add the service
+
+Use the Web API or Terraform. You need only one of them.
+
+### With the Web API
+
+Store the key, then add the service:
 
 ```sh
-put_credential OPENAI_API_KEY
+put_credential OPENAI_API_KEY   # paste the key and press Enter
 curl -H "$AUTH" -d '{"name": "openai", "host": "api.openai.com",
   "auth": {"type": "bearer", "token": "OPENAI_API_KEY"}}' \
   $API/vaults/main/services
 ```
 
+keystile answers the second command with the new service as JSON.
+
+### With Terraform
+
+Add this to `main.tf`, and run `tofu apply` as in getting started. It asks
+for `openai_api_key`.
+
 ```hcl
+variable "openai_api_key" {
+  sensitive = true
+}
+
 resource "keystile_credential" "openai" {
   vault    = keystile_vault.main.name
   key      = "OPENAI_API_KEY"
@@ -28,17 +62,31 @@ resource "keystile_service" "openai" {
 }
 ```
 
-Store a dummy key in Codex once, then start it:
+## Run it through keystile
 
-```sh
-printf dummy | codex login --with-api-key
-KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- codex
-```
+1. Store a dummy key in Codex. You do this once:
+
+   ```sh
+   printf dummy | codex login --with-api-key
+   ```
+
+2. Start Codex:
+
+   ```sh
+   KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- codex
+   ```
+
+The vault's **Log** tab shows the requests to `api.openai.com` as
+`injected`.
+
+## Notes
+
+### Keep the login of Codex outside keystile
 
 `codex login --with-api-key` replaces the login in `~/.codex/auth.json`,
 including a ChatGPT login. If you also use Codex outside keystile, give the
-keystile one a directory of its own: create it (Codex does not), and set
-`CODEX_HOME` on both commands:
+keystile one a directory of its own. Codex does not create it, so create it
+first, and set `CODEX_HOME` on both commands:
 
 ```sh
 mkdir -p ~/.codex-keystile
@@ -46,6 +94,11 @@ printf dummy | CODEX_HOME=~/.codex-keystile codex login --with-api-key
 KEYSTILE_TOKEN=$RUN_TOKEN CODEX_HOME=~/.codex-keystile keystile run -- codex
 ```
 
-`codex exec` also takes the key from `CODEX_API_KEY=dummy`. Codex also tries
-`chatgpt.com`, which a `deny` vault refuses; it works without it. Its
-WebSocket connection to `api.openai.com` gets the header as well.
+### Other behavior
+
+- `codex exec` can take the dummy key from `CODEX_API_KEY=dummy` instead of
+  `codex login`.
+- Codex also calls `chatgpt.com`. A `deny` vault refuses it, and Codex
+  works without it.
+- keystile adds the key to the WebSocket connection of Codex to
+  `api.openai.com` too.
