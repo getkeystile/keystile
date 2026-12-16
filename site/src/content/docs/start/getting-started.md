@@ -2,164 +2,277 @@
 title: Getting started
 ---
 
-From a new server to an agent's first request through keystile: a vault with
-a GitHub token, a service for `api.github.com`, an agent, and a run token for
-`keystile run`. Installing keystile is in
-[Getting keystile](/keystile/start/install/), and setting up Claude Code,
-Codex, gh and git in [Setting up agents](/keystile/agents/).
+This guide takes you from a new install to an agent's first request through
+keystile. You store a GitHub token in keystile, then run `curl` so that it
+calls the GitHub API without ever seeing the token. It takes about 10 minutes.
+
+## Before you begin
+
+- keystile on your `PATH` ([Install](/keystile/start/install/)).
+  `keystile --version` prints its version.
+- A GitHub token, such as a
+  [fine-grained personal access token](https://github.com/settings/personal-access-tokens).
+  To only try keystile out, any string will do: GitHub then answers
+  `Bad credentials`.
+- `curl`.
+
+## Words used on this page
+
+- A **vault** holds credentials and services.
+- A **credential** is a secret value, such as your GitHub token.
+- A **service** names a host and the credential that keystile adds to
+  requests for it.
+- An **agent** is a program that you let use a vault. It gets a
+  short-lived session, never a credential.
+- A **run token** lets `keystile run` start sessions for one agent on one
+  vault.
+
+## Create the database
+
+```sh
+keystile init --email you@example.com
+```
+
+`init` asks for two passwords, each twice and of at least 12 characters:
+
+- The **master password** encrypts the credentials. The server asks for it
+  each time it starts. Keep it somewhere safe: without it, nobody can
+  decrypt the credentials. See
+  [Master password](/keystile/deploy/master-password/).
+- The **owner password** is your password for the Web UI.
+
+It ends with `Initialized keystile in <directory>.`
 
 ## Start the server
 
 ```sh
-keystile init --email you@example.com        # asks for the master and owner passwords
-keystile server                               # UI and API on :14321, proxy on :14322
+keystile server
 ```
 
-## In the Web UI
+The server asks for the master password, then logs where it listens:
 
-Open http://127.0.0.1:14321 and log in with the owner's email and password.
-Create a vault, a credential with its value, a service for `api.github.com`
-that uses it (or one from a template for a common API), and an agent with
-access to the vault; then create a run token on the agent's page.
-A value entered in the Web UI stays out of the shell altogether.
-
-How the UI picks its language and theme is in
-[Web UI](/keystile/how-it-works/web-ui/). Users can also log in with
-[OpenID Connect](/keystile/deploy/openid-connect/).
-Who can do what is in [users and roles](/keystile/how-it-works/authentication/#users-and-roles),
-and where changes are recorded in
-[record of changes](/keystile/how-it-works/record-of-changes/).
-
-## With the Web API
-
-In a shell of its own: the owner's API token can do anything, so keep it out
-of the shell that runs agents, out of the environment and out of the
-history. An agent that runs as the same OS user can still read the command
-line and the environment of other processes while they run
-(`curl -H "$AUTH"`, `KEYSTILE_TOKEN=$TOKEN tofu apply`); to keep it away from
-the API token, run the agent as another OS user.
-
-```sh
-# An API token, with the owner's password (curl asks for it):
-curl -u you@example.com -H 'content-type: application/json' \
-  -d '{"name": "cli"}' http://127.0.0.1:14321/api/v1/tokens
-read -rs TOKEN   # paste the ks_api_... token: not shown, not exported, not in the history
-
-API=http://127.0.0.1:14321/api/v1
-AUTH="Authorization: Bearer $TOKEN"
-curl -H "$AUTH" -d '{"name": "main"}' $API/vaults
-# The value from standard input: type {"value": "ghp_..."}, then Ctrl-D.
-curl -H "$AUTH" -X PUT -d @- $API/vaults/main/credentials/GITHUB_TOKEN
-curl -H "$AUTH" -d '{"name": "github", "host": "api.github.com",
-  "auth": {"type": "bearer", "token": "GITHUB_TOKEN"}}' $API/vaults/main/services
-curl -H "$AUTH" -d '{"name": "bot"}' $API/agents
-curl -H "$AUTH" -X PUT $API/agents/bot/vaults/main
-
-# A run token, which can only create sessions of bot on main:
-KEYSTILE_TOKEN=$TOKEN keystile run-token create --name laptop --agent bot --vault main   # prints ks_run_...
+```
+keystile: [INFO] proxy listening on 127.0.0.1:14322
+keystile: [INFO] API listening on 127.0.0.1:14321
 ```
 
-The other routes are in [openapi.yaml](https://github.com/getkeystile/keystile/blob/main/docs/openapi.yaml).
+Port 14321 serves the Web UI and the Web API, and port 14322 is the proxy.
+The server keeps running. Leave it there, and open another terminal for the
+next steps.
 
-## With Terraform
+## Create a vault, a service and an agent
 
-In the shell of the API token, with `KEYSTILE_ENDPOINT` set and the token
-given to the command only (`KEYSTILE_TOKEN=$TOKEN tofu apply`):
+You create a vault `main` with your token, a service for `api.github.com`,
+an agent `bot` with access to the vault, and a run token for `bot`.
 
-```hcl
-terraform {
-  required_providers {
-    keystile = {
-      source = "getkeystile/keystile"
-    }
-  }
-}
+Pick one of the three ways below. Each creates the same vault, so do only
+one. The Web UI is the simplest. The Web API and Terraform are for scripts
+and for agents that set keystile up.
 
-variable "github_token" {
-  sensitive = true
-}
+### In the Web UI
 
-resource "keystile_vault" "main" {
-  name              = "main"
-  proposals_enabled = false # Terraform manages its services
-}
+Open http://127.0.0.1:14321 and log in with your email and the owner
+password.
 
-resource "keystile_credential" "github" {
-  vault    = keystile_vault.main.name
-  key      = "GITHUB_TOKEN"
-  value_wo = var.github_token # write-only: kept out of the state
-}
+1. Select **Add vault**. Name it `main`, keep **Deny** for hosts that no
+   service matches, and select **Add**.
+2. In the vault's menu, open **Credentials** and select
+   **Set a credential**. Enter `GITHUB_TOKEN` as the key and your token as
+   the value, then select **Save**. keystile encrypts the value, and nobody
+   can read it back.
+3. Open **Services** and select **Add service**. Enter `github` as the name
+   and `api.github.com` as the host. Keep **Bearer** and the credential
+   `GITHUB_TOKEN`, then select **Save**.
+4. Open **Agents**, select **Add agent**, name it `bot` and select **Add**.
+5. Open **All vaults**, then `main`, then **Access**, and select
+   **Give access**. Choose `bot` and select **Add**.
+6. Open **Agents**, then `bot`, and select **Create run token**. Name it
+   `laptop` and select **Create run token**.
+7. Copy the token, which starts with `ks_run_`. It is shown only once.
 
-resource "keystile_service" "github" {
-  vault = keystile_vault.main.name
-  name  = "github"
-  host  = "api.github.com"
-  auth  = { type = "bearer", token = keystile_credential.github.key }
-}
+### With the Web API
 
-resource "keystile_agent" "bot" {
-  name = "bot"
-}
+:::caution
+The owner's API token can do anything. Use a terminal that does not run
+agents, and keep the token out of the environment. To keep it from an agent
+that runs as the same OS user, see
+[Keep agents apart from the server](/keystile/deploy/keep-agents-apart/).
+:::
 
-resource "keystile_agent_vault_access" "bot_main" {
-  agent = keystile_agent.bot.name
-  vault = keystile_vault.main.name
-}
-```
+1. Create an API token. curl asks for the owner password:
+
+   ```sh
+   curl -u you@example.com -H 'content-type: application/json' \
+     -d '{"name": "cli"}' http://127.0.0.1:14321/api/v1/tokens
+   ```
+
+   The answer is JSON. Its `"token"` field starts with `ks_api_`. Copy it
+   into a variable that is not shown and not exported:
+
+   ```sh
+   read -rs TOKEN   # paste the ks_api_... token and press Enter
+   API=http://127.0.0.1:14321/api/v1
+   AUTH="Authorization: Bearer $TOKEN"
+   ```
+
+2. Create the vault, store your GitHub token in it, and add the service:
+
+   ```sh
+   curl -H "$AUTH" -d '{"name": "main"}' $API/vaults
+   read -rs VALUE   # paste your GitHub token and press Enter
+   printf '{"value": "%s"}' "$VALUE" |
+     curl -H "$AUTH" -X PUT -d @- $API/vaults/main/credentials/GITHUB_TOKEN
+   unset VALUE
+   curl -H "$AUTH" -d '{"name": "github", "host": "api.github.com",
+     "auth": {"type": "bearer", "token": "GITHUB_TOKEN"}}' $API/vaults/main/services
+   ```
+
+3. Create the agent and give it access to the vault:
+
+   ```sh
+   curl -H "$AUTH" -d '{"name": "bot"}' $API/agents
+   curl -H "$AUTH" -X PUT $API/agents/bot/vaults/main
+   ```
+
+4. Create a run token for `bot` on `main`. It prints `ks_run_...`:
+
+   ```sh
+   KEYSTILE_TOKEN=$TOKEN keystile run-token create --name laptop --agent bot --vault main
+   ```
+
+Keep this terminal for the Web API examples of
+[Setting up agents](/keystile/agents/). When you no longer need the token,
+run `unset TOKEN AUTH` or close the terminal. The other routes are in
+[openapi.yaml](https://github.com/getkeystile/keystile/blob/main/docs/openapi.yaml).
+
+### With Terraform
+
+You need OpenTofu or Terraform 1.11 or later. The credential's value is
+write-only, and older versions do not support that.
+
+1. Create an API token and read it into `TOKEN`, as in
+   [step 1 of the Web API](#with-the-web-api).
+2. In an empty directory, save this as `main.tf`:
+
+   ```hcl
+   terraform {
+     required_providers {
+       keystile = {
+         source = "getkeystile/keystile"
+       }
+     }
+   }
+
+   variable "github_token" {
+     sensitive = true
+   }
+
+   resource "keystile_vault" "main" {
+     name              = "main"
+     proposals_enabled = false # Terraform manages its services
+   }
+
+   resource "keystile_credential" "github" {
+     vault    = keystile_vault.main.name
+     key      = "GITHUB_TOKEN"
+     value_wo = var.github_token # write-only: kept out of the state
+   }
+
+   resource "keystile_service" "github" {
+     vault = keystile_vault.main.name
+     name  = "github"
+     host  = "api.github.com"
+     auth  = { type = "bearer", token = keystile_credential.github.key }
+   }
+
+   resource "keystile_agent" "bot" {
+     name = "bot"
+   }
+
+   resource "keystile_agent_vault_access" "bot_main" {
+     agent = keystile_agent.bot.name
+     vault = keystile_vault.main.name
+   }
+   ```
+
+3. Tell the provider where keystile is, and download the provider:
+
+   ```sh
+   export KEYSTILE_ENDPOINT=http://127.0.0.1:14321
+   tofu init
+   ```
+
+   It ends with `OpenTofu has been successfully initialized!`
+
+4. Apply the configuration. Read your GitHub token into a variable that is
+   not shown, and give it and the API token to this command only:
+
+   ```sh
+   read -rs VALUE   # paste your GitHub token and press Enter
+   TF_VAR_github_token=$VALUE KEYSTILE_TOKEN=$TOKEN tofu apply
+   unset VALUE
+   ```
+
+   It shows the plan, `Plan: 5 to add, 0 to change, 0 to destroy.`, and
+   asks you to confirm. Enter `yes`.
+
+5. Create a run token for `bot` on `main`. It prints `ks_run_...`:
+
+   ```sh
+   KEYSTILE_TOKEN=$TOKEN keystile run-token create --name laptop --agent bot --vault main
+   ```
+
+With Terraform, run `terraform` in place of `tofu`.
 
 The resources are in the
-[provider's documentation](https://github.com/getkeystile/keystile/blob/main/terraform-provider-keystile/docs/index.md),
-an OAuth credential's `oauth` block in
-[keystile_credential](https://github.com/getkeystile/keystile/blob/main/terraform-provider-keystile/docs/resources/credential.md).
-Create the run token in the Web UI or with `keystile run-token create`, as
-above.
+[provider's documentation](https://github.com/getkeystile/keystile/blob/main/terraform-provider-keystile/docs/index.md).
 
 ## Run the agent
 
-In the shell that runs the agent, the command gets a session and the proxy
-environment:
+In a terminal other than the server's, and not the one that holds `TOKEN`:
 
 ```sh
-read -rs RUN_TOKEN   # paste the ks_run_... token
+read -rs RUN_TOKEN   # paste the token and press Enter; it is not shown
 KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- curl https://api.github.com/user
 ```
 
-`keystile run` takes only a run token, since the command it runs can read
-whatever token it was given. To stop an agent, revoke its run token (on the
-agent's page, or `keystile run-token revoke`), which also revokes its
-sessions ([run tokens](/keystile/how-it-works/authentication/#run-tokens)). To tell one job's
-requests from another's in the request log, give the session a label:
-`keystile run --label job-42 -- <cmd>`
-([sessions](/keystile/how-it-works/authentication/#sessions)).
-`keystile doctor` checks the setup from either side ([Command line](/keystile/reference/cli/#doctor)).
+With a real token, curl prints your GitHub user as JSON, starting with
+`"login"`. With a made-up token, GitHub answers
+`"message": "Bad credentials"`. Either way, keystile added the token on
+the way, and curl never had it. The vault's **Log** tab shows the request
+as `GET https://api.github.com/user` with the result `injected`.
 
-## OAuth credentials
-
-A credential can also be an OAuth access token that keystile refreshes before
-it expires. Give the provider's token URL, the client, and a refresh token
-instead of a value; keystile refreshes once to check them, and keeps the
-refresh token encrypted:
+Now try a host that no service names:
 
 ```sh
-read -rs REFRESH_TOKEN
-jq -n --arg r "$REFRESH_TOKEN" '{oauth: {token_url: "https://oauth2.googleapis.com/token",
-  client_id: "1234.apps.googleusercontent.com", token_auth: "post",
-  client_secret: "...", refresh_token: $r}}' |
-curl -H "$AUTH" -X PUT -d @- $API/vaults/main/credentials/GOOGLE_TOKEN
+KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- curl https://example.com/
 ```
 
-When you are done, `unset TOKEN AUTH REFRESH_TOKEN`, or close the shell.
+```
+curl: (56) CONNECT tunnel failed, response 403
+```
 
-With `--public-url`, the Web UI can instead connect one through the
-provider's consent page ([Connect OAuth credentials](/keystile/deploy/oauth-credentials/)).
-How the refreshes work is in
-[OAuth credentials](/keystile/how-it-works/oauth-credentials/).
+The vault refuses every host that no service names. The **Log** tab shows
+the request as `403 denied`.
 
-## When a host is refused
+If something else fails, run `keystile doctor` the same way. Each line
+starts with `ok` or `FAIL` and says what to fix:
 
-An agent can propose the service it needs, with the credentials to create but
-never their values; a member of the vault enters the values and approves it
-on the vault's Proposals tab. In a vault that Terraform manages, turn
-proposals off with `proposals_enabled`. See
-[proposals](/keystile/how-it-works/proposals/), and what an agent sees in
-[When keystile refuses a request](/keystile/agents/refused-requests/).
+```sh
+KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- keystile doctor
+```
+
+## Next steps
+
+- Set up a coding agent: [Claude Code, Codex, gh or git](/keystile/agents/).
+- Let an agent reach npm, PyPI and other hosts that need no credential:
+  [Hosts without credentials](/keystile/agents/hosts-without-credentials/).
+- Let an agent propose the service it needs when a host is refused:
+  [When keystile refuses a request](/keystile/agents/refused-requests/).
+- Add an OAuth credential that keystile refreshes:
+  [Connect OAuth credentials](/keystile/deploy/oauth-credentials/).
+- Run keystile on a server for a team:
+  [Deploying keystile](/keystile/deploy/).
+
+To stop the agent, revoke its run token on the agent's page. Its sessions
+end with it.
