@@ -703,7 +703,8 @@ let server_checks (config : Server.config) ~master_password =
                   check "master_password" Skip "no data key"
               | None ->
                   check "master_password" Skip
-                    "not given; give it as to keystile server to check it"
+                    "not given; give it with --master-password-file, \
+                     --password-stdin or KEYSTILE_MASTER_PASSWORD to check it"
               | Some true ->
                   check "master_password" Pass "it opens the data key"
               | Some false ->

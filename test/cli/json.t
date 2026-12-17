@@ -30,6 +30,12 @@ An error on the command line is a usage error.
   {"ok":false,"error":{"code":"usage","message":"required option --name is missing"}}
   [2]
 
+A message that cmdliner wraps onto more lines is whole.
+
+  $ keystile bogus --json 2>/dev/null
+  {"ok":false,"error":{"code":"usage","message":"unknown command bogus. Must be one of ca, doctor, init, migrate-db, run, run-token, server or skills"}}
+  [2]
+
 An address to allow that is not an IP address or a CIDR block is one too.
 
   $ keystile server --data-dir data --allow-private-upstream 10.0.0.0/8,db.local
