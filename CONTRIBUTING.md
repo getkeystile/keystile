@@ -71,6 +71,14 @@ nix develop .#go -c go vet ./...
 nix develop .#go -c go test ./...
 ```
 
+`go test` runs the seeds of the fuzz tests (`Fuzz*` in `fuzz_test.go`). To
+fuzz one of them for a while, name it; an input that fails is written to
+`testdata/fuzz/` of its package, to keep as a regression test with the fix:
+
+```sh
+nix develop .#go -c go test -run='^$' -fuzz=FuzzServiceState -fuzztime=3m ./internal/provider
+```
+
 Its acceptance tests run against a keystile server given by
 `KEYSTILE_ENDPOINT` and `KEYSTILE_TOKEN`, with OpenTofu:
 
