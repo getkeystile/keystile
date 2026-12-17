@@ -22,6 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Monitor the runner's network (ADR 049)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       # Publishing an older release later must not take the tap back to it.
       # By version, not by the release GitHub marks as the latest.
       - name: Check that this is the newest release
