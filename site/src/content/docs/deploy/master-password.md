@@ -1,7 +1,5 @@
 ---
 title: Give the server the master password
-sidebar:
-  label: Giving the server the master password
 ---
 
 The server reads the master password each time it starts. A wrong master

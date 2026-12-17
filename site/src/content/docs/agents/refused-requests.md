@@ -33,7 +33,7 @@ When the vault takes proposals, the agent can also propose the service it
 needs. A proposal names the credentials to create, never their values. A
 person enters the values and approves the proposal on the vault's
 **Proposals** tab. In a vault that Terraform manages, turn proposals off
-with `proposals_enabled`. See [Proposals](/keystile/how-it-works/proposals/).
+with `proposals_enabled`. See [Proposals](/keystile/how-it-works/proposals/#where-an-agent-proposes).
 
 ## When nothing gets through
 
@@ -78,7 +78,7 @@ credential keys, never values.
 `keystile run` gives the agent the Web API's address in `KEYSTILE_ENDPOINT`.
 When the Web API uses HTTPS, curl needs
 `--cacert "$KEYSTILE_ENDPOINT_CA_FILE"`, because `SSL_CERT_FILE` trusts
-only keystile's CA. See [Proxy flow](/keystile/how-it-works/proxy-flow/).
+only keystile's CA. See [Proxy flow](/keystile/how-it-works/proxy-flow/#the-agents-environment).
 
 ## Tell the agent
 

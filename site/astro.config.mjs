@@ -11,6 +11,11 @@ export default defineConfig({
   base: '/keystile',
   // Images are served as they are: sharp is not called (docs/dependencies.md).
   image: { service: passthroughImageService() },
+  // Pages that moved keep their old URLs (AGENTS.md).
+  redirects: {
+    '/deploy/refused-agents/': '/keystile/agents/refused-requests/',
+    '/deploy/request-log/': '/keystile/how-it-works/request-log/#retention',
+  },
   // The screenshots are in ../docs/images, which README.md uses too.
   vite: { server: { fs: { allow: ['..'] } } },
   integrations: [
@@ -85,8 +90,6 @@ export default defineConfig({
             { slug: 'deploy/oauth-credentials', label: 'OAuth credentials' },
             { slug: 'deploy/several-servers', label: 'Several servers' },
             { slug: 'deploy/backups-and-upgrades', label: 'Backups and upgrades' },
-            { slug: 'deploy/refused-agents', label: 'Refused agents' },
-            { slug: 'deploy/request-log', label: 'Request log' },
           ],
         },
         {

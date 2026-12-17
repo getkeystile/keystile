@@ -1,7 +1,5 @@
 ---
 title: Back up and upgrade keystile
-sidebar:
-  label: Backups and upgrades
 ---
 
 This page shows how to back up and restore the SQLite database, and how to

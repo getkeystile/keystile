@@ -1,7 +1,5 @@
 ---
 title: Put keystile on the network
-sidebar:
-  label: Network
 ---
 
 By default, keystile listens on loopback only. This page shows how to let

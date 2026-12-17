@@ -1,7 +1,5 @@
 ---
 title: Run several servers
-sidebar:
-  label: Several servers
 ---
 
 Several keystile servers can share one PostgreSQL database. A browser or an

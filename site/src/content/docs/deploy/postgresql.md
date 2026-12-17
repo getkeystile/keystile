@@ -1,7 +1,5 @@
 ---
 title: Store the data in PostgreSQL
-sidebar:
-  label: PostgreSQL
 ---
 
 keystile can keep its data in PostgreSQL 13 or later instead of the data

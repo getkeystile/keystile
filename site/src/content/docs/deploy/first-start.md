@@ -1,7 +1,5 @@
 ---
 title: Initialize keystile
-sidebar:
-  label: First start
 ---
 
 `keystile init` creates the database, the data key, the CA and the first
