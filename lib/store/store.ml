@@ -3800,11 +3800,18 @@ type stored_problem = { vault : string; what : string; problem : string }
 
 let prefix_problem prefix =
   match Path.validate_prefix prefix with
-  | Error e -> Some (Printf.sprintf "path prefix %s %s" prefix e)
+  | Error e ->
+      Some
+        (Printf.sprintf
+           "path prefix %s %s: a request that it would match is refused with \
+            400"
+           prefix e)
   | Ok p when p <> prefix ->
       Some
         (Printf.sprintf
-           "path prefix %s matches no request: it is written %s now" prefix p)
+           "path prefix %s is not normalized: it matches as %s, as before, and \
+            is written %s when the service is saved again"
+           prefix p p)
   | Ok _ -> None
 
 let stored_problems pool ~now =

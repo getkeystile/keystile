@@ -101,11 +101,16 @@ let make ~name ~host ?port ?path_prefix ~auth ?(substitutions = [])
 
 (* What make returned when the service was written: nothing is checked again,
    so that a stricter check in a later version cannot make a stored service
-   unreadable (ADR 042). Only the host pattern is parsed. *)
+   unreadable (ADR 042). Only the host pattern is parsed, and the path prefix
+   is normalized, as requests are: a prefix that an older version stored
+   unnormalized (/%61dmin) still matches what it matched (/admin), and one
+   with a stray % is kept as it is, so that a request it would match is
+   refused with 400. Normalizing is idempotent, so this checks nothing. *)
 let of_stored ~name ~host ?port ?path_prefix ~auth ?(substitutions = [])
     ?(substitution_headers = []) ?(substitution_query_params = [])
     ?(enabled = true) () =
   let* host = Host_pattern.of_string host in
+  let path_prefix = Option.map Path.normalize path_prefix in
   Ok
     {
       name;

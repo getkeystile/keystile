@@ -599,7 +599,9 @@ let sslmode_check url =
            host)
 
 (* Rows written by a version that accepted what this one refuses, such as a
-   path prefix with a stray %: they still load, but match no request. *)
+   path prefix with a stray %: they still load; a request that such a prefix
+   would match is refused with 400. A prefix that is only not normalized
+   matches as before. *)
 let stored_check = function
   | None ->
       check "stored_rows" Skip

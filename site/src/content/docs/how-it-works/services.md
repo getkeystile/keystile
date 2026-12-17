@@ -133,11 +133,14 @@ any other.
   not follow, such as `/a%zz` or `/%7%41`
   ([RFC 3986, section 2.1](https://www.rfc-editor.org/rfc/rfc3986#section-2.1)),
   and a path prefix cannot have one. Write a `%` as `%25`. Decoding around a
-  stray `%` can make a new percent-encoding, which a server could decode
-  again: `/%2%45%2%45/` would become `/%2E%2E/`, then `/../`.
-- keystile stores a path prefix as it checked it when it was written, and
-  does not check it again when it reads it back
+  stray `%` can make a new percent-encoding, so normalizing such a path
+  twice would give two different paths.
+- keystile checks a path prefix when it is written, and does not check it
+  again when it reads it back; it only normalizes it, as it normalizes
+  requests
   ([ADR 042](https://github.com/getkeystile/keystile/blob/main/docs/adr/042-refuse-malformed-percent-encoding-and-keep-stored-prefixes.md)).
-  A prefix that an older version accepted and this one refuses matches no
-  request; `keystile doctor` lists it, with the service or the pending
-  proposal to change or delete.
+  A prefix that an older version stored without normalizing it, such as
+  `/%61dmin`, matches as `/admin`, as before. One that keeps a stray `%` or
+  a `..` segment stays, and a request that it would match is refused with
+  400. `keystile doctor` lists both kinds: change or delete the service, or
+  reject the pending proposal.

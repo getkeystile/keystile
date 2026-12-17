@@ -2757,50 +2757,90 @@ let prefix_of (s : Store.service) =
 let stored_rows =
   let none = Auth.No_auth in
   [
-    test "a stored path prefix is read as it is stored" (fun db ->
+    test "a stored path prefix is read as requests are normalized" (fun db ->
+        (* Rows as an older version wrote them: from /a/%2%45%2%45/ it
+           stored /a/%2E%2E/, from /%7%41 it stored /%7A, and /x%zz as is.
+           Each of the three is disabled, beside an enabled service for
+           every path, which must not take their requests. *)
         let* v, _ = maker_vault db in
         let create s = ok "create" (Store.create_service db ~vault_id:v.id s) in
-        let* _ = create (service "dots" none ~path_prefix:"/a/x/") in
-        let* _ = create (service "upper" none ~path_prefix:"/b/") in
-        let* _ = create (service "plain" none ~path_prefix:"/c/") in
-        let* () =
+        let* _ = create (service "root" none ~path_prefix:"/") in
+        let* _ =
+          create (service "dots" none ~path_prefix:"/a/x/" ~enabled:false)
+        in
+        let* _ =
+          create (service "upper" none ~path_prefix:"/b/" ~enabled:false)
+        in
+        let* _ =
+          create (service "stray" none ~path_prefix:"/c/" ~enabled:false)
+        in
+        let set name prefix =
           raw db
-            "UPDATE services SET path_prefix = '/a/%2E%2E/' WHERE name = 'dots'"
+            (Printf.sprintf
+               "UPDATE services SET path_prefix = '%s' WHERE name = '%s'" prefix
+               name)
         in
-        let* () =
-          raw db "UPDATE services SET path_prefix = '/%7A' WHERE name = 'upper'"
-        in
+        let* () = set "dots" "/a/%2E%2E/" in
+        let* () = set "upper" "/%7A" in
+        let* () = set "stray" "/x%zz" in
         let* l = ok "list" (Store.list_services db ~vault_id:v.id) in
         Alcotest.(check (list (pair string string)))
-          "as stored"
-          [ ("dots", "/a/%2E%2E/"); ("plain", "/c/"); ("upper", "/%7A") ]
+          "normalized as requests are"
+          [
+            ("dots", "/a/../");
+            ("root", "/");
+            ("stray", "/x%zz");
+            ("upper", "/z");
+          ]
           (List.map
              (fun (s : Store.service) -> (s.service.name, prefix_of s))
              l);
-        let* one = ok "get" (Store.get_service db ~vault_id:v.id "dots") in
-        Alcotest.(check string) "get" "/a/%2E%2E/" (prefix_of one);
         let* proxy = ok "proxy" (Store.proxy_services db ~vault_id:v.id) in
-        Alcotest.(check int) "proxy" 3 (List.length proxy);
-        (* Neither matches a request: requests are normalized and checked. *)
         let d path =
-          Decision.decide Deny proxy
-            {
-              Service.scheme = Https;
-              host = "api.example.com";
-              port = 443;
-              path = Path.normalize path;
-            }
+          match
+            Decision.decide Deny proxy
+              {
+                Service.scheme = Https;
+                host = "api.example.com";
+                port = 443;
+                path = Path.normalize path;
+              }
+          with
+          | Use s -> "use " ^ s.name
+          | Service_disabled s -> "disabled " ^ s.name
+          | Invalid_path _ -> "400"
+          | _ -> "other"
         in
-        Alcotest.(check bool)
-          "dots" true
-          (match d "/a/%2E%2E/x" with Invalid_path _ -> true | _ -> false);
-        Alcotest.(check bool)
-          "upper" true
-          (match d "/%7A" with Host_not_allowed -> true | _ -> false);
+        Alcotest.(check (list (pair string string)))
+          "decisions"
+          [
+            ("/z/x", "disabled upper");
+            ("/%7A/x", "disabled upper");
+            ("/%7%41/x", "400");
+            ("/a/%2E%2E/x", "400");
+            ("/a/%2%45%2%45/x", "400");
+            ("/x%zz/y", "400");
+            ("/other", "use root");
+          ]
+          (List.map
+             (fun p -> (p, d p))
+             [
+               "/z/x";
+               "/%7A/x";
+               "/%7%41/x";
+               "/a/%2E%2E/x";
+               "/a/%2%45%2%45/x";
+               "/x%zz/y";
+               "/other";
+             ]);
         let+ found = problems db in
         Alcotest.(check (list (pair string string)))
           "doctor"
-          [ ("main", "service dots"); ("main", "service upper") ]
+          [
+            ("main", "service dots");
+            ("main", "service stray");
+            ("main", "service upper");
+          ]
           found);
     test "a service row that does not decode is left out" (fun db ->
         let* v, _ = maker_vault db in
@@ -2888,7 +2928,7 @@ let stored_rows =
           (List.sort compare (List.map (fun (p : Store.proposal) -> p.id) l));
         let* p = ok "get" (Store.get_proposal db ~vault_id:v.id dots.id ~now) in
         Alcotest.(check (list (option string)))
-          "as stored" [ Some "/a/%2E%2E/" ]
+          "normalized" [ Some "/a/../" ]
           (List.map (fun (s : Service.t) -> s.rule.path_prefix) p.services);
         let* () =
           expect_error "get broken"

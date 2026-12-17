@@ -51,10 +51,13 @@ val of_stored :
   unit ->
   (t, string) result
 (** A service read back from the store, which {!make} checked when it was
-    written. It parses the host pattern and checks nothing again: the path
-    prefix is kept as stored. A stricter check in a later version must not make
-    a stored service unreadable; [keystile doctor] reports a stored path prefix
-    that {!make} would now refuse. *)
+    written. It parses the host pattern and checks nothing again. The path
+    prefix is normalized with {!Path.normalize}, as requests are, so that one
+    that an older version stored unnormalized matches as it did; one that is not
+    well formed stays as it is, and a request it would match is refused. A
+    stricter check in a later version must not make a stored service unreadable;
+    [keystile doctor] reports a stored path prefix that {!make} would now refuse
+    or write otherwise. *)
 
 val keys : t -> string list
 (** Every credential key that the service uses. *)
