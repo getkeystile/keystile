@@ -120,6 +120,9 @@ The opam file is generated from `dune-project`, for publishing to opam.
 On a pull request, `.github/workflows/ci.yml` runs the workflows whose files
 it changes, and its check `Required` must pass before merging
 ([ADR 037](docs/adr/037-one-required-check-for-every-pull-request.md)).
+`.github/workflows/codeql.yml` runs CodeQL on the Go provider and the
+workflows on every pull request, outside `Required`
+([ADR 040](docs/adr/040-scan-go-and-the-workflows-with-codeql.md)).
 
 [docs/dependencies.md](docs/dependencies.md) says how to update the
 dependencies, [spec/README.md](spec/README.md) how to check the TLA+
