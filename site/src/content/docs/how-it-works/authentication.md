@@ -179,8 +179,9 @@ it, and let a user with a password do the action.
 
 The callback cannot do the action, because the UI session's `Strict` cookie
 does not come back from the provider. It sets a `SameSite=Lax` cookie for
-the confirmed action, and moves on to `/reauth/finish`, which does it once
-for the same UI session.
+the confirmed action, and moves on to `/reauth/finish`. That page shows
+the action, for the same UI session, and does it once when the user presses
+its button, a POST from the Web UI's own origin.
 
 ### Linking an identity
 

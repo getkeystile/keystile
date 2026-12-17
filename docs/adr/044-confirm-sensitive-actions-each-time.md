@@ -9,7 +9,7 @@ A UI session cookie can leave the browser: cookies do not keep to a port, so a p
 
 ## Decision
 
-The Web UI's actions that can send a credential to a new host, make a token or give more access wait, tied to the user and the UI session, for 5 minutes, until the user gives their password or logs in at the OpenID Connect provider again, each time. The provider is asked with `prompt=login` and `max_age=0`; an ID token without `auth_time`, or with one from before the browser left, is refused with the reason, with no fall back to `iat`, and such users confirm with their password. This works whatever way the cookie leaked.
+The Web UI's actions that can send a credential to a new host, make a token or give more access wait, tied to the user and the UI session, for 5 minutes, until the user gives their password or logs in at the OpenID Connect provider again, each time. The provider is asked with `prompt=login` and `max_age=0`; an ID token without `auth_time`, or with one from before the browser left, is refused with the reason, with no fall back to `iat`, and such users confirm with their password. This works whatever way the cookie leaked. The page shows the action, and the sensitive routes and the confirmation take only forms sent from the UI's own origin (`Sec-Fetch-Site`, else `Origin`), so another page cannot send an action for the user to confirm.
 
 ## Alternatives
 

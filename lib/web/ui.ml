@@ -1163,7 +1163,11 @@ let oidc_reauth (t : t) req (o : Api.oidc) (id : Oidc.identity) (p : Api.reauth)
                 ~max_age:reauth_lifetime resp req reauth_cookie key;
               Lwt.return resp)
       | Some _ -> fail "stale_login" (m.reauth_stale o.name)
-      | None -> fail "no_auth_time" (m.reauth_no_auth_time o.name))
+      | None ->
+          fail "no_auth_time"
+            ((if t.password_login then m.reauth_no_auth_time
+              else m.reauth_no_auth_time_no_password)
+               o.name))
   | Ok _ -> fail "other_user" (m.reauth_other_user o.name)
 
 let get_oidc_callback (t : t) req =
@@ -5152,21 +5156,37 @@ let post_settings_audit (t : t) req =
       @@ fun () -> settings_page t ~message:(msgs req).saved req
   | _ -> settings_page t ~error:(msgs req).audit_days_range req
 
+(* The current master password is tried under the limits of the login, on
+   a key of its own for each user, and a wrong one is recorded. *)
 let post_master_password (t : t) req =
   let* fields = form_fields req in
   let fields = Option.value fields ~default:[] in
   let next = field_or fields "new" in
+  let current = field_or fields "current" in
+  let u = current_user req in
+  let keys =
+    Limiter.keys ~client:(Dream.client req) ~email:("master password:" ^ u.email)
+  in
   match password_error req next with
   | Some e -> settings_page t ~error:e req
+  | None when not (Limiter.reserve t.limiter ~now:(t.now ()) keys) ->
+      let* () = record_failed_reauth t ~user_id:u.id "too_many_attempts" in
+      settings_page t ~error:(msgs req).too_many_attempts req
   | None -> (
-      let* r =
-        Master_key.change ~scrypt:t.scrypt t.store
-          ~current:(field_or fields "current")
-          ~next
-      in
-      match r with
-      | Ok () -> settings_page t ~message:(msgs req).master_password_changed req
-      | Error e -> settings_page t ~error:e req)
+      let* unlocked = Master_key.unlock t.store ~master_password:current in
+      match unlocked with
+      | Error e ->
+          let* () =
+            record_failed_reauth t ~user_id:u.id "wrong_master_password"
+          in
+          settings_page t ~error:e req
+      | Ok _ -> (
+          Limiter.succeeded t.limiter keys;
+          let* r = Master_key.change ~scrypt:t.scrypt t.store ~current ~next in
+          match r with
+          | Ok () ->
+              settings_page t ~message:(msgs req).master_password_changed req
+          | Error e -> settings_page t ~error:e req))
 
 (* Confirming it is you: the page that asks, the gate in front of the
    sensitive routes, and the routes that answer the page. *)
@@ -5184,7 +5204,53 @@ let reauth_provider (t : t) (u : Store.user) =
           Some o
       | _ -> None)
 
-let reauth_page (t : t) req ?error ?(status = `OK) ~back key =
+(* The fields of an action that the page shows, so that the user sees what
+   they confirm: never a password, a credential's value or a secret. *)
+let summary_fields =
+  [
+    "name";
+    "email";
+    "instance_role";
+    "role";
+    "agent";
+    "vault";
+    "host";
+    "port";
+    "path_prefix";
+    "auth_type";
+    "bearer_token";
+    "basic_username";
+    "api_key";
+    "hours";
+    "days";
+  ]
+
+let reauth_summary req (pend : Api.reauth) =
+  let m = msgs req in
+  let shown =
+    List.filter
+      (fun (k, v) -> String.trim v <> "" && List.mem k summary_fields)
+      pend.form
+  in
+  box ~cls:"box reauth-action"
+    ~head:[ txt "%s" m.reauth_action ]
+    [
+      box_body
+        [
+          p [] [ mono ("POST " ^ pend.path) ];
+          (if shown = [] then null []
+           else
+             dl []
+               (List.concat_map
+                  (fun (k, v) -> [ dt [] [ mono k ]; dd [] [ txt "%s" v ] ])
+                  shown));
+        ];
+    ]
+
+(* Not boosted: the action may send the browser to another site, such as
+   the provider for linking an account, which htmx cannot follow. *)
+let reauth_page (t : t) req ?error ?(status = `OK) ~back key (pend : Api.reauth)
+    =
   let m = msgs req in
   let* provider = reauth_provider t (current_user req) in
   let pending = input [ type_ "hidden"; name "reauth"; value "%s" key ] in
@@ -5192,12 +5258,15 @@ let reauth_page (t : t) req ?error ?(status = `OK) ~back key =
     [
       page_head ~lede:[ txt "%s" m.reauth_lede ] m.reauth_title;
       error_opt error;
+      reauth_summary req pend;
       (if (not t.password_login) && provider = None then
          error_box m.reauth_no_way
        else null []);
       (if not t.password_login then null []
        else
-         post_form req "/reauth"
+         post_form req
+           ~attrs:[ Hx.boost false ]
+           "/reauth"
            [
              pending;
              (* For password managers: whose password this is. *)
@@ -5243,33 +5312,89 @@ let confirmed_field : unit Dream.field = Dream.new_field ~name:"ui-confirmed" ()
 let dispatch_field : Dream.handler Dream.field =
   Dream.new_field ~name:"ui-dispatch" ()
 
+(* The scheme, host and port of an origin, or of a URL. *)
+let origin_of s =
+  let u = Uri.of_string s in
+  match (Uri.scheme u, Uri.host u) with
+  | Some scheme, Some host when host <> "" ->
+      let scheme = String.lowercase_ascii scheme in
+      let port =
+        match (Uri.port u, scheme) with
+        | Some p, _ -> Some p
+        | None, "https" -> Some 443
+        | None, "http" -> Some 80
+        | None, _ -> None
+      in
+      Some (scheme, String.lowercase_ascii host, port)
+  | _ -> None
+
+(* Whether a POST was sent from a page of the Web UI itself. Browsers say so
+   in Sec-Fetch-Site, which no page can set; older ones send Origin, which is
+   compared with the UI's own origin: the request's Host with its scheme,
+   and the public URL. A page on another port of the same host is another
+   origin, though the same site, and its cookies are the UI's. A client that
+   sends neither is not a browser, and could send any header anyway. *)
+let from_the_ui (t : t) req =
+  match Dream.header req "Sec-Fetch-Site" with
+  | Some site -> String.lowercase_ascii (String.trim site) = "same-origin"
+  | None -> (
+      match Dream.header req "Origin" with
+      | None -> true
+      | Some o -> (
+          match origin_of o with
+          | None -> false
+          | Some origin ->
+              let scheme = if secure t req then "https" else "http" in
+              let own =
+                List.filter_map (Option.map origin_of)
+                  [
+                    Option.map
+                      (fun h -> scheme ^ "://" ^ h)
+                      (Dream.header req "Host");
+                    t.api_url;
+                  ]
+                |> List.filter_map Fun.id
+              in
+              List.mem origin own))
+
+(* The routes that confirm actions, and the sensitive ones, take only forms
+   of the Web UI's own pages; the request that does a confirmed action is
+   made inside the server. *)
+let from_the_ui_only (t : t) handler req =
+  if Dream.field req confirmed_field <> None || from_the_ui t req then
+    handler req
+  else error_page req ~status:`Forbidden (msgs req).reauth_cross_site
+
 (* In front of a sensitive route: the action waits, and the page asks. *)
 let confirm_first (t : t) handler req =
   if Dream.field req confirmed_field <> None then handler req
   else
-    let* fields = form_fields req in
-    let u = current_user req in
-    let token = Option.get (Dream.field req token_field) in
-    let back = safe_next (here req) in
-    let pending =
-      {
-        Api.reauth_user = u.id;
-        session_hash = Crypto.hash_token token;
-        path = Dream.target req;
-        form =
-          List.filter
-            (fun (k, _) -> k <> "csrf")
-            (Option.value fields ~default:[]);
-        back;
-        created = now_s t;
-        asked_provider = None;
-        confirmed = false;
-      }
-    in
-    let* r = put_reauth t pending in
-    match r with
-    | Ok key -> reauth_page t req ~back key
-    | Error e -> error_page req ~status:`Internal_Server_Error e
+    from_the_ui_only t
+      (fun req ->
+        let* fields = form_fields req in
+        let u = current_user req in
+        let token = Option.get (Dream.field req token_field) in
+        let back = safe_next (here req) in
+        let pending =
+          {
+            Api.reauth_user = u.id;
+            session_hash = Crypto.hash_token token;
+            path = Dream.target req;
+            form =
+              List.filter
+                (fun (k, _) -> k <> "csrf")
+                (Option.value fields ~default:[]);
+            back;
+            created = now_s t;
+            asked_provider = None;
+            confirmed = false;
+          }
+        in
+        let* r = put_reauth t pending in
+        match r with
+        | Ok key -> reauth_page t req ~back key pending
+        | Error e -> error_page req ~status:`Internal_Server_Error e)
+      req
 
 (* The action of [key], if it waits for this user and this session. It is
    taken either way. *)
@@ -5310,7 +5435,8 @@ let dispatch (t : t) req (p : Api.reauth) =
   | Some h -> h r
   | None -> Dream.empty `Not_Found
 
-let post_reauth (t : t) req =
+let post_reauth (t : t) =
+  from_the_ui_only t @@ fun req ->
   let m = msgs req in
   let* fields = form_fields req in
   let fields = Option.value fields ~default:[] in
@@ -5324,7 +5450,7 @@ let post_reauth (t : t) req =
         let* () = record_failed_reauth t ~user_id:p.reauth_user reason in
         let* r = put_reauth t p in
         match r with
-        | Ok key -> reauth_page t req ~status ~error ~back:p.back key
+        | Ok key -> reauth_page t req ~status ~error ~back:p.back key p
         | Error e -> error_page req ~status:`Internal_Server_Error e
       in
       let u = current_user req in
@@ -5341,7 +5467,8 @@ let post_reauth (t : t) req =
             "too_many_attempts"
       | Error (`Store e) -> store_error req e)
 
-let post_reauth_oidc (t : t) req =
+let post_reauth_oidc (t : t) =
+  from_the_ui_only t @@ fun req ->
   let m = msgs req in
   let* fields = form_fields req in
   let fields = Option.value fields ~default:[] in
@@ -5356,7 +5483,31 @@ let post_reauth_oidc (t : t) req =
   | _ -> reauth_expired req
 
 (* The page that the provider's callback moves on to, with the UI session's
-   cookie again. *)
+   cookie again. It does not do the action: it shows it, and the user does
+   it with a button of the page, a POST that [from_the_ui] checks. So the
+   provider's login cannot do an action that another page started. *)
+let reauth_finish_page (t : t) req key (pend : Api.reauth) =
+  let m = msgs req in
+  let provider = match t.oidc with Some o -> o.name | None -> "OIDC" in
+  render req ~width:Narrow m.reauth_title
+    [
+      page_head
+        ~lede:[ txt "%s" (m.reauth_finish_lede provider) ]
+        m.reauth_title;
+      reauth_summary req pend;
+      post_form req
+        ~attrs:[ Hx.boost false ]
+        "/reauth/finish"
+        [
+          input [ type_ "hidden"; name "reauth"; value "%s" key ];
+          actions_row
+            [
+              submit m.reauth_do;
+              a [ class_ "btn"; href "%s" pend.back ] [ txt "%s" m.cancel ];
+            ];
+        ];
+    ]
+
 let get_reauth_finish (t : t) req =
   let key =
     Dream.cookie ~decrypt:false ~secure:(secure t req) req reauth_cookie
@@ -5366,12 +5517,26 @@ let get_reauth_finish (t : t) req =
   in
   let* resp =
     match p with
-    | Some p when p.confirmed -> dispatch t req p
+    | Some p when p.confirmed -> (
+        (* It waits again, under a key that only this page holds. *)
+        let* r = put_reauth t p in
+        match r with
+        | Ok key -> reauth_finish_page t req key p
+        | Error e -> error_page req ~status:`Internal_Server_Error e)
     | _ -> reauth_expired req
   in
   Dream.drop_cookie ~path:(Some "/") ~secure:(secure t req) resp req
     reauth_cookie;
   Lwt.return resp
+
+let post_reauth_finish (t : t) =
+  from_the_ui_only t @@ fun req ->
+  let* fields = form_fields req in
+  let fields = Option.value fields ~default:[] in
+  let* p = take_reauth t req (field_or fields "reauth") in
+  match p with
+  | Some p when p.confirmed -> dispatch t req p
+  | _ -> reauth_expired req
 
 (* Routes *)
 
@@ -5527,6 +5692,7 @@ let table =
     (`POST, "/reauth", users, post_reauth);
     (`POST, "/reauth/oidc", users, post_reauth_oidc);
     (`GET, "/reauth/finish", users, get_reauth_finish);
+    (`POST, "/reauth/finish", users, post_reauth_finish);
   ]
 
 (* The routes whose actions wait until the user confirms it is them: those

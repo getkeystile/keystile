@@ -125,6 +125,11 @@ type t = {
   reauth_other_user : string -> string;
   reauth_stale : string -> string;
   reauth_no_auth_time : string -> string;
+  reauth_no_auth_time_no_password : string -> string;
+  reauth_cross_site : string;
+  reauth_action : string;
+  reauth_finish_lede : string -> string;
+  reauth_do : string;
   not_linked : string -> string;
   continue : string;
   (* Vaults *)
@@ -532,6 +537,19 @@ let en =
         "%s did not say when you logged in, so it cannot confirm actions. \
          Nothing was changed; send the action again and confirm with your \
          password.";
+    reauth_no_auth_time_no_password =
+      Printf.sprintf
+        "%s did not say when you logged in, so it cannot confirm actions, and \
+         password login is turned off. Nothing was changed. Ask the operator: \
+         this needs keystile started for a while with password login on.";
+    reauth_cross_site =
+      "This form was not sent from a page of keystile. Nothing was changed.";
+    reauth_action = "The action";
+    reauth_finish_lede =
+      Printf.sprintf
+        "%s confirmed it's you. Check that this is the action you sent, then \
+         do it.";
+    reauth_do = "Do it";
     not_linked =
       Printf.sprintf
         "This %s account is not linked to a keystile user. Ask an owner to \
@@ -1046,6 +1064,16 @@ let ja =
     reauth_no_auth_time =
       Printf.sprintf
         "%s がログインした時刻を返さないため、操作を確かめられません。何も変えていません。もう一度操作し、パスワードで確かめてください。";
+    reauth_no_auth_time_no_password =
+      Printf.sprintf
+        "%s \
+         がログインした時刻を返さないため、操作を確かめられません。パスワードでのログインも切られています。何も変えていません。運用している人に、パスワードでのログインを入れた状態で一時的に \
+         keystile を起動してもらってください。";
+    reauth_cross_site = "このフォームは keystile の頁から送られていません。何も変えていません。";
+    reauth_action = "操作";
+    reauth_finish_lede =
+      Printf.sprintf "%s で本人であることを確かめました。自分が送った操作であることを確かめてから、行ってください。";
+    reauth_do = "行う";
     not_linked =
       Printf.sprintf "この %s のアカウントは keystile のユーザーに結びついていません。オーナーに結びつけを頼んでください。";
     continue = "続ける";

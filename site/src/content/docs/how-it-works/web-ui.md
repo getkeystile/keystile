@@ -56,13 +56,18 @@ session, and shows a page that asks for the user's password. With the
 [OpenID Connect provider](/keystile/how-it-works/authentication/#confirming-an-action-at-the-provider),
 the page also offers to log in there again. The action is done once, after
 the password or the new login, and the route's role check runs again then.
-A wrong password counts toward the
+The page shows the action: its route and its main fields, never a
+password or a credential's value. The sensitive routes and the
+confirmation take only forms sent from the Web UI's own origin, as
+`Sec-Fetch-Site: same-origin` says, or else `Origin` (the request's host
+and port, or `--public-url`), so a page on another port of the same host
+cannot send an action for the user to confirm. A wrong password counts toward the
 [limits on login attempts](/keystile/how-it-works/authentication/#limits-on-login-attempts),
 and each failure is recorded as `user.reauth_fail`.
 
 There is no time after a confirmation when the next action needs none: a
-stolen cookie would carry that time too. Changing one's own password asks
-for the current one, under the same limits. For the reasons, see
+stolen cookie would carry that time too. Changing one's own password, or
+the master password, asks for the current one, under the same limits. For the reasons, see
 [ADR 044](https://github.com/getkeystile/keystile/blob/main/docs/adr/044-confirm-sensitive-actions-each-time.md).
 
 The Web API is not affected: it takes tokens, not the cookie.
