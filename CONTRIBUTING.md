@@ -51,7 +51,7 @@ dune fmt
 To measure the coverage of the tests with bisect_ppx
 ([ADR 038](docs/adr/038-measure-coverage-with-bisect-ppx-and-coveralls.md)),
 run these in the development shell. CI reports it to Coveralls, with the
-provider's Go coverage
+provider's Go coverage of the unit and acceptance tests
 ([ADR 041](docs/adr/041-send-the-go-coverage-to-coveralls-with-carryforward.md)):
 
 ```sh

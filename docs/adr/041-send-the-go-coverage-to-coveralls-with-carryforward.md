@@ -14,8 +14,9 @@ workflows run on different paths and one build would often lack half.
 
 Each workflow sends one job of a parallel build with `coverallsapp/github-action`
 and `GITHUB_TOKEN`, flagged `ocaml` (bisect_ppx's Coveralls JSON) or `go`
-(`cover.out`); a job in `ci.yml` closes the build once, with `carryforward`
-of both flags, so a flag whose workflow did not run keeps its last value.
+(one `cover.out` of the unit and acceptance tests, with `-coverpkg=./...`);
+a job in `ci.yml` closes the build once, with `carryforward` of both flags,
+so a flag whose workflow did not run keeps its last value.
 
 ## Alternatives
 
