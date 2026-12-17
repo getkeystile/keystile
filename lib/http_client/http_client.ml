@@ -142,9 +142,7 @@ let connect ~authenticator ~allow_address uri =
           with
           | Error (`Msg m) -> Lwt.fail_with m
           | Ok config ->
-              let+ t =
-                Tls_lwt.Unix.client_of_fd config ?host:peer_name ?ip fd
-              in
+              let+ t = Client_tls.handshake config ?host:peer_name ?ip fd in
               Tls_lwt.of_t t)
       (fun e ->
         let* () =

@@ -166,10 +166,10 @@ let request ~authenticator ~endpoint ~token meth path body =
                     ( Lwt_io.of_fd ~mode:Lwt_io.Input fd,
                       Lwt_io.of_fd ~mode:Lwt_io.Output fd )
               | Some (config, `Name name) ->
-                  let+ t = Tls_lwt.Unix.client_of_fd config ~host:name fd in
+                  let+ t = Client_tls.handshake config ~host:name fd in
                   Tls_lwt.of_t t
               | Some (config, `Ip ip) ->
-                  let+ t = Tls_lwt.Unix.client_of_fd config ~ip fd in
+                  let+ t = Client_tls.handshake config ~ip fd in
                   Tls_lwt.of_t t)
             (fun e ->
               let* () =

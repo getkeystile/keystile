@@ -42,6 +42,49 @@ let tls_tests =
               Alcotest.(check int) "nothing sent" 0 (List.length e.requests)))
     (Tls_peers.cases ~host:"localhost")
 
+(* A server may close right after its alert, or without one. The client's own
+   answer then fails, and Tls_lwt gives that error (EPIPE) and not the alert. *)
+let closed_tests =
+  [
+    Alcotest_lwt.test_case "the server closes during the handshake" `Quick
+      (fun _ () ->
+        let fd = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+        let* () =
+          Lwt_unix.bind fd (Unix.ADDR_INET (Unix.inet_addr_loopback, 0))
+        in
+        Lwt_unix.listen fd 1;
+        let port =
+          match Lwt_unix.getsockname fd with
+          | Unix.ADDR_INET (_, p) -> p
+          | Unix.ADDR_UNIX _ -> assert false
+        in
+        Lwt.async (fun () ->
+            let* client, _ = Lwt_unix.accept fd in
+            let* () = Lwt_unix.close client in
+            Lwt_unix.close fd);
+        let authenticator =
+          X509.Authenticator.chain_of_trust ~time:(fun () -> None) []
+        in
+        Lwt.catch
+          (fun () ->
+            let+ _ =
+              Http_client.request ~authenticator ~headers:[] "GET"
+                (Uri.of_string (Printf.sprintf "https://127.0.0.1:%d/" port))
+                None
+            in
+            Alcotest.fail "connected")
+          (fun e ->
+            let m = Printexc.to_string e in
+            if
+              not
+                (contains
+                   ~sub:"the server closed the connection during the handshake"
+                   m)
+            then Alcotest.fail m;
+            Lwt.return_unit));
+  ]
+
 let () =
   Keystile_crypto.Crypto.init_rng ();
-  Lwt_main.run (Alcotest_lwt.run "http client" [ ("TLS", tls_tests) ])
+  Lwt_main.run
+    (Alcotest_lwt.run "http client" [ ("TLS", tls_tests @ closed_tests) ])

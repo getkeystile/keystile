@@ -30,5 +30,17 @@ val alert_message : Tls.Packet.alert_type -> string
 (** What the server's alert says. For [HANDSHAKE_FAILURE], also that it may have
     no cipher suite that keystile offers. *)
 
+exception Closed
+(** The server closed the connection during the handshake, maybe after an alert
+    that was lost with it. [Printexc.to_string] says so. *)
+
+val handshake :
+  Tls.Config.client ->
+  ?host:[ `host ] Domain_name.t ->
+  ?ip:Ipaddr.t ->
+  Lwt_unix.file_descr ->
+  Tls_lwt.Unix.t Lwt.t
+(** [Tls_lwt.Unix.client_of_fd], which fails with {!Closed} too. *)
+
 val failure : exn -> string option
-(** Why the handshake failed, when the exception is one of [Tls_lwt]'s. *)
+(** Why the handshake failed: [Tls_lwt]'s exceptions and {!Closed}. *)

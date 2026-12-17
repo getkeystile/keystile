@@ -11,4 +11,5 @@
   alcotest-lwt
   lwt
   lwt.unix
+  unix
   ptime.clock.os))

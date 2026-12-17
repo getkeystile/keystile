@@ -45,16 +45,39 @@ let config ~authenticator:inner ?peer_name ?ip ?alpn_protocols () =
   Tls.Config.client ~authenticator:(authenticator inner) ~ciphers ?peer_name ?ip
     ?alpn_protocols ()
 
+let no_common_suite =
+  ": it may have no cipher suite in common with keystile, which needs TLS 1.3, \
+   or ECDHE over TLS 1.2"
+
 let alert_message a =
   let alert = Tls.Packet.alert_type_to_string a in
   match a with
   | Tls.Packet.HANDSHAKE_FAILURE ->
-      "the server answered " ^ alert
-      ^ ": it may have no cipher suite in common with keystile, which needs \
-         TLS 1.3, or ECDHE over TLS 1.2"
+      "the server answered " ^ alert ^ no_common_suite
   | _ -> "the server answered " ^ alert
+
+exception Closed
+
+let closed_message =
+  "the server closed the connection during the handshake" ^ no_common_suite
+
+let () =
+  Printexc.register_printer (function
+    | Closed -> Some closed_message
+    | _ -> None)
+
+(* Tls_lwt answers the server's alert before it raises it. When the server has
+   closed by then, the answer fails, and that error comes instead. *)
+let handshake config ?host ?ip fd =
+  Lwt.catch
+    (fun () -> Tls_lwt.Unix.client_of_fd config ?host ?ip fd)
+    (function
+      | End_of_file | Unix.Unix_error ((EPIPE | ECONNRESET), _, _) ->
+          Lwt.fail Closed
+      | e -> Lwt.reraise e)
 
 let failure = function
   | Tls_lwt.Tls_failure f -> Some (Tls.Engine.string_of_failure f)
   | Tls_lwt.Tls_alert a -> Some (alert_message a)
+  | Closed -> Some closed_message
   | _ -> None

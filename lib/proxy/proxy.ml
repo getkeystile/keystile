@@ -424,7 +424,7 @@ let connect_upstream cfg ~scheme (target : Target.t) =
               | Ok config ->
                   let* t =
                     Lwt_unix.with_timeout connect_timeout (fun () ->
-                        Tls_lwt.Unix.client_of_fd config ?host ?ip:literal fd)
+                        Client_tls.handshake config ?host ?ip:literal fd)
                   in
                   let ic, oc = Tls_lwt.of_t t in
                   let close () =
