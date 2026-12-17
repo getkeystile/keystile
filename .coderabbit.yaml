@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# Only what differs from CodeRabbit's defaults
+# (https://docs.coderabbit.ai/reference/configuration). By default it reviews
+# in English (en-US), reads AGENTS.md and REVIEW.md as code guidelines, never
+# approves or requests changes, and skips lock files (package-lock.json,
+# *.lock, *.sum) and minified files.
+
+reviews:
+  # One review when a pull request opens: the free plan's hourly limit
+  # counts each push's review too.
+  auto_review:
+    auto_incremental_review: false
+  # Generated: keystile.opam from dune-project, the provider's docs by
+  # scripts/docs.sh (CI checks both), and the license files of a build.
+  path_filters:
+    - "!keystile.opam"
+    - "!terraform-provider-keystile/docs/**"
+    - "!**/THIRD_PARTY_LICENSES"
+    - "!**/CA_CERTIFICATES"

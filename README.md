@@ -8,6 +8,10 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5a43db" alt="License: MIT"></a>
   <a href="https://github.com/getkeystile/keystile/releases/latest"><img src="https://img.shields.io/github/v/release/getkeystile/keystile?color=5a43db" alt="Latest release"></a>
+  <a href="https://github.com/getkeystile/keystile/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/getkeystile/keystile/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <a href="https://coveralls.io/github/getkeystile/keystile?branch=main"><img src="https://coveralls.io/repos/github/getkeystile/keystile/badge.svg?branch=main" alt="Coverage"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/getkeystile/keystile"><img src="https://api.scorecard.dev/projects/github.com/getkeystile/keystile/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://getkeystile.github.io/keystile/"><img src="https://img.shields.io/badge/docs-getkeystile.github.io-5a43db" alt="Documentation"></a>
 </p>
 
 keystile keeps API keys out of your AI agents. An agent that holds a key can
