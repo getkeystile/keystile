@@ -4232,6 +4232,10 @@ let post_agent_sessions (t : t) req =
             | Error e ->
                 agent_page t ~session_error:(Store.error_message e) req a
             | Ok _ ->
+                (* The token is read into SESSION_TOKEN rather than written
+                   in the commands, which would leave it in the shell's
+                   history. The braces keep zsh from taking ":vault" as a
+                   modifier. *)
                 let proxy =
                   match t.proxy with
                   | Some (host, port) ->
@@ -4239,13 +4243,21 @@ let post_agent_sessions (t : t) req =
                         if String.contains host ':' then "[" ^ host ^ "]"
                         else host
                       in
-                      Printf.sprintf "http://%s:%s@%s:%d" token v.name host port
-                  | None -> m.proxy_off
+                      Some
+                        (Printf.sprintf "http://${SESSION_TOKEN}:%s@%s:%d"
+                           v.name host port)
+                  | None -> None
                 in
                 let env =
-                  Proxy_env.vars ~proxy_url:proxy
+                  Proxy_env.vars
+                    ~proxy_url:(Option.value proxy ~default:m.proxy_off)
                     ~ca_file:"/path/to/keystile-ca.pem" ()
-                  |> Proxy_env.export_lines |> String.concat "\n"
+                  |> List.map (fun (k, value) ->
+                      if Some value = proxy then
+                        Printf.sprintf "export %s=\"%s\"" k value
+                      else
+                        String.concat "" (Proxy_env.export_lines [ (k, value) ]))
+                  |> String.concat "\n"
                 in
                 once_page req ~place:(Outside Agents)
                   ~title_text:m.session_created
@@ -4258,6 +4270,8 @@ let post_agent_sessions (t : t) req =
                       [
                         box_body
                           [
+                            p [ class_ "t2" ] [ txt "%s" m.read_token_lede ];
+                            code_block m ~id:"read" "read -rs SESSION_TOKEN";
                             p [ class_ "t2" ] [ txt "%s" m.session_lede ];
                             code_block m ~id:"env" env;
                             p
@@ -4310,11 +4324,15 @@ let post_agent_run_tokens (t : t) req =
                       [
                         box_body
                           [
+                            (* read on its own: pasted with the next line,
+                               read would take that line as the token, and
+                               the token would then run as a command. *)
+                            p [ class_ "t2" ] [ txt "%s" m.read_token_lede ];
+                            code_block m ~id:"read" "read -rs RUN_TOKEN";
                             p [ class_ "t2" ] [ txt "%s" m.run_agent_lede ];
                             code_block m ~id:"command"
-                              (Printf.sprintf
-                                 "KEYSTILE_TOKEN=%s keystile run -- <command>"
-                                 token);
+                              "KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- \
+                               <command>";
                           ];
                       ];
                   ]))

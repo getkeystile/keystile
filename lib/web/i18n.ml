@@ -269,6 +269,7 @@ type t = {
   session_created : string;
   session_for : agent:string -> vault:string -> string;
   session_lede : string;
+  read_token_lede : string;
   proxy_off : string;
   ca_line : string;
   confirm_revoke_session : string;
@@ -692,7 +693,11 @@ let en =
     session_for =
       (fun ~agent ~vault ->
         Printf.sprintf "A proxy session of %s on the vault %s." agent vault);
-    session_lede = "In the shell that starts the agent, set:";
+    session_lede = "Then set:";
+    read_token_lede =
+      "In the shell that starts the agent, run this line alone. read waits for \
+       the token: paste the token above and press Enter. It is not shown and \
+       stays out of the shell's history.";
     proxy_off = "(the proxy is turned off)";
     ca_line =
       "Save the CA certificate and put its path in place of \
@@ -707,7 +712,7 @@ let en =
     run_token_created = Printf.sprintf "Run token “%s” was created";
     run_token_lede = "Copy this token for keystile run.";
     run_agent = "Run the agent";
-    run_agent_lede = "In the shell that starts the agent, run:";
+    run_agent_lede = "Then start the agent:";
     confirm_revoke_run_token =
       Printf.sprintf "Revoke the run token %s and the sessions it created?";
     delete_agent = "Delete agent";
@@ -1156,7 +1161,10 @@ let ja =
     session_for =
       (fun ~agent ~vault ->
         Printf.sprintf "agent %s が vault %s で使うプロキシのセッションです。" agent vault);
-    session_lede = "agent を起動するシェルで、次のように設定します。";
+    session_lede = "続けて、次のように設定します。";
+    read_token_lede =
+      "agent を起動するシェルで、この行だけを実行します。read がトークンを待つので、上のトークンを貼り付けて Enter \
+       を押します。トークンは画面に出ず、シェルの履歴にも残りません。";
     proxy_off = "（プロキシは止めてあります）";
     ca_line = "CA 証明書を保存し、/path/to/keystile-ca.pem をその場所に置き換えます: ";
     confirm_revoke_session = "このセッションを失効させますか？";
@@ -1168,7 +1176,7 @@ let ja =
     run_token_created = Printf.sprintf "run トークン「%s」を作りました";
     run_token_lede = "keystile run に渡すトークンです。";
     run_agent = "Agent を動かす";
-    run_agent_lede = "agent を起動するシェルで、次のように実行します。";
+    run_agent_lede = "続けて、agent を起動します。";
     confirm_revoke_run_token =
       Printf.sprintf "run トークン %s と、それが作ったセッションを失効させますか？";
     delete_agent = "Agent を削除";
