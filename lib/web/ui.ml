@@ -4451,6 +4451,12 @@ let agent_page (t : t) ?error ?session_error ?run_token_error ?agent_token_error
                                 [ class_ "col-name" ]
                                 [
                                   span [ class_ "name" ] [ txt "%s" k.name ];
+                                  (match k.created_by_email with
+                                  | Some e ->
+                                      span
+                                        [ class_ "sub" ]
+                                        [ txt "%s" (m.created_by e) ]
+                                  | None -> null []);
                                   span
                                     [ class_ "sub only-sm" ]
                                     [
@@ -4845,9 +4851,22 @@ let users_page (t : t) ?error ?form_error req =
   let m = msgs req in
   let me = current_user req in
   ok req (Store.list_identities t.store) (fun ids ->
+      ok req (Store.list_agent_tokens t.store ()) @@ fun agent_tokens ->
       ok req (Store.list_users t.store) (fun users ->
           let ids_of (u : Store.user) =
             List.filter (fun (i : Store.identity) -> i.user_id = u.id) ids
+          in
+          (* What deleting the user or taking the owner role away also
+             revokes. *)
+          let with_tokens (u : Store.user) text =
+            match
+              List.length
+                (List.filter
+                   (fun (k : Store.agent_token) -> k.created_by = Some u.id)
+                   agent_tokens)
+            with
+            | 0 -> text
+            | n -> text ^ " " ^ m.also_agent_tokens n
           in
           render req ~place:(Outside Users) m.users
             [
@@ -4947,9 +4966,13 @@ let users_page (t : t) ?error ?form_error req =
                                              (if u.instance_role <> Role.Owner
                                               then None
                                               else if u.id = me.id then
-                                                Some m.confirm_demote_self
+                                                Some
+                                                  (with_tokens u
+                                                     m.confirm_demote_self)
                                               else
-                                                Some (m.confirm_demote u.email))
+                                                Some
+                                                  (with_tokens u
+                                                     (m.confirm_demote u.email)))
                                            ~fields:
                                              [
                                                ( "instance_role",
@@ -4991,7 +5014,9 @@ let users_page (t : t) ?error ?form_error req =
                                 else
                                   [
                                     menu_post req ~danger:true
-                                      ~confirm:(m.confirm_delete_user u.email)
+                                      ~confirm:
+                                        (with_tokens u
+                                           (m.confirm_delete_user u.email))
                                       (Printf.sprintf "/users/%s/delete" u.id)
                                       m.delete;
                                   ]

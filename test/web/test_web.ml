@@ -3359,6 +3359,9 @@ let agent_token_tests =
         Alcotest.(check bool)
           "no secret in the list" false
           (List.exists (fun j -> member "token" j <> `Null) (items l));
+        Alcotest.(check (list string))
+          "its maker" [ "owner@example.com" ]
+          (List.map (fun j -> to_string (member "created_by" j)) (items l));
         (* A member who manages the agent cannot. *)
         let* _, mine, _ = add_user env ~email:"member@example.com" Member in
         let* () =
@@ -3390,6 +3393,50 @@ let agent_token_tests =
         let+ r = call_json env `DELETE ("/api/v1/agents/bot/tokens/" ^ id) () in
         let _ = expect "gone" 404 r in
         ());
+    test "removing an owner warns of the agent tokens they made" (fun env ->
+        let* session, csrf = log_in env in
+        let post target form = ui env ~session ~csrf `POST target ~form () in
+        let* _ = post "/agents" [ ("name", "claude"); ("description", "") ] in
+        let* second, _, password =
+          add_user env ~email:"second@example.com" Owner
+        in
+        let* p = ui env ~session `GET "/users" () in
+        if contains p.text "agent token" then
+          Alcotest.fail "a warning without agent tokens";
+        (* The second owner makes two agent tokens. *)
+        let* p =
+          ui env `POST "/login"
+            ~form:[ ("email", "second@example.com"); ("password", password) ]
+            ()
+        in
+        let theirs = Option.get p.cookie in
+        let* () =
+          Lwt_list.iter_s
+            (fun name ->
+              let+ p =
+                ui env ~session:theirs ~csrf:(Ui.csrf_of_token theirs) `POST
+                  "/agents/claude/agent-tokens"
+                  ~form:[ ("name", name); ("days", "") ]
+                  ()
+              in
+              Alcotest.(check int) name 200 p.status)
+            [ "one"; "two" ]
+        in
+        let* p = ui env ~session `GET "/users" () in
+        check_contains "demote and delete" p.text
+          "The 2 agent tokens they created are revoked too.";
+        let* p = ui env ~session ~lang:"ja" `GET "/users" () in
+        check_contains "ja" p.text "この人が作った agent トークン 2 件も失効します。";
+        let* _ =
+          ui env ~session ~csrf `POST
+            (Printf.sprintf "/users/%s/role" second.id)
+            ~form:[ ("instance_role", "member") ]
+            ()
+        in
+        let+ tokens = Store.list_agent_tokens env.store () in
+        Alcotest.(check int)
+          "revoked with the role" 0
+          (List.length (Result.get_ok tokens)));
     test "an agent token is made and revoked on the agent's page" (fun env ->
         let* session, csrf = log_in env in
         let post target form = ui env ~session ~csrf `POST target ~form () in
@@ -3407,6 +3454,7 @@ let agent_token_tests =
         if contains p.text "ks_agent_" then
           Alcotest.fail "the token is shown again";
         check_contains "listed" p.text "prod";
+        check_contains "its maker" p.text "by owner@example.com";
         let* tokens = Store.list_agent_tokens env.store () in
         let k = List.hd (Result.get_ok tokens) in
         Alcotest.(check bool) "no expiry" true (k.expires_at = None);

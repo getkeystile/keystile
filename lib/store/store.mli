@@ -652,6 +652,7 @@ type agent_token = {
   agent_name : string;
   name : string;
   created_by : string option;
+  created_by_email : string option;  (** The owner who made it. *)
   created_at : Ptime.t;
   last_used_at : Ptime.t option;
   expires_at : Ptime.t option;  (** [None]: it does not expire. *)

@@ -1911,6 +1911,7 @@ let agent_token_json (k : Store.agent_token) =
       ("id", str k.id);
       ("name", str k.name);
       ("agent", str k.agent_name);
+      ("created_by", opt str k.created_by_email);
       ("created_at", time k.created_at);
       ("last_used_at", opt time k.last_used_at);
       ("expires_at", opt time k.expires_at);

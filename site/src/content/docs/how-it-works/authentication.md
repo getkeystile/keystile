@@ -330,7 +330,9 @@ stops working:
 - when it is revoked, or expires, or the agent is deleted;
 - when the owner who created it is deleted or is no longer an owner. A
   shared agent then stops at once, so create its token as an owner that
-  stays.
+  stays. The list of agent tokens shows who created each one, and the
+  confirmation for deleting a user or taking the owner role away says how
+  many of their agent tokens go with it.
 
 It is for the proxy only. The Web API does not take it, so an agent with
 only an agent token cannot propose services. The

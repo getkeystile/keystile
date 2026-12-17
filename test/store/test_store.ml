@@ -920,6 +920,10 @@ let agent_tokens =
         Alcotest.(check (list string))
           "left" [ "new"; "old" ]
           (List.map (fun (k : Store.agent_token) -> k.name) tokens);
+        Alcotest.(check (list (option string)))
+          "their maker"
+          [ Some "owner@example.com"; Some "owner@example.com" ]
+          (List.map (fun (k : Store.agent_token) -> k.created_by_email) tokens);
         let* events =
           ok "audit"
             (Store.list_audit db

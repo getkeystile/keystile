@@ -3162,6 +3162,7 @@ type agent_token = {
   agent_name : string;
   name : string;
   created_by : string option;
+  created_by_email : string option;
   created_at : Ptime.t;
   last_used_at : Ptime.t option;
   expires_at : Ptime.t option;
@@ -3175,6 +3176,7 @@ let agent_token_t =
       agent_name
       name
       created_by
+      created_by_email
       created_at
       last_used_at
       expires_at
@@ -3185,6 +3187,7 @@ let agent_token_t =
         agent_name;
         name;
         created_by;
+        created_by_email;
         created_at;
         last_used_at;
         expires_at;
@@ -3194,16 +3197,18 @@ let agent_token_t =
   @@ T.proj T.string (fun (t : agent_token) -> t.agent_name)
   @@ T.proj T.string (fun (t : agent_token) -> t.name)
   @@ T.proj (T.option T.string) (fun (t : agent_token) -> t.created_by)
+  @@ T.proj (T.option T.string) (fun (t : agent_token) -> t.created_by_email)
   @@ T.proj time (fun (t : agent_token) -> t.created_at)
   @@ T.proj (T.option time) (fun (t : agent_token) -> t.last_used_at)
   @@ T.proj (T.option time) (fun (t : agent_token) -> t.expires_at)
   @@ T.proj_end
 
 let agent_token_select =
-  {|SELECT t.id, t.agent_id, a.name, t.name, t.created_by, t.created_at,
-       t.last_used_at, t.expires_at
+  {|SELECT t.id, t.agent_id, a.name, t.name, t.created_by, u.email,
+       t.created_at, t.last_used_at, t.expires_at
      FROM agent_tokens t
-     JOIN agents a ON a.id = t.agent_id|}
+     JOIN agents a ON a.id = t.agent_id
+     LEFT JOIN users u ON u.id = t.created_by|}
 
 let max_agent_token_name = 100
 
