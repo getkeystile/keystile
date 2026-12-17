@@ -54,9 +54,13 @@ VERSION=0.2.0
    gh release download "v$VERSION" --repo getkeystile/keystile --pattern "keystile_${VERSION}_darwin_arm64.tar.gz" --pattern checksums.txt
    shasum -a 256 --check --ignore-missing checksums.txt
    gh attestation verify "keystile_${VERSION}_darwin_arm64.tar.gz" --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
+   gh release download "v$VERSION" --repo getkeystile/keystile --pattern "keystile_${VERSION}_darwin_arm64.intoto.jsonl"
+   gh attestation verify "keystile_${VERSION}_darwin_arm64.tar.gz" --bundle "keystile_${VERSION}_darwin_arm64.intoto.jsonl" --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
    ```
 
    `docker run` prints the version. `shasum` prints `OK` for the archive.
+   The second `gh attestation verify` checks the bundle attached to the
+   release, without fetching the attestation from GitHub.
 
 7. Check the Homebrew formula, on a Mac:
 
@@ -109,11 +113,17 @@ does the following. `0.2.0` stands for the version.
   `ghcr.io/getkeystile/keystile:0.2.0-amd64` or `-arm64`.
 - Once all of them have passed, it joins the two images as
   `ghcr.io/getkeystile/keystile:0.2.0`, and attests the image's provenance.
-- It writes `checksums.txt` and attests the archives' provenance.
-- It makes a **draft** GitHub release with
+- It writes `checksums.txt` and attests the provenance of the archives,
+  `install.sh` and `checksums.txt` in one attestation. It copies the
+  attestation's Sigstore bundle once for each archive, as
+  `keystile_0.2.0_<os>_<arch>.intoto.jsonl`
+  ([ADR 039](adr/039-attach-the-attestation-bundle-to-the-release.md)).
+- It makes a **draft** GitHub release with all of these files at once:
   `keystile_0.2.0_darwin_arm64.tar.gz`, `keystile_0.2.0_linux_amd64.tar.gz`,
-  `keystile_0.2.0_linux_arm64.tar.gz`, `install.sh` and `checksums.txt`.
-  `install.sh` is the install script from the tagged commit.
+  `keystile_0.2.0_linux_arm64.tar.gz`, their `.intoto.jsonl` bundles,
+  `install.sh` and `checksums.txt`. `install.sh` is the install script from
+  the tagged commit. Publishing makes the release immutable, so no file is
+  added after the draft.
 
 Each archive holds `keystile`, `LICENSE`, `THIRD_PARTY_LICENSES` and
 `README.md`. `THIRD_PARTY_LICENSES` has the licenses of the libraries linked
