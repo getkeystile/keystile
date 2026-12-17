@@ -11,6 +11,7 @@
   <a href="https://github.com/getkeystile/keystile/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/getkeystile/keystile/ci.yml?branch=main&label=CI" alt="CI"></a>
   <a href="https://coveralls.io/github/getkeystile/keystile?branch=main"><img src="https://coveralls.io/repos/github/getkeystile/keystile/badge.svg?branch=main" alt="Coverage"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/getkeystile/keystile"><img src="https://api.scorecard.dev/projects/github.com/getkeystile/keystile/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/18294"><img src="https://www.bestpractices.dev/projects/18294/badge" alt="OpenSSF Best Practices"></a>
   <a href="https://getkeystile.github.io/keystile/"><img src="https://img.shields.io/badge/docs-getkeystile.github.io-5a43db" alt="Documentation"></a>
 </p>
 
