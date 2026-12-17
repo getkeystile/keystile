@@ -61,7 +61,9 @@ password or a credential's value. The sensitive routes and the
 confirmation take only forms sent from the Web UI's own origin, as
 `Sec-Fetch-Site: same-origin` says, or else `Origin` (the request's host
 and port, or `--public-url`), so a page on another port of the same host
-cannot send an action for the user to confirm. A wrong password counts toward the
+cannot send an action for the user to confirm. After a new login at the
+provider, the action is done only when the user presses the button of the
+page that shows it. A wrong password counts toward the
 [limits on login attempts](/keystile/how-it-works/authentication/#limits-on-login-attempts),
 and each failure is recorded as `user.reauth_fail`.
 

@@ -8,6 +8,7 @@ module Crypto = Keystile_crypto.Crypto
 type reauth = {
   reauth_user : string;
   session_hash : string;
+  csrf : string;
   path : string;
   form : (string * string) list;
   back : string;
@@ -41,6 +42,7 @@ let intent_to_json = function
           ("intent", `String "reauth");
           ("user_id", `String r.reauth_user);
           ("session_hash", `String r.session_hash);
+          ("csrf", `String r.csrf);
           ("path", `String r.path);
           ("back", `String r.back);
           ( "form",
@@ -72,6 +74,7 @@ let intent_of_json j =
         {
           reauth_user = to_string (member "user_id" j);
           session_hash = to_string (member "session_hash" j);
+          csrf = Option.value ~default:"" (to_string_option (member "csrf" j));
           path = to_string (member "path" j);
           back = to_string (member "back" j);
           form = List.map pair (to_list (member "form" j));

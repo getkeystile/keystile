@@ -1070,7 +1070,6 @@ let moving_on req target =
    and ADR 044. *)
 
 let reauth_lifetime = 300.
-let reauth_cookie = "keystile_reauth"
 let now_s (t : t) = Ptime.to_float_s (t.now ())
 let reauth_flows (t : t) = Api.oidc_flows t.store t.dek
 
@@ -1110,6 +1109,104 @@ let reauth_failed req ~status ~back message =
          h1 [] [ txt "%s" m.reauth_title ];
          error_box message;
          p [] [ a [ class_ "btn"; href "%s" back ] [ txt "%s" m.continue ] ];
+       ])
+
+(* The fields of an action that the page shows, so that the user sees what
+   they confirm: never a password, a credential's value or a secret. *)
+let summary_fields =
+  [
+    "name";
+    "email";
+    "instance_role";
+    "role";
+    "agent";
+    "vault";
+    "host";
+    "port";
+    "path_prefix";
+    "auth_type";
+    "bearer_token";
+    "basic_username";
+    "api_key";
+    "api_header";
+    "substitutions";
+    "substitution_headers";
+    "substitution_query_params";
+    "hours";
+    "days";
+  ]
+
+(* The headers of a service are shown by name: a value is a template, which
+   may hold a literal secret. *)
+let header_names v =
+  String.split_on_char '\n' v
+  |> List.filter_map (fun l ->
+      match String.index_opt l ':' with
+      | Some i -> Some (String.trim (String.sub l 0 i))
+      | None -> None)
+  |> List.filter (( <> ) "")
+  |> String.concat ", "
+
+let reauth_summary req (pend : Api.reauth) =
+  let m = msgs req in
+  let shown =
+    List.filter_map
+      (fun (k, v) ->
+        let v =
+          if k = "headers" then header_names v
+          else
+            String.split_on_char '\n' v
+            |> List.map String.trim
+            |> List.filter (( <> ) "")
+            |> String.concat "; "
+        in
+        if String.trim v <> "" && (k = "headers" || List.mem k summary_fields)
+        then Some (k, v)
+        else None)
+      pend.form
+  in
+  box ~cls:"box reauth-action"
+    ~head:[ txt "%s" m.reauth_action ]
+    [
+      box_body
+        [
+          p [] [ mono ("POST " ^ pend.path) ];
+          (if shown = [] then null []
+           else
+             dl []
+               (List.concat_map
+                  (fun (k, v) -> [ dt [] [ mono k ]; dd [] [ txt "%s" v ] ])
+                  shown));
+        ];
+    ]
+
+(* The page that the provider's callback returns. It does not do the action:
+   it shows it, and the user does it with the button, a POST from this page
+   that [from_the_ui] checks, with the UI session's cookie again. The key of
+   the confirmed action is only in this page, never in a cookie, so nothing
+   but the button does it, and the page is not stored. The callback has no
+   UI session, hence [page] with the CSRF token that the action keeps. *)
+let reauth_finish_page (t : t) req key (pend : Api.reauth) =
+  let m = msgs req in
+  let provider = match t.oidc with Some o -> o.name | None -> "OIDC" in
+  respond
+    ~headers:[ ("Cache-Control", "no-store") ]
+    (page req ~width:Narrow m.reauth_title
+       [
+         h1 [] [ txt "%s" m.reauth_title ];
+         p [ class_ "t2" ] [ txt "%s" (m.reauth_finish_lede provider) ];
+         reauth_summary req pend;
+         form
+           [ method_ `POST; action "/reauth/finish"; Hx.boost false ]
+           [
+             input [ type_ "hidden"; name "csrf"; value "%s" pend.csrf ];
+             input [ type_ "hidden"; name "reauth"; value "%s" key ];
+             actions_row
+               [
+                 submit m.reauth_do;
+                 a [ class_ "btn"; href "%s" pend.back ] [ txt "%s" m.cancel ];
+               ];
+           ];
        ])
 
 (* The provider logged the user in again: the user must be the one who sent
@@ -1156,12 +1253,7 @@ let oidc_reauth (t : t) req (o : Api.oidc) (id : Oidc.identity) (p : Api.reauth)
           match r with
           | Error e ->
               reauth_failed req ~status:`Internal_Server_Error ~back:p.back e
-          | Ok key ->
-              let* resp = respond (moving_on req "/reauth/finish") in
-              Dream.set_cookie ~encrypt:false ~http_only:true
-                ~same_site:(Some `Lax) ~secure:(secure t req) ~path:(Some "/")
-                ~max_age:reauth_lifetime resp req reauth_cookie key;
-              Lwt.return resp)
+          | Ok key -> reauth_finish_page t req key p)
       | Some _ -> fail "stale_login" (m.reauth_stale o.name)
       | None ->
           fail "no_auth_time"
@@ -5204,49 +5296,6 @@ let reauth_provider (t : t) (u : Store.user) =
           Some o
       | _ -> None)
 
-(* The fields of an action that the page shows, so that the user sees what
-   they confirm: never a password, a credential's value or a secret. *)
-let summary_fields =
-  [
-    "name";
-    "email";
-    "instance_role";
-    "role";
-    "agent";
-    "vault";
-    "host";
-    "port";
-    "path_prefix";
-    "auth_type";
-    "bearer_token";
-    "basic_username";
-    "api_key";
-    "hours";
-    "days";
-  ]
-
-let reauth_summary req (pend : Api.reauth) =
-  let m = msgs req in
-  let shown =
-    List.filter
-      (fun (k, v) -> String.trim v <> "" && List.mem k summary_fields)
-      pend.form
-  in
-  box ~cls:"box reauth-action"
-    ~head:[ txt "%s" m.reauth_action ]
-    [
-      box_body
-        [
-          p [] [ mono ("POST " ^ pend.path) ];
-          (if shown = [] then null []
-           else
-             dl []
-               (List.concat_map
-                  (fun (k, v) -> [ dt [] [ mono k ]; dd [] [ txt "%s" v ] ])
-                  shown));
-        ];
-    ]
-
 (* Not boosted: the action may send the browser to another site, such as
    the provider for linking an account, which htmx cannot follow. *)
 let reauth_page (t : t) req ?error ?(status = `OK) ~back key (pend : Api.reauth)
@@ -5379,6 +5428,7 @@ let confirm_first (t : t) handler req =
           {
             Api.reauth_user = u.id;
             session_hash = Crypto.hash_token token;
+            csrf = csrf_of_token token;
             path = Dream.target req;
             form =
               List.filter
@@ -5481,53 +5531,6 @@ let post_reauth_oidc (t : t) =
         ~on_error:(fun status e -> error_page req ~status e)
   | Some _, None -> error_page req ~status:`Forbidden m.reauth_no_way
   | _ -> reauth_expired req
-
-(* The page that the provider's callback moves on to, with the UI session's
-   cookie again. It does not do the action: it shows it, and the user does
-   it with a button of the page, a POST that [from_the_ui] checks. So the
-   provider's login cannot do an action that another page started. *)
-let reauth_finish_page (t : t) req key (pend : Api.reauth) =
-  let m = msgs req in
-  let provider = match t.oidc with Some o -> o.name | None -> "OIDC" in
-  render req ~width:Narrow m.reauth_title
-    [
-      page_head
-        ~lede:[ txt "%s" (m.reauth_finish_lede provider) ]
-        m.reauth_title;
-      reauth_summary req pend;
-      post_form req
-        ~attrs:[ Hx.boost false ]
-        "/reauth/finish"
-        [
-          input [ type_ "hidden"; name "reauth"; value "%s" key ];
-          actions_row
-            [
-              submit m.reauth_do;
-              a [ class_ "btn"; href "%s" pend.back ] [ txt "%s" m.cancel ];
-            ];
-        ];
-    ]
-
-let get_reauth_finish (t : t) req =
-  let key =
-    Dream.cookie ~decrypt:false ~secure:(secure t req) req reauth_cookie
-  in
-  let* p =
-    match key with Some k -> take_reauth t req k | None -> Lwt.return None
-  in
-  let* resp =
-    match p with
-    | Some p when p.confirmed -> (
-        (* It waits again, under a key that only this page holds. *)
-        let* r = put_reauth t p in
-        match r with
-        | Ok key -> reauth_finish_page t req key p
-        | Error e -> error_page req ~status:`Internal_Server_Error e)
-    | _ -> reauth_expired req
-  in
-  Dream.drop_cookie ~path:(Some "/") ~secure:(secure t req) resp req
-    reauth_cookie;
-  Lwt.return resp
 
 let post_reauth_finish (t : t) =
   from_the_ui_only t @@ fun req ->
@@ -5691,7 +5694,6 @@ let table =
     (`POST, "/settings/master-password", owners, post_master_password);
     (`POST, "/reauth", users, post_reauth);
     (`POST, "/reauth/oidc", users, post_reauth_oidc);
-    (`GET, "/reauth/finish", users, get_reauth_finish);
     (`POST, "/reauth/finish", users, post_reauth_finish);
   ]
 

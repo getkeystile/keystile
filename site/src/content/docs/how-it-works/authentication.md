@@ -177,11 +177,12 @@ keystile does not fall back to `iat`. Its users confirm with their password
 instead. With `--no-password-login`, restart the server for a while without
 it, and let a user with a password do the action.
 
-The callback cannot do the action, because the UI session's `Strict` cookie
-does not come back from the provider. It sets a `SameSite=Lax` cookie for
-the confirmed action, and moves on to `/reauth/finish`. That page shows
-the action, for the same UI session, and does it once when the user presses
-its button, a POST from the Web UI's own origin.
+The callback does not do the action, and the UI session's `Strict` cookie
+does not come back from the provider anyway. It answers with a page that
+shows the action and a button. The key of the confirmed action is only in
+that page, never in a cookie. The button sends a POST to `/reauth/finish`
+from the Web UI's own origin, with the UI session's cookie again, and the
+action is done once, for the same UI session.
 
 ### Linking an identity
 

@@ -4,6 +4,9 @@
 type reauth = {
   reauth_user : string;
   session_hash : string;  (** The hash of the UI session's token. *)
+  csrf : string;
+      (** The UI session's CSRF token, for the form of the page that the
+          provider's callback returns, which has no session cookie. *)
   path : string;  (** The route of the action, a POST. *)
   form : (string * string) list;  (** Its fields, without the CSRF token. *)
   back : string;  (** The page the form was sent from. *)

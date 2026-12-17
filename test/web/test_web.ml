@@ -3430,7 +3430,6 @@ let expected_ui_routes =
     ("POST", "/settings/master-password", "owner");
     ("POST", "/reauth", "no-access");
     ("POST", "/reauth/oidc", "no-access");
-    ("GET", "/reauth/finish", "no-access");
     ("POST", "/reauth/finish", "no-access");
   ]
 
@@ -3867,8 +3866,8 @@ let role_tests =
                 users)
             routes
         in
-        (* 61 pages by 7 users. *)
-        Alcotest.(check int) "calls" 427 !checked;
+        (* 60 pages by 7 users. *)
+        Alcotest.(check int) "calls" 420 !checked;
         Lwt.return_unit);
     test "the UI shows each role only what it can do" (fun env ->
         let* _, _, member_password =
@@ -7455,8 +7454,8 @@ let confirm ?api_of env (session, csrf) form =
   ui ?api_of ~confirm:false env ~session ~csrf `POST "/reauth" ~form ()
 
 (* The provider's part of a confirmation: the button, the provider, and its
-   callback (with [api_of], such as a later clock), which gives the page that
-   moves on to /reauth/finish. *)
+   callback (with [api_of], such as a later clock), which gives the page with
+   the action and its button. *)
 let at_provider ?auth_time ?(api_of = Fun.id) env api idp ~subject
     (session, csrf) =
   let* _, key = waiting ~api_of:(Fun.const api) env (session, csrf) in
@@ -7488,24 +7487,17 @@ let at_provider ?auth_time ?(api_of = Fun.id) env api idp ~subject
     ~extra:[ ("Cookie", cookie_value flow) ]
     `GET target ()
 
-let finish env api session (p : page) =
-  let cookies =
-    (Ui.cookie_name ^ "=" ^ session)
-    ::
-    (match set_cookie Ui.reauth_cookie p with
-    | Some c -> [ cookie_value c ]
-    | None -> [])
+(* The button of the page that the callback returned, from a page of
+   keystile unless [extra] says otherwise; [key] replaces the page's key. *)
+let do_it ?(extra = []) ?key env api session (shown : page) =
+  let key =
+    match key with
+    | Some k -> k
+    | None -> Option.value (reauth_key shown.text) ~default:""
   in
-  ui ~api_of:(Fun.const api) env
-    ~extra:[ ("Cookie", String.concat "; " cookies) ]
-    `GET "/reauth/finish" ()
-
-(* The button of /reauth/finish, from a page of keystile unless [extra]
-   says otherwise. *)
-let do_it ?(extra = []) env api session (shown : page) =
   ui ~api_of:(Fun.const api) ~confirm:false ~extra env ~session
     ~csrf:(Ui.csrf_of_token session) `POST "/reauth/finish"
-    ~form:[ ("reauth", Option.value (reauth_key shown.text) ~default:"") ]
+    ~form:[ ("reauth", key) ]
     ()
 
 let reauth_tests =
@@ -7698,14 +7690,9 @@ let reauth_tests =
             let* p = oidc_login env api idp ~subject:"owner-sub" in
             let session = Option.get p.cookie in
             let s = (session, Ui.csrf_of_token session) in
-            let* p = at_provider env api idp ~subject:"owner-sub" s in
-            Alcotest.(check int) "back" 200 p.status;
-            check_contains "moves on" p.text "/reauth/finish";
-            let* tokens = my_tokens env in
-            Alcotest.(check int) "not yet" 0 (List.length tokens);
             (* Back from the provider, the page shows the action, and does
                nothing until its button is pressed. *)
-            let* shown = finish env api session p in
+            let* shown = at_provider env api idp ~subject:"owner-sub" s in
             Alcotest.(check int) "shown" 200 shown.status;
             check_contains "the action" shown.text "POST /account/tokens";
             check_contains "its name" shown.text "cli";
@@ -7729,15 +7716,57 @@ let reauth_tests =
             Alcotest.(check int) "one made" 1 (List.length tokens);
             let* again = do_it env api session shown in
             Alcotest.(check int) "not twice" 410 again.status;
-            let* again = finish env api session p in
-            Alcotest.(check int) "the cookie, not twice" 410 again.status;
-            (* The cookie of the confirmation, in another session. *)
-            let* p = at_provider env api idp ~subject:"owner-sub" s in
+            (* The key of the confirmation, in another session. *)
+            let* shown = at_provider env api idp ~subject:"owner-sub" s in
             let* other = log_in env in
-            let* p = finish env api (fst other) p in
+            let* p = do_it env api (fst other) shown in
             Alcotest.(check int) "another session" 410 p.status;
             let+ tokens = my_tokens env in
             Alcotest.(check int) "still one" 1 (List.length tokens)));
+    test "the key of a confirmed action is only in the page" (fun env ->
+        with_idp env (fun idp api ->
+            let* _ = link env idp "owner-sub" in
+            let* p = oidc_login env api idp ~subject:"owner-sub" in
+            let session = Option.get p.cookie in
+            let s = (session, Ui.csrf_of_token session) in
+            let+ shown = at_provider env api idp ~subject:"owner-sub" s in
+            Alcotest.(check int) "shown" 200 shown.status;
+            let key = reauth_key shown.text in
+            Alcotest.(check bool) "the key in the page" true (key <> None);
+            Alcotest.(check (option string))
+              "no cookie of the confirmation" None
+              (set_cookie "keystile_reauth" shown);
+            List.iter
+              (fun c ->
+                Alcotest.(check bool)
+                  "no cookie holds the key" false
+                  (contains c (Option.get key)))
+              shown.set_cookies;
+            check_contains "the page's CSRF token" shown.text
+              (Printf.sprintf {|name="csrf" value="%s"|} (snd s));
+            Alcotest.(check (option string)) "not moving on" None shown.location));
+    test "without its key, /reauth/finish does nothing" (fun env ->
+        with_idp env (fun idp api ->
+            let* _ = link env idp "owner-sub" in
+            let* p = oidc_login env api idp ~subject:"owner-sub" in
+            let session = Option.get p.cookie in
+            let s = (session, Ui.csrf_of_token session) in
+            let* shown = at_provider env api idp ~subject:"owner-sub" s in
+            let* p = do_it ~key:"" env api session shown in
+            Alcotest.(check int) "no key" 410 p.status;
+            let* p = do_it ~key:"not-a-key" env api session shown in
+            Alcotest.(check int) "another key" 410 p.status;
+            let* p =
+              ui ~api_of:(Fun.const api) ~confirm:false env ~session
+                ~csrf:(snd s) `GET "/reauth/finish" ()
+            in
+            Alcotest.(check int) "no GET" 404 p.status;
+            let* tokens = my_tokens env in
+            Alcotest.(check int) "none made" 0 (List.length tokens);
+            let* p = do_it env api session shown in
+            Alcotest.(check int) "its key" 200 p.status;
+            let+ tokens = my_tokens env in
+            Alcotest.(check int) "one made" 1 (List.length tokens)));
     test "only pages of keystile send sensitive actions and confirmations"
       (fun env ->
         let* s = log_in env in
@@ -7838,7 +7867,41 @@ let reauth_tests =
         Alcotest.(check bool)
           "no password" false
           (contains p.text "a secret password 1");
-        Lwt.return_unit);
+        (* A service: its substitutions, and its headers by name only, since
+           a header's template may hold a literal value. *)
+        let* v =
+          Lwt.map Result.get_ok
+            (Store.create_vault env.store ~name:"main" ~policy:Deny)
+        in
+        let* owner = owner_id env in
+        let* _ =
+          Store.set_member env.store ~vault_id:v.id ~user_id:owner
+            ~role:Role.Admin ~created_by:None
+        in
+        let+ p =
+          ui ~confirm:false env ~session ~csrf `POST "/vaults/main/services"
+            ~form:
+              [
+                ("name", "shown service");
+                ("host", "api.example.com");
+                ("auth_type", "headers");
+                ("headers", "X-Team: literal-header-value-1\nX-Key: {{k1}}");
+                ("api_header", "X-Api-Key");
+                ("substitutions", "k2 PLACEHOLDER_K2 header,query");
+                ("substitution_headers", "X-Sub");
+              ]
+            ()
+        in
+        Alcotest.(check int) "asks for the service" 200 p.status;
+        check_contains "the route" p.text "POST /vaults/main/services";
+        check_contains "the header names" p.text "X-Team, X-Key";
+        check_contains "the API key's header" p.text "X-Api-Key";
+        check_contains "the substitution" p.text
+          "k2 PLACEHOLDER_K2 header,query";
+        check_contains "the substitution's header" p.text "X-Sub";
+        Alcotest.(check bool)
+          "no header value" false
+          (contains p.text "literal-header-value-1"));
     test "linking an account after the password goes to the provider, with htmx"
       (fun env ->
         with_idp env (fun _ api ->
@@ -7919,7 +7982,7 @@ let reauth_tests =
               check_contains what p.text says;
               Alcotest.(check (option string))
                 (what ^ ": no cookie") None
-                (set_cookie Ui.reauth_cookie p);
+                (set_cookie "keystile_reauth" p);
               let* () = check_record what env ("user.reauth_fail", reason) in
               let+ tokens = my_tokens env in
               Alcotest.(check int) (what ^ ": none made") 0 (List.length tokens)
