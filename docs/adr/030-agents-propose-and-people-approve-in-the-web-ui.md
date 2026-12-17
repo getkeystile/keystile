@@ -16,7 +16,7 @@ credentials to create, never a value. A member of the vault approves it in
 the Web UI, entering the values there; the Web API only lists and reads
 proposals, and there are no approval tokens. A proposal waits 24 hours, at
 most 5 per agent and 20 per vault, and expires when the agent loses access.
-Services that use an OAuth credential cannot be proposed, nor can
+Services that use an OAuth credential cannot be proposed (a slot may describe one since [ADR 046](046-let-a-proposal-describe-an-oauth-credential.md)), nor can
 `enabled` or substitutions, which a person sets. Proposals are on
 by default; a vault managed with Terraform turns them off.
 

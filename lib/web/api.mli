@@ -153,6 +153,74 @@ val connect_finish :
     verifier, and stores the credential, with its authorization URL. Gives the
     vault's name when the connection was found, and the credential's key. *)
 
+val approval_finish_lifetime : int
+(** 5 minutes: how long the page after the provider waits for its button. *)
+
+type approval_flow = {
+  af_user_id : string;
+  af_session_hash : string;  (** Of the UI session that approved. *)
+  af_csrf : string;  (** That session's, for the page after the provider. *)
+  af_vault_id : string;
+  af_vault_name : string;
+  af_proposal_id : string;
+  af_version : string;  (** Of the approval page. *)
+  af_values : (string * string) list;
+      (** The values of the other slots, sealed as credential values. *)
+  af_key : string;  (** The OAuth slot's. *)
+  af_client : Keystile_oauth.Oauth.client;
+  af_authorize_url : string;
+  af_state : string;
+  af_verifier : string;
+  af_code : string option;  (** Once the provider gave it. *)
+}
+(** Approving a proposal with an OAuth slot, while the browser is at the
+    provider. *)
+
+val approval_connect_start :
+  t ->
+  user_id:string ->
+  session_hash:string ->
+  csrf:string ->
+  vault:Keystile_store.Store.vault ->
+  proposal_id:string ->
+  version:string ->
+  values:(string * string) list ->
+  key:string ->
+  Keystile_store.Store.slot_oauth ->
+  client_secret:string option ->
+  (Uri.t, [ `Invalid of string | `Store of Keystile_store.Store.error ]) result
+  Lwt.t
+(** Checks the slot's client with [client_secret], and keeps the approval in the
+    database, sealed with the data key under the hash of the provider's state,
+    for {!connect_lifetime}. Gives the URL of the provider. No cookie holds
+    anything of it. *)
+
+type approval_back = { back_vault : string; back_proposal : string }
+
+val approval_connect_callback :
+  t ->
+  (string * string) list ->
+  (approval_back option * (string * approval_flow, connect_error) result) option
+  Lwt.t
+(** [None] when no approval waits for the state of the callback's query: the
+    callback is then a connection from the credentials page. Else takes the
+    approval, once, and keeps it with the provider's code under a new key, for
+    {!approval_finish_lifetime}: gives that key, for the page only. *)
+
+val approval_connect_finish :
+  t ->
+  user:Keystile_store.Store.user ->
+  session_hash:string ->
+  vault:Keystile_store.Store.vault ->
+  proposal_id:string ->
+  string ->
+  (Keystile_store.Store.approval, connect_error) result Lwt.t
+(** Takes the approval of the key, once; it must be for this user, this UI
+    session, this vault and this proposal ([`No_flow] otherwise). Exchanges the
+    code, and approves the proposal with the OAuth credential in one transaction
+    ({!Keystile_store.Store.approve_proposal}): nothing is written when the
+    exchange fails or the proposal changed. *)
+
 val handler : t -> Dream.handler
 (** The routes of the API, [/healthz] included. *)
 

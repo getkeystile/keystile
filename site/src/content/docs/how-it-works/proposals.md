@@ -32,7 +32,8 @@ The body has:
 
 - `services`: service bodies, as for the Web API.
 - `credentials`: slots for the credentials that the services need, each
-  with `key`, `description`, `obtain_url` and `obtain_instructions`.
+  with `key`, `description`, `obtain_url` and `obtain_instructions`. A slot
+  may also give `oauth`, for an [OAuth credential](#oauth-slots).
 - `message`: a note for the person who reviews it.
 
 A slot takes no value, and one with a value is refused with 422. The person
@@ -45,11 +46,49 @@ keystile checks each service like any other, and also refuses:
   the vault (409). Approving would fail on it anyway.
 - a credential key that neither exists in the vault nor has a slot.
 
-Services and slots that use an OAuth credential are refused.
+A service that uses an OAuth credential of the vault, and a slot with the
+key of one, are refused. A service may use the OAuth slot of its own
+proposal.
 
 From these errors, an agent can learn the vault's key names and which keys
 are OAuth, never a value. Key names are not secret. A proposal that sends an
 existing key to a new place is what the approval page warns about.
+
+## OAuth slots
+
+A slot with `oauth` describes an OAuth credential that the person who
+approves [connects](/keystile/how-it-works/oauth-credentials/#connecting-a-credential)
+at its provider. It gives the client, never a secret or a token:
+
+```json
+{"key": "GITHUB_TOKEN",
+ "description": "Your GitHub user token, through the team's GitHub App",
+ "oauth": {
+   "authorize_url": "https://github.com/login/oauth/authorize",
+   "token_url": "https://github.com/login/oauth/access_token",
+   "client_id": "<client ID>",
+   "token_auth": "post",
+   "scopes": []
+ }}
+```
+
+Both URLs are HTTPS, with a host in ASCII. `token_auth` is `none` (the
+default), `basic` or `post`. A proposal has at most one OAuth slot. A
+`client_secret`, `refresh_token` or `access_token` in it is refused with 422.
+An OAuth slot may take the key of a static credential of the vault: approving
+replaces it, and the page says so.
+
+keystile keeps the credential only if the provider gives a refresh token.
+Put the provider's parameters for that in the authorization URL. For Google,
+add `access_type=offline&prompt=consent`: Google gives a refresh token only
+when the user consents again.
+
+The token URL gets the code, the client secret and, at every refresh, the
+refresh token. So the approval page treats both URLs as it treats a
+service's host, and asks for a checked box when no OAuth credential of the
+vault uses that token URL yet, or was connected through that authorization
+URL. For the reasons, see
+[ADR 046](https://github.com/getkeystile/keystile/blob/main/docs/adr/046-let-a-proposal-describe-an-oauth-credential.md).
 
 ## Limits
 
@@ -76,7 +115,10 @@ vault's **Proposals** tab. The page shows:
 - what the agent wrote (the message, descriptions, where to get a key) in a
   frame of its own, as text, never as a link.
 
-The person enters the value of each slot. A service needs its box checked
+The person enters the value of each slot. For an OAuth slot, the page shows
+the hosts of both URLs, the client, and the redirect URL to register at the
+provider, and the person enters the client secret when `token_auth` needs
+one. A service needs its box checked
 before it can be approved when the service:
 
 - sends an existing credential to a host, port or path that no service with
@@ -87,6 +129,9 @@ before it can be approved when the service:
 - has no credential, in a `deny` vault.
 - changes how a service sends an existing credential: the auth type, a
   header name, the prefix or a template.
+
+An OAuth slot needs its box checked when no OAuth credential of the vault
+uses its token URL, or was connected through its authorization URL.
 
 The form carries a hash of the proposal's status, the vault's policy, and
 the times of its services and credentials. On approval, one transaction:
@@ -99,6 +144,29 @@ the times of its services and credentials. On approval, one transaction:
 5. marks the proposal approved.
 
 Every record of changes that it writes carries the `proposal_id`.
+
+### Approving with an OAuth slot
+
+Approving needs `--public-url`, as connecting does.
+
+1. The person presses **Connect and approve**, and
+   [confirms it is them](/keystile/how-it-works/web-ui/#confirming-it-is-you).
+2. keystile keeps the approval for 10 minutes, encrypted with the data key
+   and found by the provider's state, and sends the browser to the
+   authorization URL. No cookie is set.
+3. The provider sends the browser back. keystile takes the approval, once,
+   and keeps the code under a new key for 5 minutes. The page that it shows
+   holds that key, and asks nothing again.
+4. Its button, from the same user and UI session, reads the proposal again.
+   If it changed, the code is not exchanged, so the person can try again at
+   the provider. Otherwise keystile exchanges the code and runs the
+   transaction above, with the OAuth credential.
+
+Nothing is saved when the person stops at the provider, the exchange fails,
+the button comes from another session or too late, or the vault changed
+meanwhile. The proposal stays pending, and is approved again from its page.
+A provider that gives no refresh token needs another authorization URL:
+reject the proposal, and the agent proposes it again.
 
 ## Rejecting
 

@@ -462,6 +462,21 @@ type t = {
   pending_count : int -> string;
   take_proposals : string;
   take_proposals_hint : string;
+  slot_oauth_lede : string;
+  warn_new_token_url : string -> string;
+  warn_new_authorize_url : string -> string;
+  slot_oauth_replaces : string;
+  approval_no_refresh_token : string;
+  connect_or_approval_gone : string;
+  confirm_token_url : string;
+  connect_and_approve : string;
+  approve_needs_public_url : string;
+  approval_finish_title : string;
+  approval_finish_lede : string -> string;
+  back_to_proposal : string;
+  approval_no_flow : string;
+  approval_not_saved : string;
+  proposal_changed_at_provider : string;
 }
 
 let en =
@@ -1036,6 +1051,52 @@ let en =
     take_proposals_hint =
       "Turn it off in a vault that Terraform manages: an approved proposal \
        changes services outside its state.";
+    slot_oauth_lede =
+      "An OAuth credential: approving sends you to the provider to connect it. \
+       The agent gave the URLs and the client; check their hosts. Enter only \
+       the client secret, if the client has one.";
+    warn_new_token_url =
+      Printf.sprintf
+        "No OAuth credential of this vault uses the token URL %s yet. keystile \
+         sends the code, the client secret and the refresh token there, now \
+         and at every refresh.";
+    warn_new_authorize_url =
+      Printf.sprintf
+        "No OAuth credential of this vault was connected through the \
+         authorization URL at %s yet. You will log in there, and the account \
+         you log in with is the one the credential acts as.";
+    slot_oauth_replaces =
+      "A static credential with this key exists. The connected OAuth \
+       credential replaces it, and the services that use the key send the new \
+       token.";
+    approval_no_refresh_token =
+      "The provider gave no refresh token, so the credential could not be \
+       kept. Nothing was saved. Reject the proposal, and ask the agent to \
+       propose it again with an authorization URL that asks for offline access \
+       (for Google, access_type=offline and prompt=consent).";
+    connect_or_approval_gone =
+      "This connection or approval expired, or was already used. Nothing was \
+       saved this time. To approve a proposal, open it again from the vault's \
+       Proposals tab; to connect a credential, start again from the \
+       credentials page.";
+    confirm_token_url = "I have checked the hosts of both URLs.";
+    connect_and_approve = "Connect and approve";
+    approve_needs_public_url =
+      "Connecting needs the server's --public-url: this proposal cannot be \
+       approved until it is set.";
+    approval_finish_title = "Finish approving";
+    approval_finish_lede =
+      Printf.sprintf
+        "The provider gave access for %s. Nothing is saved yet: approve to \
+         save the credential and the services of the proposal.";
+    back_to_proposal = "Back to the proposal";
+    approval_no_flow =
+      "This approval expired, was used, or was started in another session. \
+       Approve the proposal again.";
+    approval_not_saved = "The proposal was not approved, and nothing was saved.";
+    proposal_changed_at_provider =
+      "The vault or the proposal changed while you were at the provider. \
+       Nothing was saved: read it again before approving.";
   }
 
 (* vault, service, credential and agent stay in English, as in the CLI, the
@@ -1518,6 +1579,41 @@ let ja =
     take_proposals_hint =
       "Terraform で管理する vault では切ってください。承認した申請は Terraform の state の外で service \
        を変えます。";
+    slot_oauth_lede =
+      "OAuth の credential です。承認すると provider の画面へ移り、つなぎます。URL と client は agent \
+       が書いたものなので、ホストを確かめてください。入れるのは client secret（client にあれば）だけです。";
+    warn_new_token_url =
+      Printf.sprintf
+        "この vault の OAuth の credential は、まだ token URL %s を使っていません。keystile \
+         はここへ認可 code、client secret、refresh token を送ります（今と、更新のたび）。";
+    warn_new_authorize_url =
+      Printf.sprintf
+        "この vault の OAuth の credential は、まだ %s の authorization URL \
+         でつないだことがありません。そこでログインし、ログインしたアカウントとして credential が動きます。";
+    slot_oauth_replaces =
+      "このキーの static の credential があります。つないだ OAuth の credential で置き換え、このキーを使う \
+       service は新しい token を送ります。";
+    approval_no_refresh_token =
+      "provider が refresh token を返さなかったので、credential \
+       を保てません。何も保存していません。申請を却下し、offline のアクセスを求める authorization URL（Google なら \
+       access_type=offline と prompt=consent）で出し直すよう agent に頼んでください。";
+    connect_or_approval_gone =
+      "このつなぎ方か承認は期限が切れたか、もう使われました。今回は何も保存していません。申請を承認するなら vault \
+       の申請タブから開き直し、credential をつなぐなら credential の頁から始め直してください。";
+    confirm_token_url = "2 つの URL のホストを確かめました。";
+    connect_and_approve = "つないで承認する";
+    approve_needs_public_url =
+      "つなぐにはサーバーの --public-url が要ります。設定するまで、この申請は承認できません。";
+    approval_finish_title = "承認を仕上げる";
+    approval_finish_lede =
+      Printf.sprintf
+        "provider が %s のアクセスを許しました。まだ何も保存していません。承認すると、申請の credential と service \
+         を保存します。";
+    back_to_proposal = "申請に戻る";
+    approval_no_flow = "この承認は期限が切れたか、使われたか、別のセッションで始まりました。もう一度承認してください。";
+    approval_not_saved = "申請は承認されず、何も保存していません。";
+    proposal_changed_at_provider =
+      "provider の画面にいる間に vault か申請が変わりました。何も保存していません。もう一度読んでから承認してください。";
   }
 
 let messages = function En -> en | Ja -> ja

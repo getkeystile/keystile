@@ -50,7 +50,12 @@ show only a network error (`CONNECT tunnel failed, response 403`,
    instead, with your session token (the user part of `HTTPS_PROXY`) as a
    bearer token: `{"services": [<service>], "credentials": [{"key": "NAME",
    "description": "..."}], "message": "why"}`. Never put a credential's value
-   in a proposal; the person who approves enters it. Then
+   in a proposal; the person who approves enters it. For an OAuth credential,
+   a slot may add `"oauth": {"authorize_url", "token_url", "client_id",
+   "token_auth", "scopes"}` from the provider's documents, never a secret;
+   the person connects it when approving. keystile needs a refresh token:
+   for Google, add `access_type=offline&prompt=consent` to the
+   authorization URL. Then
    tell the user, and wait: check `GET /api/v1/session/proposals/{id}`, and once it is `approved`, the
    service works as it is. These calls go to `KEYSTILE_ENDPOINT` directly,
    not through the proxy (its host is in `NO_PROXY`). If it is `https://`,
