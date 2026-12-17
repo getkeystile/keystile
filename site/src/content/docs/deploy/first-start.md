@@ -136,7 +136,7 @@ keystile doctor
 ```
 ok    data_dir         /home/you/.local/share/keystile is private to its owner
 ok    database         schema version 13
-skip  master_password  not given; give it as to keystile server to check it
+skip  master_password  not given; give it with --master-password-file, --password-stdin or KEYSTILE_MASTER_PASSWORD to check it
 ok    ca               the CA is valid for 3650 more days
 ok    listen           the Web API can listen on 127.0.0.1:14321
 ok    proxy-listen     the proxy can listen on 127.0.0.1:14322
