@@ -53,6 +53,44 @@ let failure_t =
       | `Unavailable s -> Fmt.pf ppf "Unavailable %S" s)
     ( = )
 
+(* What is logged when TLS with an endpoint that has this certificate
+   fails. *)
+let tls_failure_log chain =
+  let logged = ref [] in
+  let before = Logs.reporter () in
+  Logs.set_reporter
+    {
+      Logs.report =
+        (fun _ _ ~over k msgf ->
+          msgf (fun ?header:_ ?tags:_ fmt ->
+              Format.kasprintf
+                (fun s ->
+                  logged := s :: !logged;
+                  over ();
+                  k ())
+                fmt));
+    };
+  let p = Tls_peers.serve chain in
+  let* e = Fake.start ~tls:p.tls ~refresh_token:"refresh-0" () in
+  let authenticator =
+    X509.Authenticator.chain_of_trust
+      ~time:(fun () -> Some (Ptime_clock.now ()))
+      [ p.trusted ]
+  in
+  let+ r =
+    Lwt.finalize
+      (fun () ->
+        Oauth.refresh
+          (Oauth.http ~authenticator ~allow_address:(fun _ -> true) ())
+          (client ~token_auth:`Post ~client_secret:"the-client-secret" e)
+          ~refresh_token:"refresh-0")
+      (fun () ->
+        Logs.set_reporter before;
+        Lwt.return_unit)
+  in
+  Alcotest.check failure_t "failed" (`Unavailable "request_failed") (failure r);
+  !logged
+
 let form (e : Fake.t) =
   match e.requests with
   | (_, form) :: _ -> form
@@ -228,40 +266,9 @@ let failing =
           (failure r);
         Alcotest.(check int) "no request" 0 (List.length e.requests));
     test "why TLS failed is logged" (fun () ->
-        let logged = ref [] in
-        let before = Logs.reporter () in
-        Logs.set_reporter
-          {
-            Logs.report =
-              (fun _ _ ~over k msgf ->
-                msgf (fun ?header:_ ?tags:_ fmt ->
-                    Format.kasprintf
-                      (fun s ->
-                        logged := s :: !logged;
-                        over ();
-                        k ())
-                      fmt));
-          };
-        let p = Tls_peers.(serve (chain ~leaf:(`Rsa 1024) "localhost")) in
-        let* e = Fake.start ~tls:p.tls ~refresh_token:"refresh-0" () in
-        let authenticator =
-          X509.Authenticator.chain_of_trust
-            ~time:(fun () -> Some (Ptime_clock.now ()))
-            [ p.trusted ]
+        let+ logged =
+          tls_failure_log Tls_peers.(chain ~leaf:(`Rsa 1024) "localhost")
         in
-        let+ r =
-          Lwt.finalize
-            (fun () ->
-              Oauth.refresh
-                (Oauth.http ~authenticator ~allow_address:(fun _ -> true) ())
-                (client ~token_auth:`Post ~client_secret:"the-client-secret" e)
-                ~refresh_token:"refresh-0")
-            (fun () ->
-              Logs.set_reporter before;
-              Lwt.return_unit)
-        in
-        Alcotest.check failure_t "failed" (`Unavailable "request_failed")
-          (failure r);
         Alcotest.(check (list string))
           "logged"
           [
@@ -269,7 +276,22 @@ let failing =
              failure: the RSA key of the certificate \"/CN=localhost\" is 1024 \
              bits, and keystile needs 2048 at least";
           ]
-          !logged);
+          logged);
+    test "a certificate for another host cannot forge lines of the log"
+      (fun () ->
+        let+ logged =
+          tls_failure_log Tls_peers.(chain ~subject:forged_subject "other.test")
+        in
+        Alcotest.(check int) "one entry" 1 (List.length logged);
+        List.iter Tls_peers.check_one_line logged);
+    test "a certificate with a short key cannot either" (fun () ->
+        let+ logged =
+          tls_failure_log
+            Tls_peers.(
+              chain ~leaf:(`Rsa 1024) ~subject:forged_subject "localhost")
+        in
+        Alcotest.(check int) "one entry" 1 (List.length logged);
+        List.iter Tls_peers.check_one_line logged);
     test "plain HTTP is not sent" (fun () ->
         let* e = endpoint () in
         let c = client e in

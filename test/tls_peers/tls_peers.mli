@@ -10,10 +10,24 @@ type chain = {
   leaf_key : X509.Private_key.t;
 }
 
-val chain : ?root:key -> ?intermediate:key -> ?leaf:key -> string -> chain
+val chain :
+  ?root:key ->
+  ?intermediate:key ->
+  ?leaf:key ->
+  ?subject:string ->
+  string ->
+  chain
 (** A chain like a public CA's: a root, an intermediate CA that it signs, and a
     certificate for this host from the intermediate. The keys are P-256 by
-    default. *)
+    default, and the certificate's common name ([subject]) is the host. *)
+
+val forged_subject : string
+(** A common name with line breaks and escape sequences, to forge lines of a
+    log, and with Japanese text. *)
+
+val check_one_line : string -> unit
+(** Fails when an error about {!forged_subject} has a control character, or does
+    not keep the Japanese text as it is. *)
 
 type peer = { tls : Tls.Config.server; trusted : X509.Certificate.t }
 

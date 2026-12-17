@@ -43,4 +43,6 @@ val handshake :
 (** [Tls_lwt.Unix.client_of_fd], which fails with {!Closed} too. *)
 
 val failure : exn -> string option
-(** Why the handshake failed: [Tls_lwt]'s exceptions and {!Closed}. *)
+(** Why the handshake failed: [Tls_lwt]'s exceptions and {!Closed}. It is one
+    line: control characters, which a certificate may hold, are written as
+    [%XX]. *)

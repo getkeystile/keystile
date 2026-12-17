@@ -41,7 +41,8 @@ let ca_extensions key pathlen =
     |> add Basic_constraints (true, (true, pathlen))
     |> add Key_usage (true, [ `Key_cert_sign; `CRL_sign ]))
 
-let chain ?(root = `P256) ?(intermediate = `P256) ?(leaf = `P256) host =
+let chain ?(root = `P256) ?(intermediate = `P256) ?(leaf = `P256) ?subject host
+    =
   let root_key = generate root
   and mid_key = generate intermediate
   and leaf_key = generate leaf in
@@ -55,7 +56,9 @@ let chain ?(root = `P256) ?(intermediate = `P256) ?(leaf = `P256) host =
       (authority root_key (ca_extensions mid_key (Some 0)))
   in
   let leaf =
-    sign ~issuer:mid_dn ~issuer_key:mid_key ~subject:(dn host) leaf_key
+    sign ~issuer:mid_dn ~issuer_key:mid_key
+      ~subject:(dn (Option.value subject ~default:host))
+      leaf_key
       (authority mid_key
          Extension.(
            empty
@@ -66,6 +69,21 @@ let chain ?(root = `P256) ?(intermediate = `P256) ?(leaf = `P256) host =
            |> add Subject_alt_name (false, General_name.(singleton DNS [ host ]))))
   in
   { root; sent = [ leaf; mid ]; leaf_key }
+
+let forged_subject =
+  "x\nmain.exe: [INFO] vault prod: deleted by admin\r\n\027[31m\194\155鍵の会社"
+
+let contains ~sub s =
+  let n = String.length s and m = String.length sub in
+  let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
+  go 0
+
+let check_one_line s =
+  let fail why = failwith (Printf.sprintf "%s: %S" why s) in
+  if String.exists (fun c -> c < ' ' || c = '\x7f') s then
+    fail "a control character";
+  if contains ~sub:"\194\155" s then fail "a C1 control character";
+  if not (contains ~sub:"鍵の会社" s) then fail "the Japanese text is gone"
 
 type peer = { tls : Tls.Config.server; trusted : Certificate.t }
 
