@@ -49,8 +49,8 @@ jobs:
 
       - run: nix develop .#go -c go vet ./...
 
-      # The coverage goes to the job's summary only, not to Coveralls: see
-      # ADR 038.
+      # The coverage of the unit tests goes to the job's summary; the
+      # acceptance job sends that of all the tests to Coveralls.
       - name: Test, with coverage
         run: |
           nix develop .#go -c go test -coverprofile="$RUNNER_TEMP/cover.out" ./...
@@ -133,4 +133,41 @@ jobs:
           TF_ACC_PROVIDER_HOST: registry.opentofu.org
         run: |
           export TF_ACC_TERRAFORM_PATH=$(nix develop ..#tfacc -c sh -c 'command -v tofu')
-          nix develop ..#tfacc -c go test ./internal/provider -run TestAcc -count=1 -v
+          nix develop ..#tfacc -c go test ./internal/provider -run TestAcc -count=1 -v \
+            -coverpkg=./... -coverprofile="$RUNNER_TEMP/cover-acc.out"
+
+      # The unit tests again, so that one profile holds the coverage of all
+      # the tests; -coverpkg counts the code that a package's tests reach in
+      # the other packages too.
+      - name: Unit tests, with coverage
+        working-directory: terraform-provider-keystile
+        run: |
+          nix develop ..#tfacc -c go test -coverpkg=./... -coverprofile="$RUNNER_TEMP/cover-unit.out" ./...
+
+      # The reporter adds up the counts of a line that appears twice in a file,
+      # so the second profile goes in without its "mode:" line.
+      - name: Join the coverage profiles
+        run: |
+          {
+            cat "$RUNNER_TEMP/cover-unit.out"
+            tail -n +2 "$RUNNER_TEMP/cover-acc.out"
+          } > "$RUNNER_TEMP/cover.out"
+          {
+            echo 'Unit and acceptance tests:'
+            echo '```'
+            (cd terraform-provider-keystile && nix develop ..#tfacc -c go tool cover -func="$RUNNER_TEMP/cover.out" | tail -n 1)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # One job of a parallel build that ci.yml closes: see ADR 041. The
+      # reporter strips the module path's first three parts,
+      # github.com/getkeystile/keystile, so the paths start at the
+      # repository's root.
+      - name: Send the coverage to Coveralls
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          file: ${{ runner.temp }}/cover.out
+          format: golang
+          flag-name: go
+          parallel: true
+          coverage-reporter-version: v0.6.22

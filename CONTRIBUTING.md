@@ -50,7 +50,9 @@ dune fmt
 
 To measure the coverage of the tests with bisect_ppx
 ([ADR 038](docs/adr/038-measure-coverage-with-bisect-ppx-and-coveralls.md)),
-run these in the development shell. CI reports the coverage to Coveralls:
+run these in the development shell. CI reports it to Coveralls, with the
+provider's Go coverage of the unit and acceptance tests
+([ADR 041](docs/adr/041-send-the-go-coverage-to-coveralls-with-carryforward.md)):
 
 ```sh
 rm -rf _coverage && mkdir -p _coverage/data && export BISECT_FILE=$PWD/_coverage/data/bisect
@@ -69,6 +71,14 @@ nix develop .#go -c gofmt -l .
 nix develop .#go -c go mod tidy -diff
 nix develop .#go -c go vet ./...
 nix develop .#go -c go test ./...
+```
+
+`go test` runs the seeds of the fuzz tests (`Fuzz*` in `fuzz_test.go`). To
+fuzz one of them for a while, name it; an input that fails is written to
+`testdata/fuzz/` of its package, to keep as a regression test with the fix:
+
+```sh
+nix develop .#go -c go test -run='^$' -fuzz=FuzzServiceState -fuzztime=3m ./internal/provider
 ```
 
 Its acceptance tests run against a keystile server given by
