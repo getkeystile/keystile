@@ -3,9 +3,9 @@ title: Authentication and permissions
 ---
 
 People log in as users, and each user has roles that say what they can do.
-Agents are not users: they reach keystile only with a session token, or a
-run token under `keystile run`. This page explains both, and what revokes
-them.
+Agents are not users: they reach keystile only with a session token, a
+run token under `keystile run`, or an agent token. This page explains them,
+and what revokes them.
 
 ## Users and roles
 
@@ -17,7 +17,7 @@ The role on the instance:
 
 | Role | Can |
 |---|---|
-| `owner` | Manage users, their roles and their link URLs. Change the settings and the master password. See every vault's name and members, delete any vault, and add anyone to a vault, themselves included. Manage every agent. |
+| `owner` | Manage users, their roles and their link URLs. Change the settings and the master password. See every vault's name and members, delete any vault, and add anyone to a vault, themselves included. Manage every agent, and its [agent tokens](#agent-tokens). |
 | `member` | Create vaults and agents. Manage some agents (below). |
 | `no-access` | Change their own password, API tokens and linked accounts. |
 
@@ -69,6 +69,7 @@ own agent on its own vault (see [Run tokens](#run-tokens)).
 | User with the CLI or Terraform | `Authorization: Bearer ks_api_...` | Web API |
 | `keystile run` | `Authorization: Bearer ks_run_...` | `POST /api/v1/sessions` for its agent and vault, and `DELETE /api/v1/sessions/{id}` for the sessions it created. 403 everywhere else. |
 | Agent | `Proxy-Authorization` with a session token | Proxy, and `GET /api/v1/session` |
+| Agent that runs as a service | `Proxy-Authorization` with an agent token and a vault | Proxy only |
 
 The UI session's cookie is `HttpOnly` and `SameSite=Strict`, and `Secure`
 with `--secure-cookies`, for a TLS reverse proxy. A UI session ends after 12 hours without
@@ -300,6 +301,42 @@ starts them, such as a coding agent on a laptop. An agent under another OS
 user gets only a run token, or only the output of
 `keystile run --print-env`, never that person's API token. See
 [Keep agents apart from the server](/keystile/deploy/keep-agents-apart/).
+
+## Agent tokens
+
+An agent that serves many people, such as a chat bot, keeps one vault per
+person. It cannot create a session for each vault, and a relay that sends a
+fixed `Proxy-Authorization` header cannot renew one every 7 days. An agent
+token (`ks_agent_...`) is for such an agent. It belongs to the agent, not to
+a vault, and works on every vault that the agent has access to. The vault
+part of the proxy URL picks the vault for each request:
+`http://<agent token>:<vault>@127.0.0.1:14322`. Each person gives the agent
+access to their own vault, as for sessions.
+
+Only an owner creates, sees and revokes agent tokens: on the agent's page of
+the Web UI, or with `/api/v1/agents/{agent}/tokens`. Creating one in the Web
+UI asks for the password again. A token is shown once, and has no expiry
+unless one is given. To rotate it, create a new one, put it in place, and
+revoke the old one: an agent may hold several.
+
+The proxy checks the token, and the agent's access to the vault, on every
+request, in one query. A token without a vault, an unknown vault, a vault
+that the agent has no access to and a token that is not valid all get the
+same 407, so the answer does not tell whether a vault exists. An agent token
+stops working:
+
+- on a vault, as soon as the agent loses its access there. It works there
+  again if the access is given back, since it belongs to the agent;
+- when it is revoked, or expires, or the agent is deleted;
+- when the owner who created it is deleted or is no longer an owner. A
+  shared agent then stops at once, so create its token as an owner that
+  stays.
+
+It is for the proxy only. The Web API does not take it, so an agent with
+only an agent token cannot propose services. The
+[request log](/keystile/how-it-works/request-log/) names the agent token of
+each row in place of a session. See
+[ADR 047](https://github.com/getkeystile/keystile/blob/main/docs/adr/047-agent-tokens-for-agents-that-run-as-services.md).
 
 ## What revokes a session
 

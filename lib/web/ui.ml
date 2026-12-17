@@ -3128,9 +3128,11 @@ let log_rows (m : I18n.t) (logs : Store.log_entry list) =
                 span
                   [ class_ "sub" ]
                   ([ txt "%s" l.agent_name ]
-                  @ (match l.session_label with
-                    | Some s -> [ sep; span [ class_ "mono" ] [ txt "%s" s ] ]
-                    | None -> [])
+                  @ (match (l.session_label, l.agent_token_name) with
+                    | Some s, _ ->
+                        [ sep; span [ class_ "mono" ] [ txt "%s" s ] ]
+                    | None, Some n -> [ sep; txt "%s" (m.via_agent_token n) ]
+                    | None, None -> [])
                   @
                   match l.service_name with
                   | Some s -> [ sep; txt "%s" s ]
@@ -4200,11 +4202,17 @@ let may_revoke roles (me : Store.user) ~vault_id ~created_by =
   | Some _ -> true
   | None -> false
 
-let agent_page (t : t) ?error ?session_error ?run_token_error req
-    (a : Store.agent) =
+let agent_page (t : t) ?error ?session_error ?run_token_error ?agent_token_error
+    req (a : Store.agent) =
   let m = msgs req in
   let me = current_user req in
   ok req (my_roles t req) @@ fun roles ->
+  (* Agent tokens are the owners' alone: others do not see them. *)
+  let owner = me.instance_role = Role.Owner in
+  ok req
+    (if owner then Store.list_agent_tokens t.store ~agent_id:a.id ()
+     else Lwt.return (Ok []))
+  @@ fun agent_tokens ->
   let mine vault_id = List.mem_assoc vault_id roles in
   ok req (Store.agent_vaults t.store ~agent_id:a.id) (fun vaults ->
       let vaults = List.filter (fun (v : Store.vault) -> mine v.id) vaults in
@@ -4417,6 +4425,90 @@ let agent_page (t : t) ?error ?session_error ?run_token_error req
                   ];
               ]
           in
+          let agent_tokens_box =
+            box
+              ~head:[ txt "%s" m.agent_tokens ]
+              ~head_action:
+                (add_link ~anchor:"new-agent-token" m.create_agent_token)
+              [
+                (if agent_tokens = [] then
+                   box_body [ p [ class_ "t2" ] [ txt "%s" m.no_agent_tokens ] ]
+                 else
+                   list_table ~cls:"list fixed-sm"
+                     ~head:
+                       [
+                         th_ ~cls:"col-name" m.name_;
+                         th_ m.created;
+                         th_ m.last_used;
+                         th_ m.expires;
+                         th_menu m;
+                       ]
+                     (List.map
+                        (fun (k : Store.agent_token) ->
+                          tr []
+                            [
+                              td
+                                [ class_ "col-name" ]
+                                [
+                                  span [ class_ "name" ] [ txt "%s" k.name ];
+                                  span
+                                    [ class_ "sub only-sm" ]
+                                    [
+                                      txt "%s " m.created;
+                                      time_node k.created_at;
+                                      sep;
+                                      txt "%s " m.last_used;
+                                      time_opt m k.last_used_at;
+                                      sep;
+                                      txt "%s " m.expires;
+                                      time_opt m k.expires_at;
+                                    ];
+                                ];
+                              td
+                                [ class_ "col-time hide-sm" ]
+                                [ time_node k.created_at ];
+                              td
+                                [ class_ "col-time hide-sm" ]
+                                [ time_opt m k.last_used_at ];
+                              td
+                                [ class_ "col-time hide-sm" ]
+                                [ time_opt m k.expires_at ];
+                              row_menu m
+                                [
+                                  menu_post req ~danger:true
+                                    ~confirm:
+                                      (m.confirm_revoke_agent_token k.name)
+                                    (Printf.sprintf
+                                       "/agents/%s/agent-tokens/%s/delete"
+                                       a.name k.id)
+                                    m.revoke;
+                                ];
+                            ])
+                        agent_tokens));
+              ]
+          in
+          let new_agent_token =
+            create_box req ?error:agent_token_error ~anchor:"new-agent-token"
+              ~head:m.create_agent_token ~label:m.create_agent_token
+              ~cancel:("/agents/" ^ a.name)
+              (Printf.sprintf "/agents/%s/agent-tokens" a.name)
+              [
+                p [ class_ "t2" ] [ txt "%s" m.agent_tokens_hint ];
+                div
+                  [ class_ "row even" ]
+                  [
+                    field ~id:"k-name" m.name_
+                      (text_input ~required_:true ~id:"k-name" "name");
+                    field ~id:"k-days" m.expires
+                      (select_input ~id:"k-days" "days"
+                         [
+                           option [ value "" ] "%s" m.never;
+                           option [ value "90" ] "%s" (m.expires_in_days 90);
+                           option [ value "365" ] "%s" (m.expires_in_days 365);
+                         ]);
+                  ];
+              ]
+          in
           let delete_box =
             box ~cls:"box danger-zone"
               ~head:[ txt "%s" m.delete_agent ]
@@ -4456,6 +4548,7 @@ let agent_page (t : t) ?error ?session_error ?run_token_error req
                  (* Nothing can be made before the agent has access. *)
                  [ box [ empty_state m.no_vaults_for_agent m.no_access_yet ] ]
                else [ new_session; sessions_box; new_run_token; run_tokens_box ])
+            @ (if owner then [ new_agent_token; agent_tokens_box ] else [])
             @ [ delete_box ])))
 
 let with_agent (t : t) req f =
@@ -4634,6 +4727,63 @@ let post_agent_run_tokens (t : t) req =
                           ];
                       ];
                   ]))
+
+let post_agent_agent_tokens (t : t) req =
+  let m = msgs req in
+  with_agent t req (fun a ->
+      let* fields = form_fields req in
+      let fields = Option.value fields ~default:[] in
+      let name = String.trim (field_or fields "name") in
+      let expires_at =
+        match int_of_string_opt (String.trim (field_or fields "days")) with
+        | Some d when d > 0 ->
+            Ptime.add_span (t.now ()) (Ptime.Span.of_int_s (d * 86400))
+        | _ -> None
+      in
+      if name = "" then agent_page t ~agent_token_error:m.token_needs_name req a
+      else
+        let token = Crypto.new_token Crypto.Agent in
+        let* r =
+          Store.create_agent_token t.store ~agent_id:a.id ~name
+            ~token_hash:(Crypto.hash_token token)
+            ~created_by:(current_user req).id ~expires_at
+        in
+        match r with
+        | Error e ->
+            agent_page t ~agent_token_error:(Store.error_message e) req a
+        | Ok _ ->
+            let proxy =
+              match t.proxy with
+              | Some (host, port) ->
+                  let host =
+                    if String.contains host ':' then "[" ^ host ^ "]" else host
+                  in
+                  Printf.sprintf
+                    "HTTPS_PROXY=http://${AGENT_TOKEN}:<vault>@%s:%d" host port
+              | None -> m.proxy_off
+            in
+            once_page req ~place:(Outside Agents)
+              ~title_text:(m.agent_token_created name)
+              ~lede:m.agent_token_lede
+              ~back:("/agents/" ^ a.name, m.back_to a.name)
+              [
+                box [ box_body [ copy_field m ~id:"token" token ] ];
+                box
+                  ~head:[ txt "%s" m.run_agent ]
+                  [
+                    box_body
+                      [
+                        p [ class_ "t2" ] [ txt "%s" m.agent_token_use_lede ];
+                        code_block m ~id:"env" proxy;
+                      ];
+                  ];
+              ])
+
+let post_delete_agent_token (t : t) req =
+  with_agent t req (fun a ->
+      ok req
+        (Store.delete_agent_token t.store ~agent_id:a.id (Dream.param req "id"))
+        (fun () -> see_other req ("/agents/" ^ a.name)))
 
 (* Revoking needs [may_revoke]; a session or run token of a vault that the
    user is not a member of is not found. *)
@@ -5756,6 +5906,11 @@ let table =
       "/agents/:agent/run-tokens/:id/delete",
       members,
       post_delete_run_token );
+    (`POST, "/agents/:agent/agent-tokens", owners, post_agent_agent_tokens);
+    ( `POST,
+      "/agents/:agent/agent-tokens/:id/delete",
+      owners,
+      post_delete_agent_token );
     (`POST, "/agents/:agent/delete", members, post_delete_agent);
     (`GET, "/users", owners, get_users);
     (`POST, "/users", owners, post_users);
@@ -5795,6 +5950,7 @@ let reauth_routes =
     "/vaults/:vault/proposals/:id/approve";
     "/agents/:agent/sessions";
     "/agents/:agent/run-tokens";
+    "/agents/:agent/agent-tokens";
     "/users";
     "/users/:id/role";
     "/users/:id/link-url";

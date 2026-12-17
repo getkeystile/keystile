@@ -189,6 +189,17 @@ let tables =
         ("last_used_at", Text_opt);
         ("expires_at", Text_opt);
       ];
+    table "agent_tokens"
+      [
+        ("id", Text);
+        ("agent_id", Text);
+        ("name", Text);
+        ("token_hash", Text);
+        ("created_by", Text_opt);
+        ("created_at", Text);
+        ("last_used_at", Text_opt);
+        ("expires_at", Text_opt);
+      ];
     table "sessions"
       [
         ("id", Text);
@@ -244,6 +255,8 @@ let tables =
         ("request_bytes", Int);
         ("response_bytes", Int);
         ("session_label", Text_opt);
+        ("agent_token_id", Text_opt);
+        ("agent_token_name", Text_opt);
       ];
     table "audit_events" ~identity:"id"
       [

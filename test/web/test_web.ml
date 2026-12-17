@@ -392,6 +392,8 @@ let tests =
             duration_ms = 1;
             request_bytes = 0;
             response_bytes = 0;
+            agent_token_id = None;
+            agent_token_name = None;
           }
         in
         let* r = Store.insert_log env.store (entry (Some "ci:run/42")) in
@@ -1106,6 +1108,10 @@ let body_routes =
     ( `POST,
       "/api/v1/run-tokens",
       `Assoc (("name", `String "laptop") :: agent_vault),
+      201 );
+    ( `POST,
+      "/api/v1/agents/agent-one/tokens",
+      `Assoc [ ("name", `String "prod"); ("expires_in_seconds", `Null) ],
       201 );
     (* With the session token that POST /api/v1/sessions made. *)
     ( `POST,
@@ -1906,6 +1912,8 @@ let ui_tests =
             duration_ms = 1;
             request_bytes = 0;
             response_bytes = 0;
+            agent_token_id = None;
+            agent_token_name = None;
           }
         in
         let* _ = Store.insert_log env.store (entry (Some "job-42")) in
@@ -3296,6 +3304,154 @@ let add_user env ~email role =
   in
   (u, token, password)
 
+let agent_token_tests =
+  [
+    test "only owners make, list and revoke agent tokens" (fun env ->
+        let* _ =
+          call_json env `POST "/api/v1/agents"
+            ~body:(`Assoc [ ("name", `String "bot") ])
+            ()
+        in
+        let* r =
+          call_json env `POST "/api/v1/agents/bot/tokens"
+            ~body:
+              (`Assoc
+                 [ ("name", `String "prod"); ("expires_in_seconds", `Null) ])
+            ()
+        in
+        let j = expect "created" 201 r in
+        let token = to_string (member "token" j)
+        and id = to_string (member "id" j) in
+        Alcotest.(check bool)
+          "prefix" true
+          (String.starts_with ~prefix:"ks_agent_" token);
+        Alcotest.(check bool) "no expiry" true (member "expires_at" j = `Null);
+        let* r =
+          call_json env `POST "/api/v1/agents/bot/tokens"
+            ~body:(`Assoc [ ("name", `String "") ])
+            ()
+        in
+        let _ = expect "no name" 422 r in
+        let* r =
+          call_json env `POST "/api/v1/agents/nope/tokens"
+            ~body:(`Assoc [ ("name", `String "x") ])
+            ()
+        in
+        let _ = expect "no such agent" 404 r in
+        (* Stored as its hash only. *)
+        let* rows =
+          Store.in_transaction env.store
+            (fun (module C : Caqti_lwt.CONNECTION) ->
+              C.collect_list
+                (Caqti_request.Infix.(Caqti_type.(unit ->* string))
+                   ~oneshot:true "SELECT token_hash FROM agent_tokens")
+                ())
+        in
+        Alcotest.(check (list string))
+          "hash"
+          [ Crypto.hash_token token ]
+          (Result.get_ok rows);
+        let* r = call_json env `GET "/api/v1/agents/bot/tokens" () in
+        let l = expect "list" 200 r in
+        Alcotest.(check (list string))
+          "listed" [ id ]
+          (List.map (fun j -> to_string (member "id" j)) (items l));
+        Alcotest.(check bool)
+          "no secret in the list" false
+          (List.exists (fun j -> member "token" j <> `Null) (items l));
+        (* A member who manages the agent cannot. *)
+        let* _, mine, _ = add_user env ~email:"member@example.com" Member in
+        let* () =
+          Lwt_list.iter_s
+            (fun (m, path) ->
+              let+ status, _ =
+                call env ~auth:(Token mine) m path
+                  ~body:(`Assoc [ ("name", `String "x") ])
+                  ()
+              in
+              Alcotest.(check int) path 403 status)
+            [
+              (`GET, "/api/v1/agents/bot/tokens");
+              (`POST, "/api/v1/agents/bot/tokens");
+              (`DELETE, "/api/v1/agents/bot/tokens/" ^ id);
+            ]
+        in
+        (* The Web API does not take an agent token. *)
+        let* status, _ =
+          call env ~auth:(Token token) `GET "/api/v1/session" ()
+        in
+        Alcotest.(check int) "session route" 401 status;
+        let* status, _ =
+          call env ~auth:(Token token) `GET "/api/v1/vaults" ()
+        in
+        Alcotest.(check int) "user route" 401 status;
+        let* r = call_json env `DELETE ("/api/v1/agents/bot/tokens/" ^ id) () in
+        let _ = expect "revoked" 204 r in
+        let+ r = call_json env `DELETE ("/api/v1/agents/bot/tokens/" ^ id) () in
+        let _ = expect "gone" 404 r in
+        ());
+    test "an agent token is made and revoked on the agent's page" (fun env ->
+        let* session, csrf = log_in env in
+        let post target form = ui env ~session ~csrf `POST target ~form () in
+        let* _ = post "/agents" [ ("name", "claude"); ("description", "") ] in
+        let* p = ui env ~session `GET "/agents/claude" () in
+        check_contains "the box" p.text "Agent tokens";
+        let* p =
+          post "/agents/claude/agent-tokens" [ ("name", "prod"); ("days", "") ]
+        in
+        Alcotest.(check int) "created" 200 p.status;
+        check_contains "token" p.text "ks_agent_";
+        check_contains "proxy" p.text
+          "${AGENT_TOKEN}:&lt;vault&gt;@127.0.0.1:14322";
+        let* p = ui env ~session `GET "/agents/claude" () in
+        if contains p.text "ks_agent_" then
+          Alcotest.fail "the token is shown again";
+        check_contains "listed" p.text "prod";
+        let* tokens = Store.list_agent_tokens env.store () in
+        let k = List.hd (Result.get_ok tokens) in
+        Alcotest.(check bool) "no expiry" true (k.expires_at = None);
+        let* p =
+          post "/agents/claude/agent-tokens"
+            [ ("name", "year"); ("days", "365") ]
+        in
+        Alcotest.(check int) "a year" 200 p.status;
+        (* A member sees no agent tokens, and cannot make one. *)
+        let* _, _, password = add_user env ~email:"member@example.com" Member in
+        let* p =
+          ui env `POST "/login"
+            ~form:[ ("email", "member@example.com"); ("password", password) ]
+            ()
+        in
+        let ms = Option.get p.cookie in
+        let* p = ui env ~session:ms `GET "/agents/claude" () in
+        Alcotest.(check int) "member sees the agent" 200 p.status;
+        if contains p.text "prod" || contains p.text "agent-tokens" then
+          Alcotest.fail "a member sees agent tokens";
+        let* p =
+          ui env ~session:ms ~csrf:(Ui.csrf_of_token ms) `POST
+            "/agents/claude/agent-tokens"
+            ~form:[ ("name", "mine") ]
+            ()
+        in
+        Alcotest.(check int) "member cannot make one" 403 p.status;
+        let* p =
+          ui env ~session:ms ~csrf:(Ui.csrf_of_token ms) `POST
+            (Printf.sprintf "/agents/claude/agent-tokens/%s/delete" k.id)
+            ~form:[] ()
+        in
+        Alcotest.(check int) "member cannot revoke" 403 p.status;
+        let* p =
+          post (Printf.sprintf "/agents/claude/agent-tokens/%s/delete" k.id) []
+        in
+        Alcotest.(check int) "revoked" 303 p.status;
+        let+ tokens = Store.list_agent_tokens env.store () in
+        Alcotest.(check (list string))
+          "left" [ "year" ]
+          (List.map
+             (fun (k : Store.agent_token) -> k.name)
+             (Result.get_ok tokens)));
+  ]
+
 let meth_of = function
   | "GET" -> `GET
   | "POST" -> `POST
@@ -3361,6 +3517,9 @@ let expected_api_routes =
     ("GET", "/api/v1/sessions", "no-access");
     ("POST", "/api/v1/sessions", "session");
     ("DELETE", "/api/v1/sessions/{id}", "session");
+    ("GET", "/api/v1/agents/{agent}/tokens", "owner");
+    ("POST", "/api/v1/agents/{agent}/tokens", "owner");
+    ("DELETE", "/api/v1/agents/{agent}/tokens/{id}", "owner");
     ("GET", "/api/v1/run-tokens", "no-access");
     ("POST", "/api/v1/run-tokens", "no-access");
     ("DELETE", "/api/v1/run-tokens/{id}", "no-access");
@@ -3410,6 +3569,8 @@ let expected_ui_routes =
     ("POST", "/agents/:agent/sessions", "member");
     ("POST", "/agents/:agent/sessions/:id/revoke", "member");
     ("POST", "/agents/:agent/run-tokens", "member");
+    ("POST", "/agents/:agent/agent-tokens", "owner");
+    ("POST", "/agents/:agent/agent-tokens/:id/delete", "owner");
     ("POST", "/agents/:agent/run-tokens/:id/delete", "member");
     ("POST", "/agents/:agent/delete", "member");
     ("GET", "/users", "owner");
@@ -3667,8 +3828,8 @@ let role_tests =
                 (if deletes route then List.rev callers else callers))
             routes
         in
-        (* 54 routes that need a token, by 10 callers. *)
-        Alcotest.(check int) "calls" 540 !checked;
+        (* 57 routes that need a token, by 10 callers. *)
+        Alcotest.(check int) "calls" 570 !checked;
         Lwt.return_unit);
     test "a new user has no access unless given a role" (fun env ->
         let create email extra =
@@ -3867,8 +4028,8 @@ let role_tests =
                 users)
             routes
         in
-        (* 60 pages by 7 users. *)
-        Alcotest.(check int) "calls" 420 !checked;
+        (* 62 pages by 7 users. *)
+        Alcotest.(check int) "calls" 434 !checked;
         Lwt.return_unit);
     test "the UI shows each role only what it can do" (fun env ->
         let* _, _, member_password =
@@ -5144,6 +5305,19 @@ let audit_tests =
         let run = to_string (member "token" j)
         and run_id = to_string (member "id" j) in
         let* j =
+          call_r
+            ("POST", "/api/v1/agents/{agent}/tokens")
+            "/api/v1/agents/bot/tokens"
+            ~body:(`Assoc [ ("name", `String "prod") ])
+            201
+        in
+        let* _ =
+          call_r
+            ("DELETE", "/api/v1/agents/{agent}/tokens/{id}")
+            ("/api/v1/agents/bot/tokens/" ^ to_string (member "id" j))
+            204
+        in
+        let* j =
           call_r ~auth:(Token run) ~kind:"agent"
             ("POST", "/api/v1/sessions")
             "/api/v1/sessions" ~body:(`Assoc agent_vault) 201
@@ -5487,6 +5661,19 @@ let audit_tests =
           post "/agents/:agent/run-tokens/:id/delete"
             (Printf.sprintf "/agents/bot/run-tokens/%s/delete"
                (List.hd runs : Store.run_token).id)
+            []
+        in
+        let* _ =
+          post "/agents/:agent/agent-tokens" "/agents/bot/agent-tokens"
+            [ ("name", "prod"); ("days", "90") ]
+        in
+        let* keys =
+          Lwt.map Result.get_ok (Store.list_agent_tokens env.store ())
+        in
+        let* _ =
+          post "/agents/:agent/agent-tokens/:id/delete"
+            (Printf.sprintf "/agents/bot/agent-tokens/%s/delete"
+               (List.hd keys : Store.agent_token).id)
             []
         in
         let* _ =
@@ -7514,6 +7701,7 @@ let reauth_tests =
             "/vaults/:vault/proposals/:id/approve";
             "/agents/:agent/sessions";
             "/agents/:agent/run-tokens";
+            "/agents/:agent/agent-tokens";
             "/users";
             "/users/:id/role";
             "/users/:id/link-url";
@@ -8378,4 +8566,5 @@ let () =
          ("proposals", proposal_tests);
          ("approving proposals", approval_tests);
          ("confirming", reauth_tests);
+         ("agent tokens", agent_token_tests);
        ])

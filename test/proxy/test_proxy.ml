@@ -1015,6 +1015,184 @@ let http_tests =
         Alcotest.(check bool) "none when turned off" true (url = `Null));
   ]
 
+(* An agent token for "bot", made by an owner; the token and the owner. *)
+let new_agent_token env =
+  let* owner =
+    ok "owner"
+      (Store.create_user env.store ~email:"owner@example.com" ~password_hash:"h"
+         ~instance_role:Owner)
+  in
+  let* agent = ok "agent" (Store.get_agent env.store "bot") in
+  let token = Crypto.new_token Crypto.Agent in
+  let+ k =
+    ok "agent token"
+      (Store.create_agent_token env.store ~agent_id:agent.id ~name:"prod"
+         ~token_hash:(Crypto.hash_token token) ~created_by:owner.id
+         ~expires_at:None)
+  in
+  (token, k, owner, agent)
+
+let basic token vault =
+  "Basic "
+  ^ Base64.encode_string
+      (match vault with Some v -> token ^ ":" ^ v | None -> token)
+
+let agent_token_tests =
+  [
+    e2e "an agent token picks the vault of the proxy URL" (fun env ->
+        let* token, k, _, _ = new_agent_token env in
+        let* t = tunnel env ~auth:(basic token (Some "main")) () in
+        let ic, oc =
+          match t with Ok c -> c | Error c -> Alcotest.failf "CONNECT: %d" c
+        in
+        let* () = send oc "GET /v1/x HTTP/1.1\r\nHost: api.test\r\n\r\n" in
+        let* r = read_response ic in
+        Alcotest.(check int) "status" 200 r.status;
+        Alcotest.(check (option string))
+          "credential" (Some "Bearer secret-token")
+          (header "authorization" (json r));
+        Alcotest.(check (option string))
+          "no proxy auth" None
+          (header "proxy-authorization" (json r));
+        let injected =
+          List.exists (fun (l : Store.log_entry) -> l.decision = "injected")
+        in
+        let* logs = logs_until env injected in
+        let l =
+          List.find (fun (l : Store.log_entry) -> l.decision = "injected") logs
+        in
+        Alcotest.(check (option string)) "session" None l.session_id;
+        Alcotest.(check (option string)) "token id" (Some k.id) l.agent_token_id;
+        Alcotest.(check (option string))
+          "token name" (Some "prod") l.agent_token_name;
+        Alcotest.(check string) "agent" "bot" l.agent_name;
+        let+ k' = ok "list" (Store.list_agent_tokens env.store ()) in
+        Alcotest.(check bool)
+          "last used" true
+          ((List.hd k').last_used_at <> None));
+    e2e "an agent token is refused the same way wherever it cannot go"
+      (fun env ->
+        let* token, _, _, _ = new_agent_token env in
+        let* _ =
+          ok "other"
+            (Store.create_vault env.store ~created_by:env.maker ~name:"other"
+               ~policy:Passthrough)
+        in
+        let refused what auth =
+          let* ic, oc = connect_proxy env in
+          let* () =
+            send oc
+              (Printf.sprintf
+                 "GET http://plain.test:%d/ HTTP/1.1\r\n\
+                  Proxy-Authorization: %s\r\n\
+                  \r\n"
+                 env.plain_port auth)
+          in
+          let+ r = read_response (Ic.create ic) in
+          Alcotest.(check int) what 407 r.status;
+          r.body
+        in
+        let* none = refused "no vault" (basic token None) in
+        let* bearer = refused "bearer" ("Bearer " ^ token) in
+        let* other = refused "no access" (basic token (Some "other")) in
+        let* missing = refused "no such vault" (basic token (Some "nope")) in
+        let* wrong =
+          refused "unknown token"
+            (basic (Crypto.new_token Crypto.Agent) (Some "main"))
+        in
+        List.iter
+          (fun (what, b) -> Alcotest.(check string) what none b)
+          [
+            ("bearer", bearer);
+            ("no access", other);
+            ("no such vault", missing);
+            ("unknown token", wrong);
+          ];
+        Alcotest.(check bool)
+          "names no vault" false
+          (contains ~sub:"other" other || contains ~sub:"nope" missing);
+        let+ logs = logs env in
+        Alcotest.(check int) "nothing logged" 0 (List.length logs));
+    e2e "removing the access stops an open tunnel" (fun env ->
+        let* token, _, _, agent = new_agent_token env in
+        let* t = tunnel env ~auth:(basic token (Some "main")) () in
+        let ic, oc =
+          match t with Ok c -> c | Error c -> Alcotest.failf "CONNECT: %d" c
+        in
+        let req = "GET / HTTP/1.1\r\nHost: api.test\r\n\r\n" in
+        let* () = send oc req in
+        let* r = read_response ic in
+        Alcotest.(check int) "before" 200 r.status;
+        let* () =
+          ok "revoke"
+            (Store.revoke_grant env.store ~agent_id:agent.id
+               ~vault_id:env.vault.id ~now:(now ()))
+        in
+        let* () = send oc req in
+        let* r = read_response ic in
+        Alcotest.(check int) "after" 407 r.status;
+        let* () =
+          ok "grant again"
+            (Store.grant env.store ~agent_id:agent.id ~vault_id:env.vault.id)
+        in
+        (* Unlike a session, the token comes back with the access. *)
+        let+ t = tunnel env ~auth:(basic token (Some "main")) () in
+        Alcotest.(check bool) "granted again" true (Result.is_ok t));
+    e2e "revoking the token or demoting its maker stops an open tunnel"
+      (fun env ->
+        let* token, k, owner, agent = new_agent_token env in
+        let open_one auth =
+          let+ t = tunnel env ~auth () in
+          match t with Ok c -> c | Error c -> Alcotest.failf "CONNECT: %d" c
+        in
+        let req = "GET / HTTP/1.1\r\nHost: api.test\r\n\r\n" in
+        let* ic, oc = open_one (basic token (Some "main")) in
+        let* () =
+          ok "revoke"
+            (Store.delete_agent_token env.store ~agent_id:agent.id k.id)
+        in
+        let* () = send oc req in
+        let* r = read_response ic in
+        Alcotest.(check int) "revoked" 407 r.status;
+        let token = Crypto.new_token Crypto.Agent in
+        let* _ =
+          ok "another"
+            (Store.create_agent_token env.store ~agent_id:agent.id ~name:"next"
+               ~token_hash:(Crypto.hash_token token) ~created_by:owner.id
+               ~expires_at:None)
+        in
+        let* ic, oc = open_one (basic token (Some "main")) in
+        (* An owner is kept, so that the maker can stop being one. *)
+        let* _ =
+          ok "second owner"
+            (Store.create_user env.store ~email:"second@example.com"
+               ~password_hash:"h" ~instance_role:Owner)
+        in
+        let* _ =
+          ok "demote" (Store.set_instance_role env.store owner.id Member)
+        in
+        let* () = send oc req in
+        let+ r = read_response ic in
+        Alcotest.(check int) "maker demoted" 407 r.status);
+    e2e "a refused host does not name proposals to an agent token" (fun env ->
+        let* token, _, _, _ = new_agent_token env in
+        let* ic, oc = connect_proxy env in
+        let* () =
+          send oc
+            (Printf.sprintf
+               "GET http://unknown.test:%d/ HTTP/1.1\r\n\
+                Proxy-Authorization: %s\r\n\
+                \r\n"
+               env.plain_port
+               (basic token (Some "main")))
+        in
+        let+ r = read_response (Ic.create ic) in
+        Alcotest.(check int) "refused" 403 r.status;
+        Alcotest.(check bool)
+          "no proposals_url" true
+          (Yojson.Safe.Util.member "proposals_url" (json r) = `Null));
+  ]
+
 let e2e_tests =
   [
     e2e "CONNECT injects the credential" (fun env ->
@@ -2058,6 +2236,7 @@ let () =
          ("allowed addresses", allowed_tests);
          ("rewrite", rewrite_tests);
          ("end to end", e2e_tests);
+         ("agent tokens", agent_token_tests);
          ("http", http_tests);
          ("control characters", control_tests);
          ("OAuth", oauth_tests);

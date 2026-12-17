@@ -298,6 +298,8 @@ let log_json (l : Store.log_entry) =
       ("agent", str l.agent_name);
       ("session_id", opt str l.session_id);
       ("session_label", opt str l.session_label);
+      ("agent_token_id", opt str l.agent_token_id);
+      ("agent_token_name", opt str l.agent_token_name);
       ("method", str l.meth);
       ("scheme", str l.scheme);
       ("host", str l.host);
@@ -1901,6 +1903,59 @@ let delete_run_token t req =
           let*! () = Store.delete_run_token t.store id ~now:(t.now ()) in
           no_content ())
 
+(* Agent tokens: only owners make, see and revoke them. *)
+
+let agent_token_json (k : Store.agent_token) =
+  `Assoc
+    [
+      ("id", str k.id);
+      ("name", str k.name);
+      ("agent", str k.agent_name);
+      ("created_at", time k.created_at);
+      ("last_used_at", opt time k.last_used_at);
+      ("expires_at", opt time k.expires_at);
+    ]
+
+let get_agent_tokens t req =
+  let*! a = Store.get_agent t.store (Dream.param req "agent") in
+  let*! tokens = Store.list_agent_tokens t.store ~agent_id:a.id () in
+  page req
+    ~key:(fun (k : Store.agent_token) -> k.name ^ "\000" ^ k.id)
+    agent_token_json tokens
+
+let post_agent_tokens t req =
+  let*! a = Store.get_agent t.store (Dream.param req "agent") in
+  body_json req [ "name"; "expires_in_seconds" ] (fun j ->
+      let*? name = required "name" j in
+      let*? expires = field_int "expires_in_seconds" j in
+      let expires_at =
+        Option.bind expires (fun s ->
+            if s > 0 then Ptime.add_span (t.now ()) (Ptime.Span.of_int_s s)
+            else None)
+      in
+      if name = "" || String.length name > Store.max_agent_token_name then
+        unprocessable
+          (Printf.sprintf "name must have 1 to %d characters"
+             Store.max_agent_token_name)
+      else
+        let token = Crypto.new_token Crypto.Agent in
+        let*! k =
+          Store.create_agent_token t.store ~agent_id:a.id ~name
+            ~token_hash:(Crypto.hash_token token)
+            ~created_by:(current_user req).id ~expires_at
+        in
+        match agent_token_json k with
+        | `Assoc fields ->
+            json ~status:`Created (`Assoc (fields @ [ ("token", str token) ]))
+        | j -> json ~status:`Created j)
+
+let delete_agent_token t req =
+  let*! a = Store.get_agent t.store (Dream.param req "agent") in
+  let*! () =
+    Store.delete_agent_token t.store ~agent_id:a.id (Dream.param req "id")
+  in
+  no_content ()
+
 (* The session of an agent: its token, as a bearer or in Proxy-Authorization. *)
 let get_session t req =
   let token =
@@ -2373,6 +2428,9 @@ let table =
       "/api/v1/agents/{agent}/vaults/{vault}",
       vault_members,
       delete_agent_vault );
+    (`GET, "/api/v1/agents/{agent}/tokens", owners, get_agent_tokens);
+    (`POST, "/api/v1/agents/{agent}/tokens", owners, post_agent_tokens);
+    (`DELETE, "/api/v1/agents/{agent}/tokens/{id}", owners, delete_agent_token);
     (`GET, "/api/v1/sessions", users, get_sessions);
     (`POST, "/api/v1/sessions", Session, post_sessions);
     (`DELETE, "/api/v1/sessions/{id}", Session, delete_session);

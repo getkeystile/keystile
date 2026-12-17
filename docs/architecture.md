@@ -50,6 +50,7 @@ way.
 | `GET, POST /api/v1/agents`; `GET, PATCH, DELETE /api/v1/agents/{agent}` | Agents. `GET /api/v1/agents` lists those that the user manages. |
 | `GET /api/v1/agents/{agent}/vaults`; `PUT, DELETE /api/v1/agents/{agent}/vaults/{vault}` | An agent's access to vaults, of those the user is a member of. `DELETE` also deletes the agent's run tokens for the vault and revokes its active sessions there. |
 | `GET, POST /api/v1/sessions`; `DELETE /api/v1/sessions/{id}` | Proxy sessions of the vaults the user is a member of; `POST` takes `agent`, `vault` and `ttl_seconds` and returns the token once with the proxy URL. `GET` filters by `agent` and `vault`. `POST` and `DELETE` also take a run token, for its own agent, vault and sessions. |
+| `GET, POST /api/v1/agents/{agent}/tokens`; `DELETE /api/v1/agents/{agent}/tokens/{id}` | Agent tokens, for owners only. `POST` takes `name` and `expires_in_seconds` (null: no expiry), and returns the token once. The Web API does not take an agent token. |
 | `GET, POST /api/v1/run-tokens`; `DELETE /api/v1/run-tokens/{id}` | Run tokens of the vaults the user is a member of. `POST` takes `name`, `agent`, `vault` and `expires_in_seconds`, and returns the token once. `GET` filters by `agent`. `DELETE` also revokes the active sessions that the token created. |
 | `PUT /api/v1/master-password` | Change the master password (current and new). |
 | `GET, PATCH /api/v1/settings` | Log retention, the record's retention (`audit_retention_days`) and other instance settings. |
@@ -195,10 +196,11 @@ block changes, since the endpoint may have rotated the one in the
 configuration.
 
 All resources support `terraform import`. Sessions, users, roles on the
-instance, API tokens and run tokens are not managed by Terraform: sessions
-are short-lived, users and API
-tokens are needed before Terraform can run, and a run token would sit in the
-state while it belongs only on the machine of the agent.
+instance, API tokens, run tokens and agent tokens are not managed by
+Terraform: sessions are short-lived, users and API
+tokens are needed before Terraform can run, and a run token or an agent
+token would sit in the state in plain text while it belongs only with the
+agent.
 
 Tests: unit tests for the conversion between the API and the schema, and
 acceptance tests (`TF_ACC=1`) that start a real `keystile server` built in

@@ -31,3 +31,4 @@ These features are left out:
 
 - PostgreSQL came with [ADR 024](024-support-postgresql-besides-sqlite.md), and `migrate-db` after it; roles came with [ADR 025](025-roles-per-instance-and-per-vault.md), OAuth credentials with [ADR 027](027-oauth-credentials-refreshed-when-used.md): refreshing a pasted refresh token needs no client per provider; and proposals with [ADR 030](030-agents-propose-and-people-approve-in-the-web-ui.md), approved in the Web UI without tokens of their own.
 - [ADR 045](045-create-users-at-their-first-openid-connect-login.md) creates users at their first OpenID Connect login, when the provider's ID token has a claim.
+- Long-lived agent tokens came with [ADR 047](047-agent-tokens-for-agents-that-run-as-services.md), for agents that run as services; the `X-Vault` header stays out.

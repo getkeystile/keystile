@@ -990,6 +990,83 @@ paths:
           description: Revoked.
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/agents/{agent}/tokens:
+    parameters:
+      - $ref: "#/components/parameters/agent"
+    get:
+      summary: An agent's agent tokens. Owners only.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of agent tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentTokenPage"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      summary: Create an agent token, returned once. Owners only.
+      description: |
+        An agent token is for the proxy only, on every vault that the agent
+        has access to: the vault part of the proxy URL
+        (`http://<token>:<vault>@...`) picks the vault for each request, and
+        the access is checked on each request. Without `expires_in_seconds`,
+        it does not expire. It stops working when it is revoked, and when the
+        owner who made it is deleted or is no longer an owner. The Web API
+        does not take it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                expires_in_seconds:
+                  type: [integer, "null"]
+      responses:
+        "201":
+          description: The agent token, with its value in `token`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AgentToken"
+                  - type: object
+                    properties:
+                      token:
+                        type: string
+        "403":
+          description: The caller stopped being an owner meanwhile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/agents/{agent}/tokens/{id}:
+    parameters:
+      - $ref: "#/components/parameters/agent"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Revoke an agent token. Owners only.
+      responses:
+        "204":
+          description: Revoked.
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/sessions:
     get:
       summary: Active proxy sessions, on the vaults that the user is a member of.
@@ -1859,6 +1936,11 @@ components:
           type: [string, "null"]
         session_label:
           type: [string, "null"]
+        agent_token_id:
+          description: The agent token that the request came with, when it did not come with a session.
+          type: [string, "null"]
+        agent_token_name:
+          type: [string, "null"]
         method:
           type: string
         scheme:
@@ -2046,6 +2128,35 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Time"
             - type: "null"
+    AgentToken:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        agent:
+          type: string
+        created_at:
+          $ref: "#/components/schemas/Time"
+        last_used_at:
+          description: Updated at most every 10 minutes.
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        expires_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+    AgentTokenPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentToken"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
     RunTokenPage:
       type: object
       properties:

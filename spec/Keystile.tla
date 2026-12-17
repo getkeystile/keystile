@@ -4,7 +4,8 @@
 (* (site/src/content/docs/how-it-works/).                                  *)
 (*                                                                         *)
 (* Users change vaults (credentials, services, the unmatched host         *)
-(* policy, which agents have access, members, sessions) while agents open *)
+(* policy, which agents have access, members, sessions, agent tokens)     *)
+(* while agents open                                                       *)
 (* connections through the proxy and send requests on them. Any of these  *)
 (* actions can happen between any two others. The invariants at the end  *)
 (* say what must hold whatever the interleaving; the most important one  *)
@@ -31,7 +32,10 @@
 (*    a service makes its slot exist; changing one is deleting it and     *)
 (*    creating another.                                                    *)
 (*  - Time is not modelled: a session ends (expires or is revoked) at any *)
-(*    moment.                                                              *)
+(*    moment, and so does an agent token (it expires, is revoked, or the  *)
+(*    owner who made it is deleted or is no longer an owner).             *)
+(*  - An agent token is not tied to a vault: a connection carries the     *)
+(*    token and the vault that the proxy URL named, and both are checked. *)
 (*  - Encryption is not modelled: a credential either exists in its vault *)
 (*    or not.                                                              *)
 (***************************************************************************)
@@ -47,6 +51,8 @@ CONSTANTS
     SessAgent,  \* [Sessions -> Agents]: the agent of a session
     SessVault,  \* [Sessions -> Vaults]: the vault of a session
     SessUser,   \* [Sessions -> Users]: who made a session
+    Tokens,     \* agent token slots
+    TokAgent,   \* [Tokens -> Agents]: the agent of an agent token
     Services,   \* service slots
     Svc,        \* [Services -> [vault, host, prefix, cred]]: their definitions
     Conns,      \* connection slots of the proxy
@@ -61,11 +67,12 @@ VARIABLES
     grants,     \* SUBSET (Agents \X Vaults): which agents may use which vaults
     members,    \* SUBSET (Users \X Vaults): who is a member of which vault
     session,    \* [Sessions -> {"none", "active", "ended"}]
+    token,      \* [Tokens -> {"none", "active", "ended"}]
     conn,       \* [Conns -> connection]: connections after CONNECT
     sent        \* the request forwarded by the last step, if any
 
 vars == <<svcExists, svcEnabled, creds, policy, grants, members, session,
-          conn, sent>>
+          token, conn, sent>>
 
 Closed == [state |-> "closed"]
 Nothing == [kind |-> "nothing"]
@@ -110,10 +117,22 @@ HostAllowed(v, h) ==
            svcExists[s] /\ svcEnabled[s] /\ Svc[s].vault = v
            /\ HostMatch(Svc[s].host, h)
 
-\* A session can be used: it is active and its agent still has access.
-Usable(t) ==
-    /\ session[t] = "active"
-    /\ <<SessAgent[t], SessVault[t]>> \in grants
+\* What a connection authenticates with: a session, or an agent token with
+\* the vault of the proxy URL.
+BySession(t) == [kind |-> "session", id |-> t]
+ByToken(k, v) == [kind |-> "token", id |-> k, vault |-> v]
+Bearers ==
+    {BySession(t) : t \in Sessions} \cup {ByToken(k, v) : k \in Tokens, v \in Vaults}
+
+VaultOf(b) == IF b.kind = "session" THEN SessVault[b.id] ELSE b.vault
+AgentOf(b) == IF b.kind = "session" THEN SessAgent[b.id] ELSE TokAgent[b.id]
+
+\* A session or an agent token can be used: it is active, and its agent has
+\* access to the vault, the session's own or the one the proxy URL names.
+Usable(b) ==
+    /\ IF b.kind = "session" THEN session[b.id] = "active"
+                              ELSE token[b.id] = "active"
+    /\ <<AgentOf(b), VaultOf(b)>> \in grants
 
 -----------------------------------------------------------------------------
 (* Users. Each action below except AddMember, RemoveMember, CreateSession and
@@ -123,7 +142,7 @@ Admin(change) == change /\ UNCHANGED <<conn, members>> /\ sent' = Nothing
 
 SetCredential(v, k) ==
     Admin(/\ creds' = [creds EXCEPT ![v] = @ \cup {k}]
-          /\ UNCHANGED <<svcExists, svcEnabled, policy, grants, session>>)
+          /\ UNCHANGED <<svcExists, svcEnabled, policy, grants, session, token>>)
 
 \* Refused (409) while a service of the vault uses the credential.
 DeleteCredential(v, k) ==
@@ -131,7 +150,7 @@ DeleteCredential(v, k) ==
           /\ ~\E s \in Services :
                  svcExists[s] /\ Svc[s].vault = v /\ Svc[s].cred = k
           /\ creds' = [creds EXCEPT ![v] = @ \ {k}]
-          /\ UNCHANGED <<svcExists, svcEnabled, policy, grants, session>>)
+          /\ UNCHANGED <<svcExists, svcEnabled, policy, grants, session, token>>)
 
 \* Refused (422) if the credential does not exist, and (409) if another
 \* service of the vault has the same rule.
@@ -141,41 +160,43 @@ CreateService(s) ==
           /\ ~\E t \in Services : svcExists[t] /\ SameRule(s, t)
           /\ svcExists' = [svcExists EXCEPT ![s] = TRUE]
           /\ svcEnabled' = [svcEnabled EXCEPT ![s] = TRUE]
-          /\ UNCHANGED <<creds, policy, grants, session>>)
+          /\ UNCHANGED <<creds, policy, grants, session, token>>)
 
 DeleteService(s) ==
     Admin(/\ svcExists[s]
           /\ svcExists' = [svcExists EXCEPT ![s] = FALSE]
-          /\ UNCHANGED <<svcEnabled, creds, policy, grants, session>>)
+          /\ UNCHANGED <<svcEnabled, creds, policy, grants, session, token>>)
 
 SetEnabled(s, b) ==
     Admin(/\ svcExists[s]
           /\ svcEnabled' = [svcEnabled EXCEPT ![s] = b]
-          /\ UNCHANGED <<svcExists, creds, policy, grants, session>>)
+          /\ UNCHANGED <<svcExists, creds, policy, grants, session, token>>)
 
 SetPolicy(v, pol) ==
     Admin(/\ policy' = [policy EXCEPT ![v] = pol]
-          /\ UNCHANGED <<svcExists, svcEnabled, creds, grants, session>>)
+          /\ UNCHANGED <<svcExists, svcEnabled, creds, grants, session, token>>)
 
 Grant(a, v) ==
     Admin(/\ grants' = grants \cup {<<a, v>>}
-          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, session>>)
+          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, session, token>>)
 
 \* The active sessions of the agent on the vault end with the grant, so
 \* granting it again does not bring them back. (keystile also deletes the
-\* pair's run tokens, which are not modelled.)
+\* pair's run tokens, which are not modelled.) The agent's tokens stay
+\* active: they belong to the agent, and the grant is checked on each request.
 RemoveGrant(a, v) ==
     Admin(/\ grants' = grants \ {<<a, v>>}
           /\ session' = [t \in Sessions |->
                 IF /\ session[t] = "active"
                    /\ SessAgent[t] = a /\ SessVault[t] = v
                 THEN "ended" ELSE session[t]]
-          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy>>)
+          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, token>>)
 
 \* A user's role on the vault is left out: any role makes sessions.
 AddMember(u, v) ==
     /\ members' = members \cup {<<u, v>>}
-    /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants, session, conn>>
+    /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants, session, token,
+                   conn>>
     /\ sent' = Nothing
 
 \* Removing a member, or deleting the user, ends the sessions that the user
@@ -187,7 +208,7 @@ RemoveMember(u, v) ==
           IF /\ session[t] = "active"
              /\ SessUser[t] = u /\ SessVault[t] = v
           THEN "ended" ELSE session[t]]
-    /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants, conn>>
+    /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants, token, conn>>
     /\ sent' = Nothing
 
 CreateSession(t) ==
@@ -195,27 +216,41 @@ CreateSession(t) ==
           /\ <<SessAgent[t], SessVault[t]>> \in grants
           /\ <<SessUser[t], SessVault[t]>> \in members
           /\ session' = [session EXCEPT ![t] = "active"]
-          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants>>)
+          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants, token>>)
 
 \* Expiry or revocation.
 EndSession(t) ==
     Admin(/\ session[t] = "active"
           /\ session' = [session EXCEPT ![t] = "ended"]
-          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants>>)
+          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants, token>>)
+
+\* An owner makes an agent token; no grant or membership is needed, since
+\* the grant is checked on each request.
+CreateToken(k) ==
+    Admin(/\ token[k] = "none"
+          /\ token' = [token EXCEPT ![k] = "active"]
+          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants, session>>)
+
+\* Expiry, revocation, or its maker deleted or no longer an owner.
+EndToken(k) ==
+    Admin(/\ token[k] = "active"
+          /\ token' = [token EXCEPT ![k] = "ended"]
+          /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants, session>>)
 
 -----------------------------------------------------------------------------
 (* The proxy *)
 
 Proxy(change) ==
     change /\ UNCHANGED <<svcExists, svcEnabled, creds, policy, grants, members,
-                          session>>
+                          session, token>>
 
-\* CONNECT h: 407 without a usable session, 403 if the policy denies the host.
-Connect(c, t, h) ==
+\* CONNECT h: 407 without a usable session or agent token, 403 if the policy
+\* denies the host.
+Connect(c, b, h) ==
     Proxy(/\ conn[c] = Closed
-          /\ Usable(t)
-          /\ HostAllowed(SessVault[t], h)
-          /\ conn' = [conn EXCEPT ![c] = [state |-> "open", sess |-> t, host |-> h]]
+          /\ Usable(b)
+          /\ HostAllowed(VaultOf(b), h)
+          /\ conn' = [conn EXCEPT ![c] = [state |-> "open", by |-> b, host |-> h]]
           /\ sent' = Nothing)
 
 Close(c) ==
@@ -223,16 +258,17 @@ Close(c) ==
           /\ conn' = [conn EXCEPT ![c] = Closed]
           /\ sent' = Nothing)
 
-Forward(t, v, h, p, k) ==
-    sent' = [kind |-> "forward", sess |-> t, vault |-> v, host |-> h,
+Forward(b, v, h, p, k) ==
+    sent' = [kind |-> "forward", by |-> b, vault |-> v, host |-> h,
              path |-> p, cred |-> k]
 
-\* A request for path p on an open connection. The session is checked again
-\* for every request, since the state may have changed since CONNECT.
+\* A request for path p on an open connection. The session or agent token is
+\* checked again for every request, since the state may have changed since
+\* CONNECT.
 Request(c, p) ==
     Proxy(/\ conn[c] # Closed
-          /\ LET t == conn[c].sess
-                 v == SessVault[t]
+          /\ LET t == conn[c].by
+                 v == VaultOf(t)
                  h == conn[c].host
                  B == Best(v, h, p)
              IN  IF ~Usable(t)
@@ -263,6 +299,7 @@ Init ==
     /\ grants = {}
     /\ members = {}
     /\ session = [t \in Sessions |-> "none"]
+    /\ token = [k \in Tokens |-> "none"]
     /\ conn = [c \in Conns |-> Closed]
     /\ sent = Nothing
 
@@ -274,7 +311,8 @@ Next ==
     \/ \E a \in Agents, v \in Vaults : Grant(a, v) \/ RemoveGrant(a, v)
     \/ \E u \in Users, v \in Vaults : AddMember(u, v) \/ RemoveMember(u, v)
     \/ \E t \in Sessions : CreateSession(t) \/ EndSession(t)
-    \/ \E c \in Conns, t \in Sessions, h \in Hosts : Connect(c, t, h)
+    \/ \E k \in Tokens : CreateToken(k) \/ EndToken(k)
+    \/ \E c \in Conns, b \in Bearers, h \in Hosts : Connect(c, b, h)
     \/ \E c \in Conns : Close(c)
     \/ \E c \in Conns, p \in Paths : Request(c, p)
 
@@ -291,6 +329,7 @@ TypeOK ==
     /\ grants \subseteq Agents \X Vaults
     /\ members \subseteq Users \X Vaults
     /\ session \in [Sessions -> {"none", "active", "ended"}]
+    /\ token \in [Tokens -> {"none", "active", "ended"}]
 
 \* A request selects at most one service (design: "Two services with the same
 \* host, port and path prefix are rejected when they are saved, so the order
@@ -308,14 +347,15 @@ CredentialsResolve ==
         svcExists[s] => Svc[s].cred = NoCred \/ Svc[s].cred \in creds[Svc[s].vault]
 
 \* What the state must allow for a forwarded request, stated without the
-\* proxy's algorithm: a usable session of the vault; for a credential, an
+\* proxy's algorithm: a usable session of the vault, made by a member of it,
+\* or a usable agent token whose agent has access to it; for a credential, an
 \* enabled service of that vault that matches the request and uses that
 \* credential, which exists; without one, the passthrough policy or an
 \* enabled service that matches.
 Allowed(e) ==
-    /\ Usable(e.sess)
-    /\ <<SessUser[e.sess], SessVault[e.sess]>> \in members
-    /\ e.vault = SessVault[e.sess]
+    /\ Usable(e.by)
+    /\ e.by.kind = "session" => <<SessUser[e.by.id], SessVault[e.by.id]>> \in members
+    /\ e.vault = VaultOf(e.by)
     /\ IF e.cred = NoCred
        THEN \/ policy[e.vault] = "passthrough"
             \/ \E s \in Services :

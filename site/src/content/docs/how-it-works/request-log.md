@@ -3,8 +3,8 @@ title: Request log
 ---
 
 The request log has a row for each request that the proxy handles with a
-valid session, including the requests that it refuses. A request without a
-valid session gets 407 and no row. The Web UI shows the log on a vault's
+valid session or agent token, including the requests that it refuses. A
+request without one gets 407 and no row. The Web UI shows the log on a vault's
 **Log** tab.
 
 ## What a row holds
@@ -16,6 +16,7 @@ Credential values are never in the log.
 | `id`, `time` | The row. |
 | `vault_id`, `agent_name`, `session_id` | Whose request it was. |
 | `session_label` | The session's label, if it has one. |
+| `agent_token_id`, `agent_token_name` | The [agent token](/keystile/how-it-works/authentication/#agent-tokens) that the request came with, in place of a session. |
 | `method`, `scheme`, `host`, `port` | The request. |
 | `path` | The path as the agent sent it, without the query. |
 | `service_name` | The service that matched, or null. |

@@ -763,6 +763,26 @@ let revoke_made_by (module C : Caqti_lwt.CONNECTION) ?vault_id ~user_id ~now ()
          WHERE created_by = $1 AND (CAST($2 AS TEXT) IS NULL OR vault_id = $2)|})
     (user_id, vault_id)
 
+(* An owner's agent tokens end when the user is deleted or is no longer an
+   owner. *)
+let revoke_agent_tokens_of (module C : Caqti_lwt.CONNECTION) ~user_id ~reason =
+  let*? tokens =
+    C.collect_list
+      ((T.string ->* T.t3 T.string T.string T.string)
+         {|SELECT t.id, t.name, a.name FROM agent_tokens t
+           JOIN agents a ON a.id = t.agent_id WHERE t.created_by = ?|})
+      user_id
+  in
+  List.iter
+    (fun (id, name, agent) ->
+      record "agent_token.delete" ~target_kind:"agent_token" ~target_id:id
+        ~target_name:name
+        ~changes:[ ("agent", `String agent); ("reason", `String reason) ])
+    tokens;
+  C.exec
+    ((T.string ->. T.unit) "DELETE FROM agent_tokens WHERE created_by = ?")
+    user_id
+
 let delete_user pool id =
   use pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       transaction
@@ -792,6 +812,9 @@ let delete_user pool id =
                     ])
               vaults;
             let*? () = revoke_made_by c ~user_id:id ~now:(now ()) () in
+            let*? () =
+              revoke_agent_tokens_of c ~user_id:id ~reason:"user.delete"
+            in
             C.exec ((T.string ->. T.unit) "DELETE FROM users WHERE id = ?") id)))
 
 let set_instance_role pool id role =
@@ -814,6 +837,11 @@ let set_instance_role pool id role =
                         (`String (Role.string_of_instance u.instance_role))
                         (`String (Role.string_of_instance role)) );
                   ];
+            let*? () =
+              if u.instance_role = Role.Owner && role <> Role.Owner then
+                revoke_agent_tokens_of c ~user_id:id ~reason:"user.role"
+              else Lwt.return (Ok ())
+            in
             let+? () =
               C.exec
                 ((T.t2 instance_role T.string ->. T.unit)
@@ -3123,6 +3151,193 @@ let find_run_token pool ~token_hash ~now =
           in
           Some { r with last_used_at = Some now })
 
+(* Agent tokens: an agent's token for the proxy, on every vault the agent has
+   access to. Only an owner makes one, and it is usable only while the owner
+   who made it is one: deleting the user or taking the role deletes the
+   user's agent tokens ([revoke_made_by]). *)
+
+type agent_token = {
+  id : string;
+  agent_id : string;
+  agent_name : string;
+  name : string;
+  created_by : string option;
+  created_at : Ptime.t;
+  last_used_at : Ptime.t option;
+  expires_at : Ptime.t option;
+}
+
+let agent_token_t =
+  T.product
+    (fun
+      id
+      agent_id
+      agent_name
+      name
+      created_by
+      created_at
+      last_used_at
+      expires_at
+    ->
+      {
+        id;
+        agent_id;
+        agent_name;
+        name;
+        created_by;
+        created_at;
+        last_used_at;
+        expires_at;
+      })
+  @@ T.proj T.string (fun (t : agent_token) -> t.id)
+  @@ T.proj T.string (fun (t : agent_token) -> t.agent_id)
+  @@ T.proj T.string (fun (t : agent_token) -> t.agent_name)
+  @@ T.proj T.string (fun (t : agent_token) -> t.name)
+  @@ T.proj (T.option T.string) (fun (t : agent_token) -> t.created_by)
+  @@ T.proj time (fun (t : agent_token) -> t.created_at)
+  @@ T.proj (T.option time) (fun (t : agent_token) -> t.last_used_at)
+  @@ T.proj (T.option time) (fun (t : agent_token) -> t.expires_at)
+  @@ T.proj_end
+
+let agent_token_select =
+  {|SELECT t.id, t.agent_id, a.name, t.name, t.created_by, t.created_at,
+       t.last_used_at, t.expires_at
+     FROM agent_tokens t
+     JOIN agents a ON a.id = t.agent_id|}
+
+let max_agent_token_name = 100
+
+let create_agent_token pool ~agent_id ~name ~token_hash ~created_by ~expires_at
+    =
+  let id = new_id () in
+  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
+      transaction
+        (module C)
+        (fun () ->
+          (* The maker's role is read again here: the API's and the UI's
+             checks read it on another connection before. *)
+          let*? owner =
+            C.find
+              ((T.string ->! T.int)
+                 "SELECT count(*) FROM users WHERE id = ? AND instance_role = \
+                  'owner'")
+              created_by
+          in
+          if owner = 0 then fail (Forbidden "only an owner makes agent tokens")
+          else if String.trim name = "" then fail (Invalid "name is required")
+          else if String.length name > max_agent_token_name then
+            fail
+              (Invalid
+                 (Printf.sprintf "name is longer than %d bytes"
+                    max_agent_token_name))
+          else
+            let*? () =
+              C.exec
+                ((T.t7 T.string T.string T.string T.string T.string time
+                    (T.option time)
+                 ->. T.unit)
+                   {|INSERT INTO agent_tokens (id, agent_id, name, token_hash, created_by, created_at, expires_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?)|})
+                (id, agent_id, name, token_hash, created_by, now (), expires_at)
+            in
+            let+? t =
+              C.find
+                ((T.string ->! agent_token_t)
+                   (agent_token_select ^ " WHERE t.id = ?"))
+                id
+            in
+            record "agent_token.create" ~target_kind:"agent_token" ~target_id:id
+              ~target_name:name
+              ~changes:
+                [
+                  ("name", `String name);
+                  ("agent", `String t.agent_name);
+                  ("expires_at", opt_json time_json expires_at);
+                ];
+            t))
+
+let list_agent_tokens pool ?agent_id () =
+  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
+      C.collect_list
+        ((T.option T.string ->* agent_token_t)
+           (agent_token_select
+          ^ " WHERE (CAST($1 AS TEXT) IS NULL OR t.agent_id = $1) ORDER BY \
+             a.name, t.name, t.id"))
+        agent_id)
+
+let delete_agent_token pool ~agent_id id =
+  write pool (fun (module C : Caqti_lwt.CONNECTION) ->
+      let*? found =
+        C.find_opt
+          ((T.t2 T.string T.string ->? agent_token_t)
+             (agent_token_select ^ " WHERE t.id = ? AND t.agent_id = ?"))
+          (id, agent_id)
+      in
+      match found with
+      | None -> fail (Not_found "agent token")
+      | Some t ->
+          record "agent_token.delete" ~target_kind:"agent_token" ~target_id:id
+            ~target_name:t.name
+            ~changes:[ ("agent", `String t.agent_name) ];
+          C.exec
+            ((T.string ->. T.unit) "DELETE FROM agent_tokens WHERE id = ?")
+            id)
+
+type agent_use = {
+  token_id : string;
+  token_name : string;
+  agent_id : string;
+  agent_name : string;
+  vault : vault;
+  last_used_at : Ptime.t option;
+}
+
+(* The agent token of [token_hash] on the vault named [vault]: one query, so
+   that a vault that does not exist, one that the agent has no access to, a
+   token that expired or was revoked and one whose maker is no longer an
+   owner all give [None] the same way. *)
+let find_agent_use pool ~token_hash ~vault ~now =
+  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
+      C.find_opt
+        ((T.t3 T.string T.string time
+         ->? T.t6 T.string T.string T.string T.string vault_t (T.option time))
+           ("SELECT t.id, t.name, t.agent_id, a.name, " ^ vault_cols
+          ^ {|, t.last_used_at
+               FROM agent_tokens t
+               JOIN agents a ON a.id = t.agent_id
+               JOIN users u ON u.id = t.created_by AND u.instance_role = 'owner'
+               JOIN agent_vaults g ON g.agent_id = t.agent_id
+               JOIN vaults v ON v.id = g.vault_id
+               WHERE t.token_hash = $1 AND v.name = $2
+                 AND (t.expires_at IS NULL OR t.expires_at > $3)|}
+           ))
+        (token_hash, vault, now))
+  |> Lwt_result.map
+       (Option.map
+          (fun
+            (token_id, token_name, agent_id, agent_name, vault, last_used_at) ->
+            { token_id; token_name; agent_id; agent_name; vault; last_used_at }))
+
+(* When the proxy last took the token, to the nearest few minutes: a write
+   for each request would be too many. *)
+let agent_token_touch = Ptime.Span.of_int_s 600
+
+let touch_agent_token pool (u : agent_use) ~now =
+  let stale =
+    match u.last_used_at with
+    | None -> true
+    | Some t ->
+        Ptime.is_later now
+          ~than:(Option.get (Ptime.add_span t agent_token_touch))
+  in
+  if not stale then Lwt.return (Ok ())
+  else
+    use pool (fun (module C : Caqti_lwt.CONNECTION) ->
+        C.exec
+          ((T.t2 time T.string ->. T.unit)
+             "UPDATE agent_tokens SET last_used_at = ? WHERE id = ?")
+          (now, u.token_id))
+
 (* Request log *)
 
 type log_entry = {
@@ -3146,6 +3361,8 @@ type log_entry = {
   duration_ms : int;
   request_bytes : int;
   response_bytes : int;
+  agent_token_id : string option;
+  agent_token_name : string option;
 }
 
 let log_t =
@@ -3171,6 +3388,8 @@ let log_t =
       duration_ms
       request_bytes
       response_bytes
+      agent_token_id
+      agent_token_name
     ->
       {
         log_id;
@@ -3193,6 +3412,8 @@ let log_t =
         duration_ms;
         request_bytes;
         response_bytes;
+        agent_token_id;
+        agent_token_name;
       })
   @@ T.proj T.int (fun l -> l.log_id)
   @@ T.proj time (fun l -> l.time)
@@ -3214,13 +3435,16 @@ let log_t =
   @@ T.proj T.int (fun l -> l.duration_ms)
   @@ T.proj T.int (fun l -> l.request_bytes)
   @@ T.proj T.int (fun l -> l.response_bytes)
+  @@ T.proj (T.option T.string) (fun l -> l.agent_token_id)
+  @@ T.proj (T.option T.string) (fun l -> l.agent_token_name)
   @@ T.proj_end
 
 (* The columns after id, which the database numbers. *)
 let log_data_cols =
   "time, vault_id, agent_name, session_id, session_label, method, scheme, \
    host, port, path, service_name, decision, credential_keys, status, \
-   upstream_status, error, duration_ms, request_bytes, response_bytes"
+   upstream_status, error, duration_ms, request_bytes, response_bytes, \
+   agent_token_id, agent_token_name"
 
 let log_cols = "id, " ^ log_data_cols
 
@@ -3257,6 +3481,7 @@ let insert_log pool entry =
       error = text entry.error;
       session_label = text entry.session_label;
       service_name = text entry.service_name;
+      agent_token_name = text entry.agent_token_name;
     }
   in
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
@@ -3264,7 +3489,7 @@ let insert_log pool entry =
         ((log_t ->. T.unit)
            ("INSERT INTO request_logs (" ^ log_data_cols
           ^ ") VALUES ($2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
-             $14, $15, $16, $17, $18, $19, $20)"))
+             $14, $15, $16, $17, $18, $19, $20, $21, $22)"))
         entry)
 
 type log_filter = {

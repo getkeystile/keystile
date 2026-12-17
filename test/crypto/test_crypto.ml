@@ -78,6 +78,11 @@ let tokens () =
     "run prefix" true
     (String.starts_with ~prefix:"ks_run_" r);
   Alcotest.(check bool) "run kind" true (Crypto.token_kind r = Some Run);
+  let a = Crypto.new_token Agent in
+  Alcotest.(check bool)
+    "agent prefix" true
+    (String.starts_with ~prefix:"ks_agent_" a);
+  Alcotest.(check bool) "agent kind" true (Crypto.token_kind a = Some Agent);
   Alcotest.(check bool) "unknown" true (Crypto.token_kind "ghp_x" = None);
   Alcotest.(check string)
     "hash" "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

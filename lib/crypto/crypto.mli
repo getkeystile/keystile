@@ -90,9 +90,12 @@ type token_kind =
       (** Can only create and revoke the proxy sessions of one agent on one
           vault: for [keystile run]. *)
   | Proxy_session
+  | Agent
+      (** An agent's token for the proxy, on every vault the agent has access
+          to: the proxy URL names the vault. *)
 
 val token_prefix : token_kind -> string
-(** [ks_ui_], [ks_api_], [ks_run_] or [ks_sess_]. *)
+(** [ks_ui_], [ks_api_], [ks_run_], [ks_sess_] or [ks_agent_]. *)
 
 val new_token : token_kind -> string
 (** The prefix and 256 random bits in base64url. Shown once, never stored. *)

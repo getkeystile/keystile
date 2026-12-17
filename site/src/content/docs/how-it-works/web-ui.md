@@ -43,8 +43,8 @@ host, make a token or give anyone more access. These actions are:
 
 - adding or editing a service (its host, and the credentials it uses);
 - approving a proposal;
-- giving an agent access to a vault, and making a session or a run token
-  for it;
+- giving an agent access to a vault, and making a session, a run token or
+  an agent token for it;
 - making an API token;
 - adding a vault member or changing their role;
 - adding a user, changing a user's role, and making a link URL;
@@ -113,7 +113,7 @@ from the checks shared with the Web API, are shown in English.
 | Join | For an owner who opens a vault they are not in: a button to join as its admin. |
 | Vault | The tabs below. |
 | Service form | Host, port (empty means HTTPS on 443 only), path prefix, the auth type and its fields, substitutions and where they apply, and whether it is enabled. Credential keys are chosen from the vault's keys. A new service can start from a template, which fills the form and links the provider's document. |
-| Agents | Agents, their vaults and active sessions. Create, delete, create a session (the token and the environment are shown once), revoke one, and create or revoke run tokens (shown once). |
+| Agents | Agents, their vaults and active sessions. Create, delete, create a session (the token and the environment are shown once), revoke one, and create or revoke run tokens (shown once). Owners also create or revoke agent tokens (shown once). |
 | Users | Users, their roles and their linked accounts. Create one with a role, change the role, delete, create a link URL (shown once), unlink. |
 | Account | Change the password. Create API tokens (shown once) and revoke them. Link and unlink accounts. |
 | Audit | The record of changes, filtered by who, what and on what. |
