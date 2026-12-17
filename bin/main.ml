@@ -376,7 +376,29 @@ let login_term =
              for API tokens. Needs $(b,--oidc-issuer). To get back in when the \
              provider fails, restart without it.")
   in
-  let make public_url issuer client_id secret_file name ca_file no_password =
+  let create_users =
+    Arg.(
+      value & flag
+      & info [ "oidc-create-users" ]
+          ~env:(Cmd.Env.info "KEYSTILE_OIDC_CREATE_USERS")
+          ~doc:
+            "Create a user, with the instance role $(b,no-access), at the \
+             first login of an identity at the provider that is linked to no \
+             user, when its ID token has the claim of \
+             $(b,--oidc-create-users-claim). Users are found by issuer and \
+             subject, never by email. Needs $(b,--oidc-issuer) and \
+             $(b,--oidc-create-users-claim).")
+  in
+  let create_users_claim =
+    opt "oidc-create-users-claim" ~env:"KEYSTILE_OIDC_CREATE_USERS_CLAIM"
+      ~docv:"NAME=VALUE"
+      ~doc:
+        "The claim that an ID token must have for $(b,--oidc-create-users) to \
+         create its user: the top-level claim $(i,NAME) is the string \
+         $(i,VALUE), or an array with it, such as $(b,groups=keystile-users)."
+  in
+  let make public_url issuer client_id secret_file name ca_file no_password
+      create_users create_users_claim =
     let ( let* ) = Result.bind in
     let required flag = function
       | Some v when v <> "" -> Ok v
@@ -384,6 +406,10 @@ let login_term =
     in
     let* oidc =
       match issuer with
+      | None when create_users ->
+          Error "--oidc-create-users needs --oidc-issuer"
+      | None when create_users_claim <> None ->
+          Error "--oidc-create-users-claim needs --oidc-issuer"
       | None -> Ok None
       | Some issuer ->
           let* public_url = required "--public-url" public_url in
@@ -402,6 +428,8 @@ let login_term =
                  client_secret;
                  name;
                  ca_file;
+                 create_users;
+                 create_users_claim;
                })
     in
     let public_url =
@@ -411,7 +439,7 @@ let login_term =
   in
   Term.(
     const make $ public_url $ issuer $ client_id $ secret_file $ name $ ca_file
-    $ no_password)
+    $ no_password $ create_users $ create_users_claim)
 
 (* The settings of keystile server, which keystile doctor checks too. *)
 let server_config =

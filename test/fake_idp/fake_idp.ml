@@ -14,6 +14,8 @@ type grant = {
   nonce : string;
   subject : string;
   auth_time : int option;
+  email : string option;
+  claims : (string * Yojson.Safe.t) list;
 }
 
 type t = {
@@ -39,12 +41,12 @@ let id_token t (g : grant) =
          ("exp", `Int (now + 300));
          ("iat", `Int now);
          ("nonce", `String g.nonce);
-         ("email", `String (g.subject ^ "@example.com"));
        ]
-      @
-      match g.auth_time with
-      | Some at -> [ ("auth_time", `Int at) ]
-      | None -> [])
+      @ (match g.email with Some e -> [ ("email", `String e) ] | None -> [])
+      @ (match g.auth_time with
+        | Some at -> [ ("auth_time", `Int at) ]
+        | None -> [])
+      @ g.claims)
   in
   let input = b64 (json header) ^ "." ^ b64 (json payload) in
   input ^ "." ^ b64 (Rsa.PKCS1.sign ~hash:`SHA256 ~key:t.key (`Message input))
@@ -199,7 +201,7 @@ let token_requests t = t.token_requests
    the browser back with a code. Gives the query of the redirect. The ID token
    says that the user authenticated at [auth_time]: now by default, or not
    at all with [None]. *)
-let authorize ?auth_time t ~subject authorization_uri =
+let authorize ?auth_time ?email ?(claims = []) t ~subject authorization_uri =
   let q k = Option.get (Uri.get_query_param authorization_uri k) in
   let now = int_of_float (Ptime.to_float_s (Ptime_clock.now ())) in
   let auth_time = Option.value auth_time ~default:(Some now) in
@@ -212,5 +214,7 @@ let authorize ?auth_time t ~subject authorization_uri =
       nonce = q "nonce";
       subject;
       auth_time;
+      email = Option.value email ~default:(Some (subject ^ "@example.com"));
+      claims;
     };
   [ ("state", q "state"); ("code", code) ]

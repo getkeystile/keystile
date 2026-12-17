@@ -978,6 +978,94 @@ let login_identity pool ~issuer ~subject ~now =
           in
           Some u)
 
+(* A user made at the first login of an identity: in one transaction that
+   takes the write lock, so that two logins of the same identity at once, on
+   one server or several, make one user; the unique (issuer, subject) of
+   user_identities stops a second one too. The role is always no-access. The
+   email is never used to find a user: one that another user has already is
+   a conflict. *)
+let create_oidc_user pool ~id ~email ~password_hash ~issuer ~subject
+    ~identity_email ~now:at =
+  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
+      transaction
+        (module C)
+        (fun () ->
+          let*? linked =
+            C.find_opt
+              ((T.t2 T.string T.string ->? user_t)
+                 ("SELECT " ^ user_cols
+                ^ " FROM user_identities i JOIN users u ON u.id = i.user_id \
+                   WHERE i.issuer = ? AND i.subject = ?"))
+              (issuer, subject)
+          in
+          match linked with
+          | Some u ->
+              let+? () =
+                C.exec
+                  ((T.t3 time T.string T.string ->. T.unit)
+                     "UPDATE user_identities SET last_login_at = ? WHERE \
+                      issuer = ? AND subject = ?")
+                  (at, issuer, subject)
+              in
+              `Existing u
+          | None -> (
+              let*? taken =
+                C.find_opt
+                  ((T.string ->? T.string)
+                     "SELECT id FROM users WHERE lower(email) = ?")
+                  (String.lowercase_ascii email)
+              in
+              match taken with
+              | Some _ -> fail (Conflict "the email belongs to another user")
+              | None ->
+                  let u : user =
+                    {
+                      id;
+                      email;
+                      password_hash;
+                      instance_role = Role.No_access;
+                      created_at = at;
+                    }
+                  in
+                  let i : identity =
+                    {
+                      id = new_id ();
+                      user_id = id;
+                      issuer;
+                      subject;
+                      email = identity_email;
+                      created_at = at;
+                      last_login_at = Some at;
+                    }
+                  in
+                  record "user.create" ~target_kind:"user" ~target_id:id
+                    ~target_name:email
+                    ~changes:
+                      [
+                        ("email", `String email);
+                        ( "instance_role",
+                          `String (Role.string_of_instance Role.No_access) );
+                        ("via", `String "oidc");
+                        ("issuer", `String issuer);
+                      ];
+                  record_identity "identity.link" i;
+                  let*? () =
+                    C.exec
+                      ((user_t ->. T.unit)
+                         "INSERT INTO users (id, email, password_hash, \
+                          instance_role, created_at, role) VALUES (?, ?, ?, ?, \
+                          ?, 'owner')")
+                      u
+                  in
+                  let+? () =
+                    C.exec
+                      ((identity_t ->. T.unit)
+                         ("INSERT INTO user_identities (" ^ identity_cols
+                        ^ ") VALUES (?, ?, ?, ?, ?, ?, ?)"))
+                      i
+                  in
+                  `Created u)))
+
 let list_identities ?user_id pool =
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
       match user_id with

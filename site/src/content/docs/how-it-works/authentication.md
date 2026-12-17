@@ -45,7 +45,9 @@ They join it with `PUT /api/v1/vaults/{vault}/members/{user}`, or with the
 Some rules apply to every user:
 
 - `keystile init` creates the first owner.
-- A user created with the Web API without a role has `no-access`.
+- A user created with the Web API without a role has `no-access`, as one
+  created at their first [OpenID Connect](#creating-users-at-their-first-login)
+  login.
 - The last owner cannot be deleted or given another role.
 - The user who creates a vault becomes its admin.
 - A route that the role does not allow answers 403, and the Web UI leaves
@@ -187,12 +189,36 @@ action is done once, for the same UI session.
 ### Linking an identity
 
 Only an identity (issuer and subject) that is linked to a user logs in.
-keystile never creates users, and never matches them by email.
+keystile never matches users by email, and creates them only as below.
 
 A user links an identity from the account page. An owner can also give a
 user a link URL, `<public-url>/oidc/link#<code>`. It works once, for 24
 hours, and logs the user in. The code comes after `#` so that it stays out
 of the request log. Unlinking ends the user's UI sessions.
+
+### Creating users at their first login
+
+With `--oidc-create-users` and `--oidc-create-users-claim NAME=VALUE`, a
+login whose identity is linked to no user creates one, if the ID token has
+the claim. For the reasons, see
+[ADR 045](https://github.com/getkeystile/keystile/blob/main/docs/adr/045-create-users-at-their-first-openid-connect-login.md).
+
+- The top-level claim `NAME` must be the string `VALUE`, or an array of
+  strings with `VALUE` in it. Both compare byte for byte, with case. A
+  missing, `null`, empty, number, boolean or object claim creates no user.
+- The ID token's `email` becomes the user's email. It must be ASCII, at
+  most 254 bytes, of the form `local@domain.tld`, without spaces, quotes or
+  control characters, and `email_verified` must not be `false`.
+- An email that another user has is refused. It is not linked to that user.
+- The user gets `no-access` and a random password that nobody knows. No
+  claim gives a role.
+- Creating the user and linking the identity are one write transaction.
+  Logins of the same identity at once, on any number of servers, make one
+  user.
+- The record of changes has `user.create`, with `via: oidc` and the issuer,
+  and `identity.link`, by the new user, then `user.log_in`.
+
+A refused creation is logged with its reason, and records nothing.
 
 ### Logging out, and the logs
 

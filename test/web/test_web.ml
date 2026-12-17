@@ -2613,13 +2613,13 @@ let idp_client env idp store =
          (X509.Authenticator.chain_of_trust ~time:(fun () -> None) [])
        ())
 
-let with_idp ?(password_login = true) env f =
+let with_idp ?(password_login = true) ?create_users env f =
   let* idp = Fake_idp.start () in
   let client = idp_client env idp env.store in
   let api =
     {
       env.api with
-      oidc = Some { Api.client; name = "Test IdP" };
+      oidc = Some { Api.client; name = "Test IdP"; create_users };
       password_login;
     }
   in
@@ -2649,13 +2649,13 @@ let cookie_value v = List.hd (String.split_on_char ';' v)
 
 (* GET /oidc/login, then the provider, then the callback with the flow's
    cookie. *)
-let oidc_login env api idp ~subject =
+let oidc_login ?email ?claims env api idp ~subject =
   let* p = go env api `GET "/oidc/login" () in
   Alcotest.(check int) "to the provider" 303 p.status;
   let location = Uri.of_string (Option.get p.location) in
   Alcotest.(check string) "authorize" "/authorize" (Uri.path location);
   let flow = Option.get (set_cookie "keystile_oidc" p) in
-  let query = Fake_idp.authorize idp ~subject location in
+  let query = Fake_idp.authorize ?email ?claims idp ~subject location in
   let target =
     Uri.to_string
       (Uri.make ~path:"/oidc/callback"
@@ -2755,6 +2755,7 @@ let oidc_tests =
                           {
                             Api.client = idp_client env idp other;
                             name = "Test IdP";
+                            create_users = None;
                           };
                     }
                   in
@@ -8006,6 +8007,324 @@ let reauth_tests =
               "expired"));
   ]
 
+(* Creating users at their first login with the provider, with
+   --oidc-create-users (ADR 045). *)
+
+let team = { Oidc.claim = "groups"; value = "keystile-users" }
+
+let in_team =
+  [ ("groups", `List [ `String "staff"; `String "keystile-users" ]) ]
+
+let users_of env =
+  Lwt.map
+    (function Ok l -> l | Error e -> Alcotest.fail (Store.error_message e))
+    (Store.list_users env.store)
+
+let user_count env = Lwt.map List.length (users_of env)
+
+let oidc_create_tests =
+  [
+    test "without --oidc-create-users, an unknown identity gets no user"
+      (fun env ->
+        with_idp env (fun idp api ->
+            let* before = user_count env in
+            let* p = oidc_login env api idp ~subject:"carol" ~claims:in_team in
+            Alcotest.(check int) "refused" 403 p.status;
+            Alcotest.(check (option string)) "no session" None p.cookie;
+            check_contains "message" p.text "not linked to a keystile user";
+            let+ after = user_count env in
+            Alcotest.(check int) "no user" before after));
+    test "the first login creates a no-access user, recorded, and links it"
+      (fun env ->
+        with_idp ~create_users:team env (fun idp api ->
+            let* before = user_count env in
+            let* p, events =
+              events_of env (fun () ->
+                  oidc_login env api idp ~subject:"carol" ~claims:in_team)
+            in
+            Alcotest.(check int) "logged in" 200 p.status;
+            check_contains "moves on" p.text {|content="0;url=/vaults"|};
+            check_events "recorded"
+              [
+                "user.create carol@example.com oidc user carol@example.com";
+                "identity.link carol@example.com oidc identity -";
+                "user.log_in carol@example.com oidc user carol@example.com";
+              ]
+              events;
+            let created = List.hd events in
+            Alcotest.(check string)
+              "changes"
+              (Yojson.Safe.to_string
+                 (`Assoc
+                    [
+                      ("email", `String "carol@example.com");
+                      ("instance_role", `String "no-access");
+                      ("via", `String "oidc");
+                      ("issuer", `String (Fake_idp.issuer idp));
+                    ]))
+              (Yojson.Safe.to_string created.event_changes);
+            check_no_secrets "creation"
+              (Option.get p.cookie :: token_secrets idp)
+              events;
+            let* u =
+              Lwt.map
+                (fun r -> Option.get (Result.get_ok r))
+                (Store.find_user_by_email env.store "carol@example.com")
+            in
+            Alcotest.(check string)
+              "no-access" "no-access"
+              (Role.string_of_instance u.instance_role);
+            let* ids = Store.list_identities ~user_id:u.id env.store in
+            (match ids with
+            | Ok [ i ] ->
+                Alcotest.(check string) "subject" "carol" i.subject;
+                Alcotest.(check string) "issuer" (Fake_idp.issuer idp) i.issuer
+            | _ -> Alcotest.fail "one identity");
+            let session = Option.get p.cookie in
+            let* v = ui env ~session `GET "/vaults" () in
+            Alcotest.(check int) "vaults" 200 v.status;
+            Alcotest.(check bool)
+              "no vault" false
+              (contains v.text {|href="/vaults/|});
+            (* The next login finds the user, and creates no other. *)
+            let* p = oidc_login env api idp ~subject:"carol" ~claims:in_team in
+            Alcotest.(check int) "again" 200 p.status;
+            let+ after = user_count env in
+            Alcotest.(check int) "one user more" (before + 1) after));
+    test "only an ID token with the claim's value creates a user" (fun env ->
+        with_idp ~create_users:team env (fun idp api ->
+            let* before = user_count env in
+            let refused claims =
+              let* p, events =
+                events_of env (fun () ->
+                    oidc_login env api idp ~subject:"dave" ~claims)
+              in
+              Alcotest.(check int)
+                (Yojson.Safe.to_string (`Assoc claims))
+                403 p.status;
+              Alcotest.(check (option string)) "no session" None p.cookie;
+              check_contains "message" p.text "does not say that it may";
+              check_events "nothing recorded" [] events;
+              Lwt.return_unit
+            in
+            let* () =
+              Lwt_list.iter_s refused
+                [
+                  [];
+                  [ ("groups", `Null) ];
+                  [ ("groups", `String "") ];
+                  [ ("groups", `List []) ];
+                  [ ("groups", `String "staff") ];
+                  [ ("groups", `String "Keystile-Users") ];
+                  [ ("groups", `String "keystile-users ") ];
+                  [ ("groups", `List [ `String "staff" ]) ];
+                  [ ("groups", `List [ `List [ `String "keystile-users" ] ]) ];
+                  [ ("groups", `Assoc [ ("keystile-users", `Bool true) ]) ];
+                  [ ("groups", `Int 1) ];
+                  [ ("groups", `Bool true) ];
+                  [ ("Groups", `List [ `String "keystile-users" ]) ];
+                  [ ("roles", `List [ `String "keystile-users" ]) ];
+                ]
+            in
+            let* n = user_count env in
+            Alcotest.(check int) "no user" before n;
+            (* A string claim equal to the value does. *)
+            let* p =
+              oidc_login env api idp ~subject:"dave"
+                ~claims:[ ("groups", `String "keystile-users") ]
+            in
+            Alcotest.(check int) "a string" 200 p.status;
+            let+ n = user_count env in
+            Alcotest.(check int) "a user" (before + 1) n));
+    test "an email that is missing, unverified or unsafe creates no user"
+      (fun env ->
+        with_idp ~create_users:team env (fun idp api ->
+            let* before = user_count env in
+            let refused ?(claims = in_team) email =
+              let* p, events =
+                events_of env (fun () ->
+                    oidc_login env api idp ~subject:"erin" ~email ~claims)
+              in
+              Alcotest.(check int)
+                (Option.value email ~default:"none")
+                403 p.status;
+              Alcotest.(check (option string)) "no session" None p.cookie;
+              check_contains "message" p.text "no verified email";
+              check_events "nothing recorded" [] events;
+              Lwt.return_unit
+            in
+            let* () =
+              Lwt_list.iter_s refused
+                [
+                  None;
+                  Some "";
+                  Some "erin";
+                  Some "erin@localhost";
+                  Some "erin@@example.com";
+                  Some "er in@example.com";
+                  Some "erin\n@example.com";
+                  Some "erin@example.com\r\nX-Injected: 1";
+                  Some "<script>@example.com";
+                  Some "\"erin\"@example.com";
+                  Some "erin@ex_ample.com";
+                  Some "érin@example.com";
+                  Some "erin\xe2\x80\xae@example.com";
+                  Some (String.make 250 'a' ^ "@example.com");
+                ]
+            in
+            let* () =
+              refused
+                ~claims:(("email_verified", `Bool false) :: in_team)
+                (Some "erin@example.com")
+            in
+            let* () =
+              refused
+                ~claims:(("email_verified", `String "false") :: in_team)
+                (Some "erin@example.com")
+            in
+            let* n = user_count env in
+            Alcotest.(check int) "no user" before n;
+            let* p =
+              oidc_login env api idp ~subject:"erin"
+                ~email:(Some "erin@example.com")
+                ~claims:(("email_verified", `Bool true) :: in_team)
+            in
+            Alcotest.(check int) "a verified email" 200 p.status;
+            let+ n = user_count env in
+            Alcotest.(check int) "a user" (before + 1) n));
+    test "another user's email is never matched, and creates no user"
+      (fun env ->
+        with_idp ~create_users:team env (fun idp api ->
+            let* owner =
+              Lwt.map
+                (fun r -> Option.get (Result.get_ok r))
+                (Store.find_user_by_email env.store "owner@example.com")
+            in
+            let* before = user_count env in
+            let* p, events =
+              events_of env (fun () ->
+                  oidc_login env api idp ~subject:"mallory"
+                    ~email:(Some "Owner@Example.com") ~claims:in_team)
+            in
+            Alcotest.(check int) "refused" 409 p.status;
+            Alcotest.(check (option string)) "no session" None p.cookie;
+            check_contains "message" p.text "another user has the email";
+            check_events "nothing recorded" [] events;
+            let* ids = Store.list_identities ~user_id:owner.id env.store in
+            Alcotest.(check int)
+              "not linked to the owner" 0
+              (List.length (Result.get_ok ids));
+            let+ n = user_count env in
+            Alcotest.(check int) "no user" before n));
+    test "a created user stays no-access, and gains nothing an owner confirms"
+      (fun env ->
+        with_idp ~create_users:team env (fun idp api ->
+            let* owners_before =
+              Lwt.map
+                (List.filter (fun (u : Store.user) ->
+                     u.instance_role = Role.Owner))
+                (users_of env)
+            in
+            (* An ID token cannot ask for a role. *)
+            let* p =
+              oidc_login env api idp ~subject:"frank"
+                ~claims:
+                  [
+                    ("instance_role", `String "owner");
+                    ("role", `String "owner");
+                    ( "groups",
+                      `List [ `String "keystile-users"; `String "owner" ] );
+                  ]
+            in
+            Alcotest.(check int) "logged in" 200 p.status;
+            let session = Option.get p.cookie in
+            let csrf = Ui.csrf_of_token session in
+            let* u =
+              Lwt.map
+                (fun r -> Option.get (Result.get_ok r))
+                (Store.find_user_by_email env.store "frank@example.com")
+            in
+            Alcotest.(check string)
+              "no-access" "no-access"
+              (Role.string_of_instance u.instance_role);
+            (* Owners' pages and actions stay closed to the new user. *)
+            let* r = ui env ~session `GET "/users" () in
+            Alcotest.(check int) "users page" 403 r.status;
+            let* r =
+              ui ~confirm:false env ~session ~csrf `POST "/users"
+                ~form:
+                  [
+                    ("email", "eve@example.com");
+                    ("password", "a long password here");
+                    ("instance_role", "owner");
+                    ("csrf", csrf);
+                  ]
+                ()
+            in
+            Alcotest.(check int) "create a user" 403 r.status;
+            let* r =
+              ui ~confirm:false env ~session ~csrf `POST
+                ("/users/" ^ u.id ^ "/role")
+                ~form:[ ("instance_role", "owner"); ("csrf", csrf) ]
+                ()
+            in
+            Alcotest.(check bool) "raise its own role" true (r.status >= 400);
+            (* A login of an existing user changes no role. *)
+            let* _ = link env idp "owner-sub" in
+            let* p =
+              oidc_login env api idp ~subject:"owner-sub" ~claims:in_team
+            in
+            Alcotest.(check int) "owner" 200 p.status;
+            let* u' = Store.get_user env.store u.id in
+            Alcotest.(check string)
+              "still no-access" "no-access"
+              (Role.string_of_instance (Result.get_ok u').instance_role);
+            let+ owners_after =
+              Lwt.map
+                (List.filter (fun (u : Store.user) ->
+                     u.instance_role = Role.Owner))
+                (users_of env)
+            in
+            Alcotest.(check int)
+              "owners"
+              (List.length owners_before)
+              (List.length owners_after)));
+    test "logins of one identity at once, on two servers, make one user"
+      (fun env ->
+        Test_db.with_second_store env.store (fun other ->
+            let* before = user_count env in
+            let create store i =
+              Store.create_oidc_user store ~id:(Store.new_id ())
+                ~email:"grace@example.com" ~password_hash:"x"
+                ~issuer:"https://idp.example" ~subject:"grace"
+                ~identity_email:None ~now:(Ptime_clock.now ())
+              |> Lwt.map (fun r -> (i, r))
+            in
+            let* results =
+              Lwt.all
+                (List.init 10 (fun i ->
+                     create (if i mod 2 = 0 then env.store else other) i))
+            in
+            let created =
+              List.filter
+                (function _, Ok (`Created _) -> true | _ -> false)
+                results
+            in
+            Alcotest.(check int) "created once" 1 (List.length created);
+            let ids =
+              List.filter_map
+                (function
+                  | _, Ok (`Created (u : Store.user) | `Existing u) -> Some u.id
+                  | _, Error e -> Alcotest.fail (Store.error_message e))
+                results
+            in
+            Alcotest.(check int)
+              "the same user" 1
+              (List.length (List.sort_uniq compare ids));
+            let+ after = user_count env in
+            Alcotest.(check int) "one user" (before + 1) after));
+  ]
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "keystile.web"
@@ -8013,6 +8332,7 @@ let () =
          ("api", tests);
          ("ui", ui_tests);
          ("oidc", oidc_tests);
+         ("oidc create users", oidc_create_tests);
          ("links", link_tests);
          ("i18n", i18n_tests);
          ("concurrency", concurrency_tests);

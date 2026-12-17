@@ -52,13 +52,46 @@ Keycloak or Pocket ID, as well as with passwords. For how it works, see
 
 ## Link each user
 
-keystile never creates users. An identity that is not linked to a user
-cannot log in. Link each user in one of two ways:
+By default, keystile never creates users. An identity that is not linked to
+a user cannot log in. Link each user in one of two ways:
 
 - The user logs in with their password, and selects
   **Link a Google account** on their **Account** page.
 - An owner selects **Create link URL** for the user on the **Users** page,
   and sends them the URL. It works once, for 24 hours.
+
+## Create users at their first login
+
+If the provider already decides who is on the team, keystile can create
+each member's user at their first login instead. The provider must put a
+claim in the ID token that only the team has, such as `groups` with
+`keystile-users`. Add both flags:
+
+```sh
+keystile server ... \
+  --oidc-create-users \
+  --oidc-create-users-claim groups=keystile-users
+```
+
+Or set `KEYSTILE_OIDC_CREATE_USERS=true` and
+`KEYSTILE_OIDC_CREATE_USERS_CLAIM`. keystile refuses to start with
+`--oidc-create-users` alone, because every account at the provider would get
+a user.
+
+- The new user has the role `no-access`, and sees no vault until a vault
+  admin adds them. They can create their own API tokens.
+- The user's email is the ID token's `email`. The member must have one that
+  is not marked unverified and that no other user has. Otherwise no user is
+  created, and an owner adds them as above.
+- Each creation is in the [record of changes](/keystile/how-it-works/record-of-changes/)
+  as `user.create`.
+- The claim is checked only when the user is created. When someone leaves
+  the team, delete their user.
+
+Some providers leave groups out of the ID token unless they are asked for.
+Keycloak needs a group mapper with **Add to ID token** on, for example.
+For how keystile compares the claim, see
+[OpenID Connect](/keystile/how-it-works/authentication/#creating-users-at-their-first-login).
 
 ## Confirming actions
 

@@ -186,6 +186,23 @@ val login_identity :
   t -> issuer:string -> subject:string -> now:Ptime.t -> user option r
 (** The user linked to an identity, marking the login. *)
 
+val create_oidc_user :
+  t ->
+  id:string ->
+  email:string ->
+  password_hash:string ->
+  issuer:string ->
+  subject:string ->
+  identity_email:string option ->
+  now:Ptime.t ->
+  [ `Created of user | `Existing of user ] r
+(** For an identity linked to no user: creates a user with the ID [id] and the
+    instance role [no-access], links the identity to it, and marks the login, in
+    one transaction that records [user.create] (with [via] [oidc]) and
+    [identity.link]. When the identity is linked already (another login of it
+    won), marks the login and gives that user. A conflict if [email] is another
+    user's: users are never matched by email. *)
+
 val list_identities : ?user_id:string -> t -> identity list r
 (** Of one user, or of all, oldest first. *)
 

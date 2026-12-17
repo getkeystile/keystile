@@ -1262,6 +1262,96 @@ let oidc_reauth (t : t) req (o : Api.oidc) (id : Oidc.identity) (p : Api.reauth)
                o.name))
   | Ok _ -> fail "other_user" (m.reauth_other_user o.name)
 
+(* The identity's user, found or just created, gets a UI session. *)
+let log_in_after_oidc (t : t) req (id : Oidc.identity) (u : Store.user) drop =
+  let* r = start_ui_session t u in
+  match r with
+  | Error e ->
+      Lwt.bind
+        (oidc_failed t req ~status:`Internal_Server_Error
+           (Store.error_message e))
+        drop
+  | Ok token ->
+      Dream.info (fun log ->
+          log "OIDC login: user %s as %s at %s" u.id
+            (Request_syntax.escape id.subject)
+            (Request_syntax.escape id.issuer));
+      let* resp = respond (moving_on req "/vaults") in
+      set_session_cookie t req resp token;
+      drop resp
+
+(* An identity linked to no user, with --oidc-create-users: a user with the
+   role no-access, never more, when the ID token has the claim and an email
+   that is safe to keep, and that no other user has. Users are never matched
+   by email: another user's email is refused. See ADR 045. *)
+let create_oidc_user (t : t) req (o : Api.oidc) claim (id : Oidc.identity) =
+  let m = msgs req in
+  let refuse status reason message =
+    Dream.warning (fun log ->
+        log
+          "OIDC login refused: %s at %s is linked to no user, and no user was \
+           created: %s"
+          (Request_syntax.escape id.subject)
+          (Request_syntax.escape id.issuer)
+          reason);
+    Lwt.return (Error (status, message))
+  in
+  if not (Oidc.has_claim claim id) then
+    refuse `Forbidden
+      ("the ID token lacks " ^ Oidc.string_of_required_claim claim)
+      (m.no_claim o.name)
+  else
+    match id.email with
+    | None -> refuse `Forbidden "the ID token has no email" (m.no_email o.name)
+    | Some _ when Oidc.email_verified id = Some false ->
+        refuse `Forbidden "the email is not verified" (m.no_email o.name)
+    | Some e when not (Oidc.usable_email e) ->
+        refuse `Forbidden "the email is not one keystile keeps"
+          (m.no_email o.name)
+    | Some email -> (
+        let user_id = Store.new_id () in
+        (* A password that nobody knows: the user logs in at the provider. *)
+        let password_hash =
+          Crypto.hash_password ~params:t.scrypt
+            (Crypto.base64url (Crypto.random 32))
+        in
+        let* r =
+          Store.as_actor
+            {
+              Store.actor_kind = "user";
+              actor_id = Some user_id;
+              actor_label = email;
+              auth_kind = "oidc";
+              auth_id = None;
+            }
+          @@ fun () ->
+          Store.create_oidc_user t.store ~id:user_id ~email ~password_hash
+            ~issuer:id.issuer ~subject:id.subject ~identity_email:id.email
+            ~now:(t.now ())
+        in
+        match r with
+        | Ok (`Existing u) -> Lwt.return (Ok u)
+        | Ok (`Created u) ->
+            Dream.info (fun log ->
+                log "OIDC: created user %s (no-access) for %s at %s" u.id
+                  (Request_syntax.escape id.subject)
+                  (Request_syntax.escape id.issuer));
+            Lwt.return (Ok u)
+        | Error (Store.Conflict _) -> (
+            (* The email is another user's, or a login of the same identity
+               on another server linked it first. *)
+            let* again =
+              Store.login_identity t.store ~issuer:id.issuer ~subject:id.subject
+                ~now:(t.now ())
+            in
+            match again with
+            | Ok (Some u) -> Lwt.return (Ok u)
+            | _ ->
+                refuse `Conflict "the email belongs to another user"
+                  (m.email_taken o.name))
+        | Error e ->
+            Lwt.return (Error (`Internal_Server_Error, Store.error_message e)))
+
 let get_oidc_callback (t : t) req =
   let m = msgs req in
   match t.oidc with
@@ -1301,28 +1391,22 @@ let get_oidc_callback (t : t) req =
                 (oidc_failed t req ~status:`Internal_Server_Error
                    (Store.error_message e))
                 drop
-          | Ok None ->
-              Dream.warning (fun log ->
-                  log "OIDC login refused: %s at %s is linked to no user"
-                    id.subject id.issuer);
-              Lwt.bind
-                (oidc_failed t req ~status:`Forbidden (m.not_linked o.name))
-                drop
-          | Ok (Some u) -> (
-              let* r = start_ui_session t u in
+          | Ok None -> (
+              let* r =
+                match o.create_users with
+                | None ->
+                    Dream.warning (fun log ->
+                        log "OIDC login refused: %s at %s is linked to no user"
+                          (Request_syntax.escape id.subject)
+                          (Request_syntax.escape id.issuer));
+                    Lwt.return (Error (`Forbidden, m.not_linked o.name))
+                | Some claim -> create_oidc_user t req o claim id
+              in
               match r with
-              | Error e ->
-                  Lwt.bind
-                    (oidc_failed t req ~status:`Internal_Server_Error
-                       (Store.error_message e))
-                    drop
-              | Ok token ->
-                  Dream.info (fun log ->
-                      log "OIDC login: user %s as %s at %s" u.id id.subject
-                        id.issuer);
-                  let* resp = respond (moving_on req "/vaults") in
-                  set_session_cookie t req resp token;
-                  drop resp))
+              | Error (status, message) ->
+                  Lwt.bind (oidc_failed t req ~status message) drop
+              | Ok u -> log_in_after_oidc t req id u drop)
+          | Ok (Some u) -> log_in_after_oidc t req id u drop)
       | Ok (id, Api.Link { user_id; link_url }) -> (
           let now = t.now () in
           (* The record names the user by its email, as for other actors. *)
