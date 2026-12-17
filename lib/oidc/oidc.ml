@@ -145,7 +145,7 @@ type token_error =
   | `Too_old
   | `Nonce ]
 
-type claims = { sub : string; email : string option }
+type claims = { sub : string; email : string option; auth_time : float option }
 
 let leeway = 60
 let max_age = 600
@@ -221,7 +221,12 @@ let check_claims ~issuer ~client_id ~nonce ~now j =
   in
   match string_member "sub" j with
   | Some sub when sub <> "" && String.length sub <= 255 ->
-      Ok { sub; email = string_member "email" j }
+      Ok
+        {
+          sub;
+          email = string_member "email" j;
+          auth_time = number "auth_time" j;
+        }
   | _ -> Error (`Malformed "no sub")
 
 let verify_id_token ~keys ~issuer ~client_id ~nonce ~now token =
@@ -368,7 +373,12 @@ let create ?flows ?max_flows config http =
 
 let config t = t.config
 
-type identity = { issuer : string; subject : string; email : string option }
+type identity = {
+  issuer : string;
+  subject : string;
+  email : string option;
+  auth_time : float option;
+}
 
 type error =
   [ `No_flow
@@ -432,7 +442,7 @@ let provider t ~now =
 let discover t ~now =
   Lwt.map (Result.map ignore) (provider t ~now:(Ptime.to_float_s now))
 
-let start t ~now data =
+let start ?(fresh = false) t ~now data =
   let now_s = Ptime.to_float_s now in
   let* p = provider t ~now:now_s in
   match p with
@@ -455,16 +465,18 @@ let start t ~now data =
       | Ok () ->
           let uri =
             Uri.add_query_params' p.authorization_endpoint
-              [
-                ("response_type", "code");
-                ("client_id", t.config.client_id);
-                ("redirect_uri", t.config.redirect_uri);
-                ("scope", "openid email");
-                ("state", f.state);
-                ("nonce", f.nonce);
-                ("code_challenge", pkce_challenge f.verifier);
-                ("code_challenge_method", "S256");
-              ]
+              ([
+                 ("response_type", "code");
+                 ("client_id", t.config.client_id);
+                 ("redirect_uri", t.config.redirect_uri);
+                 ("scope", "openid email");
+                 ("state", f.state);
+                 ("nonce", f.nonce);
+                 ("code_challenge", pkce_challenge f.verifier);
+                 ("code_challenge_method", "S256");
+               ]
+              @ if fresh then [ ("prompt", "login"); ("max_age", "0") ] else []
+              )
           in
           Ok (key, uri))
 
@@ -596,6 +608,7 @@ let finish t ~now ~flow query =
                                 issuer = p.issuer;
                                 subject = c.sub;
                                 email = c.email;
+                                auth_time = c.auth_time;
                               },
                               f.data )))))
       | _ -> Lwt.return (Error `State))

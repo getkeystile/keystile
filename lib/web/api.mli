@@ -1,12 +1,33 @@
 (** The Web API: JSON under [/api/v1]. See "Web API" in [docs/architecture.md]
     and [docs/openapi.yaml]. *)
 
+type reauth = {
+  reauth_user : string;
+  session_hash : string;  (** The hash of the UI session's token. *)
+  csrf : string;
+      (** The UI session's CSRF token, for the form of the page that the
+          provider's callback returns, which has no session cookie. *)
+  path : string;  (** The route of the action, a POST. *)
+  form : (string * string) list;  (** Its fields, without the CSRF token. *)
+  back : string;  (** The page the form was sent from. *)
+  created : float;  (** Unix time. *)
+  asked_provider : float option;
+      (** When the browser was sent to the provider to log in again. *)
+  confirmed : bool;  (** The provider has authenticated the user again. *)
+}
+(** An action of the Web UI that waits until the user confirms it is them. It
+    holds the action's form, which may hold secrets, so it is only kept sealed
+    with the data key, and never logged. *)
+
 (** What a login with the OpenID Connect provider is for. *)
 type intent =
   | Log_in  (** Logging in to the Web UI. *)
   | Link of { user_id : string; link_url : string option }
       (** Linking the identity to a user: from the user's account page, or with
           a link URL (its ID). *)
+  | Reauth of reauth
+      (** Confirming an action (and, waiting in the same table without the
+          provider, an action that waits for the password). *)
 
 type oidc = {
   client : intent Keystile_oidc.Oidc.t;

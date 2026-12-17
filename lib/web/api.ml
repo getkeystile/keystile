@@ -3,8 +3,26 @@ open Keystile_core
 module Store = Keystile_store.Store
 module Crypto = Keystile_crypto.Crypto
 
+(* An action of the Web UI that waits until the user confirms it is them.
+   See "Confirming it is you" in site/src/content/docs/how-it-works/web-ui.md. *)
+type reauth = {
+  reauth_user : string;
+  session_hash : string;
+  csrf : string;
+  path : string;
+  form : (string * string) list;
+  back : string;
+  created : float;
+  asked_provider : float option;
+  confirmed : bool;
+}
+
 (* What a login with the OpenID Connect provider is for. *)
-type intent = Log_in | Link of { user_id : string; link_url : string option }
+type intent =
+  | Log_in
+  | Link of { user_id : string; link_url : string option }
+  | Reauth of reauth
+
 type oidc = { client : intent Keystile_oidc.Oidc.t; name : string }
 
 module Oidc = Keystile_oidc.Oidc
@@ -18,6 +36,24 @@ let intent_to_json = function
           ("user_id", `String user_id);
           ("link_url", match link_url with Some u -> `String u | None -> `Null);
         ]
+  | Reauth r ->
+      `Assoc
+        [
+          ("intent", `String "reauth");
+          ("user_id", `String r.reauth_user);
+          ("session_hash", `String r.session_hash);
+          ("csrf", `String r.csrf);
+          ("path", `String r.path);
+          ("back", `String r.back);
+          ( "form",
+            `List
+              (List.map (fun (k, v) -> `List [ `String k; `String v ]) r.form)
+          );
+          ("created", `Float r.created);
+          ( "asked_provider",
+            match r.asked_provider with Some f -> `Float f | None -> `Null );
+          ("confirmed", `Bool r.confirmed);
+        ]
 
 let intent_of_json j =
   let open Yojson.Safe.Util in
@@ -28,6 +64,23 @@ let intent_of_json j =
         {
           user_id = to_string (member "user_id" j);
           link_url = to_string_option (member "link_url" j);
+        }
+  | `String "reauth" ->
+      let pair = function
+        | `List [ `String k; `String v ] -> (k, v)
+        | j -> raise (Type_error ("not a field", j))
+      in
+      Reauth
+        {
+          reauth_user = to_string (member "user_id" j);
+          session_hash = to_string (member "session_hash" j);
+          csrf = Option.value ~default:"" (to_string_option (member "csrf" j));
+          path = to_string (member "path" j);
+          back = to_string (member "back" j);
+          form = List.map pair (to_list (member "form" j));
+          created = to_number (member "created" j);
+          asked_provider = to_number_option (member "asked_provider" j);
+          confirmed = to_bool (member "confirmed" j);
         }
   | _ -> raise (Type_error ("unknown intent", j))
 

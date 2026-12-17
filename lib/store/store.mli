@@ -137,6 +137,11 @@ val set_instance_role : t -> string -> Role.instance -> user r
 
 val set_password_hash : t -> user_id:string -> string -> unit r
 
+val record_failed_reauth : t -> user_id:string -> reason:string -> unit r
+(** Records [user.reauth_fail] with [reason]: a user of the Web UI did not
+    confirm a sensitive action, such as with a wrong password. Changes nothing
+    else. *)
+
 val create_ui_session :
   t -> user_id:string -> token_hash:string -> expires_at:Ptime.t -> unit r
 

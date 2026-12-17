@@ -8,10 +8,17 @@ val start : ?tls:Tls.Config.server -> unit -> t Lwt.t
 
 val issuer : t -> string
 
-val authorize : t -> subject:string -> Uri.t -> (string * string) list
+val authorize :
+  ?auth_time:int option ->
+  t ->
+  subject:string ->
+  Uri.t ->
+  (string * string) list
 (** What the provider does in the browser: [subject] logs in, and the provider
     gives the query to send back to the redirect URI, with a code that its token
-    endpoint takes once, with the PKCE verifier and the same redirect URI. *)
+    endpoint takes once, with the PKCE verifier and the same redirect URI. The
+    ID token's [auth_time] is [auth_time] (Unix time; [None] leaves it out), by
+    default now. *)
 
 val token_requests : t -> (string * string) list list
 (** The forms sent to the token endpoint, the last first. *)

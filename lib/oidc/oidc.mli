@@ -54,7 +54,12 @@ type token_error =
   | `Too_old  (** Issued more than 10 minutes ago. *)
   | `Nonce ]
 
-type claims = { sub : string; email : string option }
+type claims = {
+  sub : string;
+  email : string option;
+  auth_time : float option;
+      (** When the user last authenticated at the provider, Unix time. *)
+}
 
 val leeway : int
 (** 60 seconds, for clocks that differ. *)
@@ -130,7 +135,12 @@ val with_flows : 'a t -> 'a flows -> 'a t
 
 val config : 'a t -> config
 
-type identity = { issuer : string; subject : string; email : string option }
+type identity = {
+  issuer : string;
+  subject : string;
+  email : string option;
+  auth_time : float option;  (** The ID token's [auth_time], if it has one. *)
+}
 
 type error =
   [ `No_flow  (** No flow for the cookie: missing, used, or expired. *)
@@ -159,13 +169,16 @@ val form_encode : string -> string
     of RFC 3986. *)
 
 val start :
+  ?fresh:bool ->
   'a t ->
   now:Ptime.t ->
   'a ->
   (string * Uri.t, [> `Unavailable of string ]) result Lwt.t
 (** Begins a flow: a new state, nonce and PKCE verifier, kept for
     {!flow_lifetime}. Gives the flow's key, for a cookie, and where to send the
-    browser. Fetches the discovery document if it has not been fetched. *)
+    browser. Fetches the discovery document if it has not been fetched. With
+    [~fresh:true], asks the provider to authenticate the user again, with
+    [prompt=login] and [max_age=0]: the ID token then carries [auth_time]. *)
 
 val finish :
   'a t ->

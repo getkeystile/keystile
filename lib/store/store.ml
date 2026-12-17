@@ -838,6 +838,14 @@ let set_password_hash pool ~user_id hash =
            "UPDATE users SET password_hash = ? WHERE id = ?")
         (hash, user_id))
 
+(* A failed attempt to confirm an action: only a record, which says why. *)
+let record_failed_reauth pool ~user_id ~reason =
+  write pool (fun c ->
+      let+? email = user_email c user_id in
+      record "user.reauth_fail" ~target_kind:"user" ~target_id:user_id
+        ?target_name:email
+        ~changes:[ ("reason", `String reason) ])
+
 let create_ui_session pool ~user_id ~token_hash ~expires_at =
   let n = now () in
   write pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->

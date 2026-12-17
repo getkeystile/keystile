@@ -13,6 +13,7 @@ type grant = {
   challenge : string;
   nonce : string;
   subject : string;
+  auth_time : int option;
 }
 
 type t = {
@@ -31,15 +32,19 @@ let id_token t (g : grant) =
   let header = `Assoc [ ("alg", `String "RS256"); ("kid", `String "k1") ] in
   let payload =
     `Assoc
-      [
-        ("iss", `String t.issuer);
-        ("sub", `String g.subject);
-        ("aud", `String g.client_id);
-        ("exp", `Int (now + 300));
-        ("iat", `Int now);
-        ("nonce", `String g.nonce);
-        ("email", `String (g.subject ^ "@example.com"));
-      ]
+      ([
+         ("iss", `String t.issuer);
+         ("sub", `String g.subject);
+         ("aud", `String g.client_id);
+         ("exp", `Int (now + 300));
+         ("iat", `Int now);
+         ("nonce", `String g.nonce);
+         ("email", `String (g.subject ^ "@example.com"));
+       ]
+      @
+      match g.auth_time with
+      | Some at -> [ ("auth_time", `Int at) ]
+      | None -> [])
   in
   let input = b64 (json header) ^ "." ^ b64 (json payload) in
   input ^ "." ^ b64 (Rsa.PKCS1.sign ~hash:`SHA256 ~key:t.key (`Message input))
@@ -191,9 +196,13 @@ let issuer t = t.issuer
 let token_requests t = t.token_requests
 
 (* The browser at the provider: [subject] logs in, and the provider sends
-   the browser back with a code. Gives the query of the redirect. *)
-let authorize t ~subject authorization_uri =
+   the browser back with a code. Gives the query of the redirect. The ID token
+   says that the user authenticated at [auth_time]: now by default, or not
+   at all with [None]. *)
+let authorize ?auth_time t ~subject authorization_uri =
   let q k = Option.get (Uri.get_query_param authorization_uri k) in
+  let now = int_of_float (Ptime.to_float_s (Ptime_clock.now ())) in
+  let auth_time = Option.value auth_time ~default:(Some now) in
   let code = b64 (Crypto.random 16) in
   Hashtbl.replace t.grants code
     {
@@ -202,5 +211,6 @@ let authorize t ~subject authorization_uri =
       challenge = q "code_challenge";
       nonce = q "nonce";
       subject;
+      auth_time;
     };
   [ ("state", q "state"); ("code", code) ]

@@ -156,6 +156,34 @@ failed, at most every 10 seconds. The keys are fetched again for an unknown
 key, at most every 5 minutes. The provider must use HTTPS, or HTTP to
 loopback.
 
+### Confirming an action at the provider
+
+A user can [confirm a sensitive action](/keystile/how-it-works/web-ui/#confirming-it-is-you)
+by logging in at the provider again, if their account is linked there.
+`/reauth/oidc` starts a flow as for a login, with the waiting action in it,
+and asks the provider with `prompt=login` and `max_age=0` to authenticate
+the user again. At `/oidc/callback`, keystile checks the ID token as above,
+and then that:
+
+- the identity is linked to the user who sent the action;
+- the ID token has `auth_time`, no earlier than when the browser left for
+  the provider (with the leeway);
+- the action has waited less than 5 minutes.
+
+Otherwise nothing is done, the page says why, and the failure is recorded
+as `user.reauth_fail`. A provider that leaves out `auth_time` cannot confirm
+actions: OpenID Connect requires it when `max_age` is asked for, and
+keystile does not fall back to `iat`. Its users confirm with their password
+instead. With `--no-password-login`, restart the server for a while without
+it, and let a user with a password do the action.
+
+The callback does not do the action, and the UI session's `Strict` cookie
+does not come back from the provider anyway. It answers with a page that
+shows the action and a button. The key of the confirmed action is only in
+that page, never in a cookie. The button sends a POST to `/reauth/finish`
+from the Web UI's own origin, with the UI session's cookie again, and the
+action is done once, for the same UI session.
+
 ### Linking an identity
 
 Only an identity (issuer and subject) that is linked to a user logs in.
