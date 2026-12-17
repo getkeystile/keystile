@@ -22,7 +22,7 @@ them.
   directory. Do not print `KEYSTILE_TOKEN`, nor `HTTPS_PROXY` (its user part
   is your session token), nor write them to files or logs. Why: keystile
   exists so that an agent cannot leak what it never sees.
-- **A dummy value is correct.** `ANTHROPIC_API_KEY=dummy`, `GH_TOKEN=dummy`
+- **A dummy value is correct.** `OPENAI_API_KEY=dummy`, `GH_TOKEN=dummy`
   and the like are on purpose: keystile replaces the header upstream. Do not
   look for the real value or swap it in.
 - **Do not get around the proxy.** No unsetting `HTTPS_PROXY`, no `NO_PROXY`
