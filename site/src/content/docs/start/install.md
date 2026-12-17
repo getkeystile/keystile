@@ -71,6 +71,11 @@ version, add `@<version>`, such as `github:getkeystile/keystile@0.1.0`.
      --signer-workflow getkeystile/keystile/.github/workflows/release.yml
    ```
 
+   The release also has the attestation as
+   `keystile_<version>_<os>_<arch>.intoto.jsonl`. To check the archive with
+   that file instead of fetching the attestation from GitHub, add
+   `--bundle keystile_<version>_<os>_<arch>.intoto.jsonl`.
+
 4. Extract the archive, and put `keystile` in a directory on your `PATH`.
 
 The binary needs no other files. Its libraries are linked in, statically
