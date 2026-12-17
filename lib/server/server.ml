@@ -190,9 +190,14 @@ let retention store =
 
 let trim_logs store ~now =
   let* r = retention store in
+  (* The epoch, so that nothing is trimmed, for more days than a time can go
+     back, or than an int holds as seconds: those would wrap around, even to a
+     time in the future, which trims everything. *)
   let days_ago d =
-    Option.value ~default:Ptime.epoch
-      (Ptime.sub_span now (Ptime.Span.of_int_s (d * 86_400)))
+    if d > max_int / 86_400 then Ptime.epoch
+    else
+      Option.value ~default:Ptime.epoch
+        (Ptime.sub_span now (Ptime.Span.of_int_s (d * 86_400)))
   in
   let*? () =
     store_r

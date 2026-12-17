@@ -398,6 +398,41 @@ let retention_tests =
                 Ok ()
             | Error e, _ | _, Error e -> Error (Store.error_message e))
         |> get "store");
+    test "a retention whose seconds overflow keeps every log" (fun dir ->
+        let* () = get "init" (init dir) in
+        Server.with_store (Data_dir dir) (fun store ->
+            let* vault = Store.create_vault store ~name:"main" ~policy:Deny in
+            let vault_id = (Result.get_ok vault).id in
+            let now = Ptime_clock.now () in
+            let year_ago =
+              Option.get (Ptime.sub_span now (Ptime.Span.of_int_s 31_536_000))
+            in
+            let* () =
+              Lwt_list.iter_s
+                (fun time ->
+                  Lwt.map Result.get_ok
+                    (Store.insert_log store (log_entry ~vault_id time)))
+                [ year_ago; now ]
+            in
+            let+ () =
+              Lwt_list.iter_s
+                (fun days ->
+                  let days = string_of_int days in
+                  let* r = Store.set_setting store "log_retention_days" days in
+                  Result.get_ok r;
+                  let* () = get "trim" (Server.trim_logs store ~now) in
+                  let+ logs =
+                    Store.list_logs store ~vault_id Store.default_filter
+                  in
+                  Alcotest.(check int)
+                    (days ^ " days: rows left")
+                    2
+                    (List.length (Result.get_ok logs)))
+                (* As seconds, the last one wraps around to -86400: tomorrow. *)
+                [ max_int / 86_400; (max_int / 86_400) + 1; max_int ]
+            in
+            Ok ())
+        |> get "store");
   ]
 
 let read_status ic =
