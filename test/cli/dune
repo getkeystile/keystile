@@ -33,3 +33,7 @@
   tls-lwt
   x509
   ptime))
+
+(cram
+ (applies_to trust)
+ (deps negative-serial.pem))

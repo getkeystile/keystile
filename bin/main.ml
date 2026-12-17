@@ -179,11 +179,15 @@ let setup_logs ?(level = Logs.Info) verbose =
   Fmt_tty.setup_std_outputs ();
   Logs.set_reporter (Logs_fmt.reporter ());
   Logs.set_level (Some (if verbose then Logs.Debug else level));
-  (* Reading the system trust store warns about every odd certificate in it. *)
+  (* Reading the system trust store warns about every odd certificate in it,
+     such as a root with a negative serial number. x509's sources are
+     x509.decoding and x509.validation. *)
   if not verbose then
     List.iter
       (fun s ->
-        if Logs.Src.name s = "x509" then Logs.Src.set_level s (Some Logs.Error))
+        let n = Logs.Src.name s in
+        if n = "x509" || String.starts_with ~prefix:"x509." n then
+          Logs.Src.set_level s (Some Logs.Error))
       (Logs.Src.list ())
 
 (* --json and --no-input, which every command but server takes. *)
