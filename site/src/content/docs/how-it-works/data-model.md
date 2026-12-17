@@ -31,6 +31,7 @@ fixed width. Names (vault, service, agent) are slugs: 3 to 64 characters of `a-z
 | `agents` | `id`, `name`, `description`, `created_at`, `updated_at` | |
 | `agent_vaults` | `agent_id`, `vault_id`, `created_at` | Which vaults an agent may use. |
 | `run_tokens` | `id`, `name`, `agent_id`, `vault_id`, `token_hash`, `created_by`, `created_at`, `last_used_at`, `expires_at` | For `keystile run`: they can only create the sessions of one agent on one vault (see [Run tokens](/keystile/how-it-works/authentication/#run-tokens)). `expires_at` may be null. |
+| `agent_tokens` | `id`, `agent_id`, `name`, `token_hash`, `created_by`, `created_at`, `last_used_at`, `expires_at` | For the proxy, on every vault that the agent has access to (see [Agent tokens](/keystile/how-it-works/authentication/#agent-tokens)). Deleted when revoked, and when the owner who created it is deleted or is no longer an owner. `last_used_at` is updated at most every 10 minutes; `expires_at` may be null. |
 | `sessions` | `id`, `agent_id`, `vault_id`, `token_hash`, `created_by`, `created_at`, `expires_at`, `revoked_at`, `run_token_id`, `label` | Agents' sessions. `run_token_id` is the run token that created the session, if any. |
 | `proposals` | `id`, `vault_id`, `agent_id`, `agent_name`, `session_id`, `session_label`, `status`, `services`, `credentials`, `message`, `created_at`, `expires_at`, `decided_by`, `decided_at`, `reason` | See [Proposals](/keystile/how-it-works/proposals/). `services` and `credentials` (the slots) are JSON, without values. |
 | `request_logs` | see [Request log](/keystile/how-it-works/request-log/) | |
@@ -39,7 +40,7 @@ fixed width. Names (vault, service, agent) are slugs: 3 to 64 characters of `a-z
 
 Deleting a vault deletes its credentials, services, agents' access,
 sessions and log rows (foreign keys with `ON DELETE CASCADE`). Deleting an
-agent deletes its access, sessions and run tokens. Its log rows keep the
+agent deletes its access, sessions, run tokens and agent tokens. Its log rows keep the
 agent's name. Access, sessions and run tokens refer to the agent and the
 vault by ID, so renaming either keeps them.
 

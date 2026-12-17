@@ -54,6 +54,10 @@ Saving a setting unchanged records nothing.
   with a `reason`.
 - Deleting an agent records `agent.revoke` in each vault it had access to,
   with a `reason`.
+- Agent tokens are recorded as `agent_token.create` and `agent_token.delete`,
+  in no vault. Deleting a user, or taking an owner's role away, records
+  `agent_token.delete` for each agent token that the user created, with a
+  `reason`.
 - Proposals that expire are recorded as `system`, with `proposal.expire` and
   the reason.
 - A sensitive action of the Web UI that was not confirmed (a wrong

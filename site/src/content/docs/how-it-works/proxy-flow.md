@@ -14,14 +14,19 @@ password as `Proxy-Authorization: Basic base64(token:vault)`. keystile also
 accepts `Proxy-Authorization: Bearer <token>`.
 
 The vault part is optional, because a session belongs to one vault. When it
-is there, it must name that vault.
+is there, it must name that vault. With an
+[agent token](/keystile/how-it-works/authentication/#agent-tokens) in place
+of the session token, the vault part is required: it picks the vault, which
+may differ from one request to the next.
 
 ## HTTPS
 
 1. The client sends `CONNECT api.example.com:443`.
 2. keystile reads the token from `Proxy-Authorization`, hashes it, and looks
    up a session that is not expired or revoked, and whose agent still has
-   access to the vault. Otherwise it answers 407.
+   access to the vault. For an agent token, it looks up the token and the
+   vault of `Proxy-Authorization` together, and the agent's access there.
+   Otherwise it answers 407.
 3. If no enabled service of the vault matches the host and port, whatever
    the path, and the vault's policy is `deny`, keystile answers 403. The
    body names the host and the vault, and keystile logs the refusal. TLS is
@@ -95,7 +100,8 @@ The hop from the agent to the proxy is plain HTTP in both cases. See
 
 keystile checks the session again for each request. So a session that is
 revoked or expires stops working on open connections too, and new requests
-and connections on it are refused.
+and connections on it are refused. An agent token is checked again the same
+way, with its vault.
 
 A WebSocket connection is the exception. Once it is upgraded, keystile
 relays bytes without looking at them, and the connection stays open until

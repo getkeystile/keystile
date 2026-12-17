@@ -52,9 +52,9 @@ column does not decrypt.
 
 ## Tokens
 
-UI sessions, API tokens, run tokens and sessions use tokens of 256 random
-bits, in base64url, with a prefix: `ks_ui_`, `ks_api_`, `ks_run_` and
-`ks_sess_`. The prefix lets secret scanners find them.
+UI sessions, API tokens, run tokens, sessions and agent tokens use tokens of
+256 random bits, in base64url, with a prefix: `ks_ui_`, `ks_api_`,
+`ks_run_`, `ks_sess_` and `ks_agent_`. The prefix lets secret scanners find them.
 
 keystile stores only the SHA-256 hash of a token, and shows the token once.
 

@@ -88,9 +88,71 @@ let conn_of (ic, oc) =
   let count = { Http_client.read = 0; limit = max_int } in
   { ic = Ic.create (Http_client.limited count ic); oc; count }
 
-(* Sessions *)
+(* Sessions and agent tokens *)
 
-type session = { token_hash : string; usable : Store.usable }
+(* What a request came with: a session, of one vault, or an agent token, of
+   the vault that the proxy URL names. *)
+type via =
+  | Session of { id : string; label : string option }
+  | Agent_token of { id : string; name : string }
+
+type session = {
+  token_hash : string;
+  via : via;
+  agent_id : string;
+  agent_name : string;
+  vault : Store.vault;
+}
+
+let of_usable token_hash (u : Store.usable) =
+  {
+    token_hash;
+    via = Session { id = u.session_id; label = u.label };
+    agent_id = u.agent_id;
+    agent_name = u.agent_name;
+    vault = u.vault;
+  }
+
+let of_agent_use token_hash (u : Store.agent_use) =
+  {
+    token_hash;
+    via = Agent_token { id = u.token_id; name = u.token_name };
+    agent_id = u.agent_id;
+    agent_name = u.agent_name;
+    vault = u.vault;
+  }
+
+let lookup_failed what e =
+  Log.err (fun m -> m "%s lookup: %s" what (Store.error_message e));
+  None
+
+let find_session cfg ~token_hash =
+  let+ r = Store.find_usable_session cfg.store ~token_hash ~now:(cfg.now ()) in
+  match r with
+  | Ok u -> Option.map (of_usable token_hash) u
+  | Error e -> lookup_failed "session" e
+
+(* An agent token is looked up with the vault: a vault that does not exist,
+   one the agent has no access to and a token that is not valid all give
+   [None], and so the same 407. *)
+let find_agent_token ?(touch = false) cfg ~token_hash ~vault =
+  let now = cfg.now () in
+  let* r = Store.find_agent_use cfg.store ~token_hash ~vault ~now in
+  match r with
+  | Ok None -> Lwt.return_none
+  | Ok (Some u) ->
+      let+ () =
+        if touch then
+          let+ t = Store.touch_agent_token cfg.store u ~now in
+          Result.iter_error
+            (fun e ->
+              Log.warn (fun m ->
+                  m "agent token last use: %s" (Store.error_message e)))
+            t
+        else Lwt.return_unit
+      in
+      Some (of_agent_use token_hash u)
+  | Error e -> Lwt.return (lookup_failed "agent token" e)
 
 let authenticate cfg headers =
   match
@@ -98,29 +160,26 @@ let authenticate cfg headers =
   with
   | None -> Lwt.return_none
   | Some { token; vault } -> (
-      if Crypto.token_kind token <> Some Crypto.Proxy_session then
-        Lwt.return_none
-      else
-        let token_hash = Crypto.hash_token token in
-        let+ r =
-          Store.find_usable_session cfg.store ~token_hash ~now:(cfg.now ())
-        in
-        match r with
-        | Ok (Some usable) -> (
-            match vault with
-            | Some name when name <> usable.vault.name -> None
-            | _ -> Some { token_hash; usable })
-        | Ok None -> None
-        | Error e ->
-            Log.err (fun m -> m "session lookup: %s" (Store.error_message e));
-            None)
+      let token_hash = Crypto.hash_token token in
+      match (Crypto.token_kind token, vault) with
+      | Some Crypto.Proxy_session, _ -> (
+          let+ s = find_session cfg ~token_hash in
+          match (s, vault) with
+          | Some s, Some name when name <> s.vault.name -> None
+          | s, _ -> s)
+      | Some Crypto.Agent, Some vault ->
+          find_agent_token ~touch:true cfg ~token_hash ~vault
+      | _ -> Lwt.return_none)
 
+(* The session or agent token checked again, before each request. An agent
+   token records its use here too: a tunnel may carry requests for hours
+   after its CONNECT. *)
 let recheck cfg s =
-  let+ r =
-    Store.find_usable_session cfg.store ~token_hash:s.token_hash
-      ~now:(cfg.now ())
-  in
-  match r with Ok (Some usable) -> Some { s with usable } | _ -> None
+  match s.via with
+  | Session _ -> find_session cfg ~token_hash:s.token_hash
+  | Agent_token _ ->
+      find_agent_token ~touch:true cfg ~token_hash:s.token_hash
+        ~vault:s.vault.name
 
 let services cfg ~vault_id =
   let+ r = Store.proxy_services cfg.store ~vault_id in
@@ -201,10 +260,14 @@ let send_error ?(extra = []) ?proposals_url conn err ~message ~host ~vault =
     (Error.body ?proposals_url err ~message ~host ~vault)
 
 (* Where the agent can propose a service for a host that its vault refuses:
-   only when the vault takes proposals. *)
-let proposals_url cfg (vault : Store.vault) =
-  if vault.proposals_enabled then
-    Option.map (fun u -> u ^ "/api/v1/session/proposals") cfg.api_url
+   only when the vault takes proposals, and for a session: proposals are sent
+   with a session token. *)
+let proposals_url cfg session =
+  let vault = session.vault in
+  if
+    vault.proposals_enabled
+    && match session.via with Session _ -> true | Agent_token _ -> false
+  then Option.map (fun u -> u ^ "/api/v1/session/proposals") cfg.api_url
   else None
 
 let send_proxy_auth_required conn message =
@@ -242,10 +305,16 @@ let write_log cfg s ~started ~meth ~scheme ~(target : Target.t) ~path r =
     {
       log_id = 0;
       time = started;
-      vault_id = s.usable.vault.id;
-      agent_name = s.usable.agent_name;
-      session_id = Some s.usable.session_id;
-      session_label = s.usable.label;
+      vault_id = s.vault.id;
+      agent_name = s.agent_name;
+      session_id =
+        (match s.via with
+        | Session { id; _ } -> Some id
+        | Agent_token _ -> None);
+      session_label =
+        (match s.via with
+        | Session { label; _ } -> label
+        | Agent_token _ -> None);
       meth;
       scheme;
       host = target.host;
@@ -261,6 +330,14 @@ let write_log cfg s ~started ~meth ~scheme ~(target : Target.t) ~path r =
         max 0 (int_of_float (Ptime.Span.to_float_s elapsed *. 1000.));
       request_bytes = r.request_bytes;
       response_bytes = r.response_bytes;
+      agent_token_id =
+        (match s.via with
+        | Agent_token { id; _ } -> Some id
+        | Session _ -> None);
+      agent_token_name =
+        (match s.via with
+        | Agent_token { name; _ } -> Some name
+        | Session _ -> None);
     }
   in
   let+ res = Store.insert_log cfg.store entry in
@@ -472,7 +549,7 @@ let no_response_body ~meth status =
 let rec forward cfg session ~client ~scheme ~(target : Target.t)
     (req : Http.Request.t) ~path ~query =
   let started = cfg.now () in
-  let vault = session.usable.vault in
+  let vault = session.vault in
   let meth = Cohttp.Code.string_of_method req.meth in
   let scheme_name = match scheme with `Http -> "http" | `Https -> "https" in
   (* Control characters in the method and the path, which are refused below,
@@ -527,7 +604,7 @@ let rec forward cfg session ~client ~scheme ~(target : Target.t)
       match Decision.decide vault.policy services request with
       | Decision.Host_not_allowed ->
           refuse ~decision:"denied" Error.Host_not_allowed
-            ?proposals_url:(proposals_url cfg vault)
+            ?proposals_url:(proposals_url cfg session)
             (Printf.sprintf "no service of vault %s matches %s" vault.name
                target.host)
       | Decision.Service_disabled s ->
@@ -824,7 +901,9 @@ let rec tunnel cfg session client target =
   | `Ok req -> (
       let* s = recheck cfg session in
       match s with
-      | None -> send_proxy_auth_required client "the session is no longer valid"
+      | None ->
+          send_proxy_auth_required client
+            "the session or agent token is no longer valid"
       | Some session -> (
           if String.length req.resource = 0 || req.resource.[0] <> '/' then
             send_error client Error.Bad_request
@@ -848,7 +927,7 @@ let connect cfg session ~raw ~client (req : Http.Request.t) =
   | Error m ->
       send_error client Error.Bad_request ~message:m ~host:None ~vault:None
   | Ok target -> (
-      let vault = session.usable.vault in
+      let vault = session.vault in
       let started = cfg.now () in
       let* services = services cfg ~vault_id:vault.id in
       match services with
@@ -867,7 +946,7 @@ let connect cfg session ~raw ~client (req : Http.Request.t) =
             in
             let* () =
               send_error client Error.Host_not_allowed ~message
-                ?proposals_url:(proposals_url cfg vault)
+                ?proposals_url:(proposals_url cfg session)
                 ~host:(Some target.host) ~vault:(Some vault.name)
             in
             write_log cfg session ~started ~meth:"CONNECT" ~scheme:"https"
@@ -929,8 +1008,8 @@ let send_too_many_connections conn (session : session) =
   send_error conn Error.Too_many_connections
     ~message:
       (Printf.sprintf "agent %s has too many connections open"
-         session.usable.agent_name)
-    ~host:None ~vault:(Some session.usable.vault.name)
+         session.agent_name)
+    ~host:None ~vault:(Some session.vault.name)
 
 (* [held] is the agent that this connection counts for, once there is one. *)
 let rec plain cfg ~raw ~client ~held =
@@ -949,9 +1028,10 @@ let rec plain cfg ~raw ~client ~held =
       let* session = authenticate cfg req.headers in
       match session with
       | None ->
-          send_proxy_auth_required client "a valid session token is required"
+          send_proxy_auth_required client
+            "a valid session or agent token is required"
       | Some session ->
-          let id = session.usable.agent_id in
+          let id = session.agent_id in
           let over =
             !held = None
             && Option.value ~default:0 (Hashtbl.find_opt per_agent id)

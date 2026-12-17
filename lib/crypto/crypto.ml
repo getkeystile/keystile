@@ -140,20 +140,21 @@ let rewrap_dek ?params ~password ~new_password
 
 (* Tokens *)
 
-type token_kind = Ui_session | Api | Run | Proxy_session
+type token_kind = Ui_session | Api | Run | Proxy_session | Agent
 
 let token_prefix = function
   | Ui_session -> "ks_ui_"
   | Api -> "ks_api_"
   | Run -> "ks_run_"
   | Proxy_session -> "ks_sess_"
+  | Agent -> "ks_agent_"
 
 let new_token kind = token_prefix kind ^ base64url (random 32)
 
 let token_kind t =
   List.find_opt
     (fun k -> String.starts_with ~prefix:(token_prefix k) t)
-    [ Ui_session; Api; Run; Proxy_session ]
+    [ Ui_session; Api; Run; Proxy_session; Agent ]
 
 let hash_token t = Digestif.SHA256.(to_hex (digest_string t))
 

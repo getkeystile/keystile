@@ -640,6 +640,61 @@ val delete_run_token : t -> ?agent_id:string -> string -> now:Ptime.t -> unit r
 val find_run_token : t -> token_hash:string -> now:Ptime.t -> run_token option r
 (** A run token that has not expired; records its use. *)
 
+(** {1 Agent tokens}
+
+    An agent's token for the proxy, on every vault that the agent has access to:
+    the proxy URL names the vault, and the access is checked on every request.
+    Only an owner makes one, and it works only while that user is an owner. *)
+
+type agent_token = {
+  id : string;
+  agent_id : string;
+  agent_name : string;
+  name : string;
+  created_by : string option;
+  created_by_email : string option;  (** The owner who made it. *)
+  created_at : Ptime.t;
+  last_used_at : Ptime.t option;
+  expires_at : Ptime.t option;  (** [None]: it does not expire. *)
+}
+
+val max_agent_token_name : int
+
+val create_agent_token :
+  t ->
+  agent_id:string ->
+  name:string ->
+  token_hash:string ->
+  created_by:string ->
+  expires_at:Ptime.t option ->
+  agent_token r
+(** [Forbidden] if [created_by] is not an owner, read in the transaction that
+    writes it; [Invalid] for an empty name or one that is too long. *)
+
+val list_agent_tokens : t -> ?agent_id:string -> unit -> agent_token list r
+
+val delete_agent_token : t -> agent_id:string -> string -> unit r
+(** Revokes it: the row is deleted. [Not_found] unless it is [agent_id]'s. *)
+
+type agent_use = {
+  token_id : string;
+  token_name : string;
+  agent_id : string;
+  agent_name : string;
+  vault : vault;
+  last_used_at : Ptime.t option;
+}
+
+val find_agent_use :
+  t -> token_hash:string -> vault:string -> now:Ptime.t -> agent_use option r
+(** The agent token of [token_hash] on the vault named [vault], if it has not
+    expired, its maker is an owner and its agent has access to the vault. Every
+    other case is [None], in one query, so that the answer does not tell a vault
+    that does not exist from one without access. *)
+
+val touch_agent_token : t -> agent_use -> now:Ptime.t -> unit r
+(** Sets [last_used_at] when it is older than 10 minutes. *)
+
 (** {1 Request log} *)
 
 type log_entry = {
@@ -663,6 +718,9 @@ type log_entry = {
   duration_ms : int;
   request_bytes : int;
   response_bytes : int;
+  agent_token_id : string option;
+      (** The agent token that the request came with, if not a session. *)
+  agent_token_name : string option;  (** Its name when it was used. *)
 }
 
 val log_text : string -> string

@@ -2,7 +2,7 @@
 (* The model that CI checks. See README.md. *)
 EXTENDS Keystile, TLC
 
-CONSTANTS v1, v2, a1, u1, c1, c2, t1, t2, s1, s2, s3, s4, s5, k1
+CONSTANTS v1, v2, a1, u1, c1, c2, t1, g1, s1, s2, s3, s4, s5, k1
 
 HostA == [label |-> "a", domain |-> "example"]
 HostE == [label |-> "evil", domain |-> "test"]
@@ -14,10 +14,12 @@ MCVaults == {v1, v2}
 MCAgents == {a1}
 MCUsers == {u1}
 MCCreds == {c1, c2}
-MCSessions == {t1, t2}
+MCSessions == {t1}
 MCSessAgent == [t \in MCSessions |-> a1]
-MCSessVault == (t1 :> v1) @@ (t2 :> v2)
+MCSessVault == (t1 :> v1)
 MCSessUser == [t \in MCSessions |-> u1]
+MCTokens == {g1}
+MCTokAgent == [k \in MCTokens |-> a1]
 MCServices == {s1, s2, s3, s4, s5}
 MCSvc ==
        \* api: a.example with c1

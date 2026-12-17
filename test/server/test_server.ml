@@ -330,6 +330,8 @@ let log_entry ~vault_id time : Store.log_entry =
     duration_ms = 1;
     request_bytes = 0;
     response_bytes = 0;
+    agent_token_id = None;
+    agent_token_name = None;
   }
 
 let retention_tests =

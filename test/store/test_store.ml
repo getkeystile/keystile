@@ -53,7 +53,7 @@ let opening =
   [
     test_file "schema and file mode" (fun db path ->
         let+ v = ok "version" (Store.schema_version db) in
-        Alcotest.(check int) "version" 13 v;
+        Alcotest.(check int) "version" 14 v;
         Alcotest.(check int) "mode" 0o600 ((Unix.stat path).st_perm land 0o777));
     test_file "read-only: no migrations, no writes" (fun _ path ->
         (* An empty file stays empty: open_file would create the tables. *)
@@ -824,6 +824,127 @@ let sessions =
           "active" Store.max_active_sessions (List.length active));
   ]
 
+let agent_tokens =
+  [
+    test "an agent token works on the vaults its agent has access to" (fun db ->
+        let* main, member = maker_vault db in
+        let* other =
+          ok "other"
+            (Store.create_vault db ~created_by:member ~name:"other" ~policy:Deny)
+        in
+        let user email role =
+          ok email
+            (Store.create_user db ~email ~password_hash:"h" ~instance_role:role)
+        in
+        let* owner = user "owner@example.com" Owner in
+        let* a =
+          ok "agent" (Store.create_agent db ~name:"bot" ~description:"")
+        in
+        let* () =
+          ok "grant" (Store.grant db ~agent_id:a.id ~vault_id:main.id)
+        in
+        let now = Ptime_clock.now () in
+        let create ?(by = owner.id) ?expires_at ?(name = "prod") hash =
+          Store.create_agent_token db ~agent_id:a.id ~name ~token_hash:hash
+            ~created_by:by ~expires_at
+        in
+        let* () =
+          expect_error "a member" is_forbidden (create ~by:member "k0")
+        in
+        let* () = expect_error "no name" is_invalid (create ~name:" " "k0") in
+        let* k = ok "create" (create "k1") in
+        Alcotest.(check string) "agent" "bot" k.agent_name;
+        let find ?(hash = "k1") vault =
+          ok ("find " ^ vault)
+            (Store.find_agent_use db ~token_hash:hash ~vault ~now)
+        in
+        let found ?hash what vault expected =
+          let+ u = find ?hash vault in
+          Alcotest.(check (option (pair string string)))
+            what expected
+            (Option.map
+               (fun (u : Store.agent_use) -> (u.token_name, u.vault.name))
+               u)
+        in
+        let* () = found "main" "main" (Some ("prod", "main")) in
+        (* No access, and no such vault: the same answer. *)
+        let* () = found "no access" "other" None in
+        let* () = found "no such vault" "nope" None in
+        let* () = found ~hash:"k9" "no such token" "main" None in
+        let* () =
+          ok "grant other" (Store.grant db ~agent_id:a.id ~vault_id:other.id)
+        in
+        let* () = found "granted" "other" (Some ("prod", "other")) in
+        let* () =
+          ok "revoke other"
+            (Store.revoke_grant db ~agent_id:a.id ~vault_id:other.id ~now)
+        in
+        let* () = found "access removed" "other" None in
+        let* () = found "still on main" "main" (Some ("prod", "main")) in
+        (* Its last use, at most every 10 minutes. *)
+        let* u = find "main" in
+        let* () = ok "touch" (Store.touch_agent_token db (Option.get u) ~now) in
+        let* u = find "main" in
+        Alcotest.(check bool)
+          "last used" true
+          ((Option.get u).last_used_at <> None);
+        let* _ =
+          ok "expired" (create ~name:"old" ~expires_at:(at (-1.)) "k2")
+        in
+        let* () = found ~hash:"k2" "expired" "main" None in
+        let* _ = ok "expiring" (create ~name:"new" ~expires_at:(at 60.) "k3") in
+        let* () =
+          found ~hash:"k3" "not expired" "main" (Some ("new", "main"))
+        in
+        let* () =
+          expect_error "another agent's" is_not_found
+            (Store.delete_agent_token db ~agent_id:"nope" k.id)
+        in
+        let* () =
+          ok "revoke" (Store.delete_agent_token db ~agent_id:a.id k.id)
+        in
+        let* () = found "revoked" "main" None in
+        (* The owner who made it stops being one, or is deleted. *)
+        let* second = user "second@example.com" Owner in
+        let* _ = ok "second's" (create ~by:second.id "k4") in
+        let* () = found ~hash:"k4" "second's" "main" (Some ("prod", "main")) in
+        let* _ = ok "demote" (Store.set_instance_role db second.id Member) in
+        let* () = found ~hash:"k4" "maker demoted" "main" None in
+        let* third = user "third@example.com" Owner in
+        let* _ = ok "third's" (create ~by:third.id "k5") in
+        let* () = ok "delete user" (Store.delete_user db third.id) in
+        let* () = found ~hash:"k5" "maker deleted" "main" None in
+        let* tokens =
+          ok "list" (Store.list_agent_tokens db ~agent_id:a.id ())
+        in
+        Alcotest.(check (list string))
+          "left" [ "new"; "old" ]
+          (List.map (fun (k : Store.agent_token) -> k.name) tokens);
+        Alcotest.(check (list (option string)))
+          "their maker"
+          [ Some "owner@example.com"; Some "owner@example.com" ]
+          (List.map (fun (k : Store.agent_token) -> k.created_by_email) tokens);
+        let* events =
+          ok "audit"
+            (Store.list_audit db
+               { Store.audit_filter with audit_target = Some "prod" })
+        in
+        Alcotest.(check (list string))
+          "recorded"
+          [
+            "agent_token.delete";
+            "agent_token.create";
+            "agent_token.delete";
+            "agent_token.create";
+            "agent_token.delete";
+            "agent_token.create";
+          ]
+          (List.map (fun (e : Store.audit_event) -> e.event_action) events);
+        let* () = ok "delete agent" (Store.delete_agent db "bot") in
+        let+ tokens = ok "list" (Store.list_agent_tokens db ()) in
+        Alcotest.(check int) "gone with the agent" 0 (List.length tokens));
+  ]
+
 let run_tokens =
   [
     test "a run token revokes only its own sessions" (fun db ->
@@ -1140,6 +1261,8 @@ let logs =
             duration_ms = 1;
             request_bytes = 0;
             response_bytes = 0;
+            agent_token_id = None;
+            agent_token_name = None;
           }
         in
         let rec insert i =
@@ -1217,6 +1340,8 @@ let log_bytes =
             duration_ms = 1;
             request_bytes = 0;
             response_bytes = 0;
+            agent_token_id = None;
+            agent_token_name = None;
           }
         in
         let* () = ok "insert" (Store.insert_log db entry) in
@@ -1279,6 +1404,9 @@ let pinned_migrations =
     ( 13,
       "d8a6f4b5cac92b9e443b473290250261aa5e9b3127ecc0a383e65aabf6296f65",
       "fde3888e9ae550d0b1951d4335d07d6b7d23e07adbb23e2cf7ab6c87b4d30b17" );
+    ( 14,
+      "8e23bffd5cef2ed01c327e0916f2756b46a48544da2d8bf223fc1990c536b30f",
+      "e06df33e293e14b016cc0cecc4a810a9d6b1843202d2defe6252a4e8524ee3f7" );
   ]
 
 let migration_hash statements =
@@ -2028,6 +2156,8 @@ let fill db =
       duration_ms = 3;
       request_bytes = 4_000_000_000;
       response_bytes = 5;
+      agent_token_id = None;
+      agent_token_name = None;
     }
   in
   let* () = ok "log" (Store.insert_log db entry) in
@@ -3020,6 +3150,7 @@ let () =
          ("OAuth connections", connect_flows);
          ("sessions", sessions);
          ("run tokens", run_tokens);
+         ("agent tokens", agent_tokens);
          ("users", users);
          ("roles", roles);
          ("master key", master_key);

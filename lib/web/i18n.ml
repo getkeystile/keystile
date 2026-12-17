@@ -302,6 +302,19 @@ type t = {
   run_agent : string;
   run_agent_lede : string;
   confirm_revoke_run_token : string -> string;
+  agent_tokens : string;
+  agent_tokens_hint : string;
+  no_agent_tokens : string;
+  create_agent_token : string;
+  agent_token_created : string -> string;
+  agent_token_lede : string;
+  agent_token_use_lede : string;
+  confirm_revoke_agent_token : string -> string;
+  expires_in_days : int -> string;
+  via_agent_token : string -> string;
+  created_by : string -> string;
+  also_agent_tokens : int -> string;
+  also_my_agent_tokens : int -> string;
   delete_agent : string;
   delete_agent_hint : string;
   delete_this_agent : string;
@@ -785,8 +798,34 @@ let en =
     run_agent_lede = "Then start the agent:";
     confirm_revoke_run_token =
       Printf.sprintf "Revoke the run token %s and the sessions it created?";
+    agent_tokens = "Agent tokens";
+    agent_tokens_hint =
+      "For an agent that runs as a service. It works on every vault the agent \
+       has access to, and the proxy URL names the vault. It stops when it is \
+       revoked, on a vault when the agent loses its access there, and when the \
+       owner who made it is no longer an owner.";
+    no_agent_tokens = "No agent tokens.";
+    create_agent_token = "Create agent token";
+    agent_token_created = Printf.sprintf "Agent token “%s” was created";
+    agent_token_lede = "Copy this token into the agent's secret store.";
+    agent_token_use_lede =
+      "Put the vault of each request in the proxy URL, in place of <vault>:";
+    confirm_revoke_agent_token =
+      Printf.sprintf "Revoke the agent token %s? The agent stops at once.";
+    expires_in_days = Printf.sprintf "%d days";
+    via_agent_token = Printf.sprintf "agent token %s";
+    created_by = Printf.sprintf "by %s";
+    also_agent_tokens =
+      (function
+      | 1 -> "The agent token they created is revoked too."
+      | n ->
+          Printf.sprintf "The %d agent tokens they created are revoked too." n);
+    also_my_agent_tokens =
+      (function
+      | 1 -> "The agent token you created is revoked too."
+      | n -> Printf.sprintf "The %d agent tokens you created are revoked too." n);
     delete_agent = "Delete agent";
-    delete_agent_hint = "Its sessions and run tokens end too.";
+    delete_agent_hint = "Its sessions, run tokens and agent tokens end too.";
     delete_this_agent = "Delete this agent";
     confirm_delete_agent =
       Printf.sprintf "Delete the agent %s and its sessions?";
@@ -1287,8 +1326,25 @@ let ja =
     run_agent_lede = "続けて、agent を起動します。";
     confirm_revoke_run_token =
       Printf.sprintf "run トークン %s と、それが作ったセッションを失効させますか？";
+    agent_tokens = "Agent トークン";
+    agent_tokens_hint =
+      "サービスとして動く agent のためのトークンです。agent が access を持つすべての vault で使え、vault は \
+       proxy の URL で選びます。失効させたとき、agent がある vault への access を失ったとき（その vault \
+       で）、作った owner が owner でなくなったときに使えなくなります。";
+    no_agent_tokens = "Agent トークンはありません。";
+    create_agent_token = "Agent トークンを作成";
+    agent_token_created = Printf.sprintf "Agent トークン「%s」を作りました";
+    agent_token_lede = "このトークンを agent の secret の置き場所に入れます。";
+    agent_token_use_lede = "要求ごとに、proxy の URL の <vault> を vault の名前に置き換えます。";
+    confirm_revoke_agent_token =
+      Printf.sprintf "Agent トークン %s を失効させますか？ agent はすぐに止まります。";
+    expires_in_days = Printf.sprintf "%d 日";
+    via_agent_token = Printf.sprintf "agent トークン %s";
+    created_by = Printf.sprintf "作成: %s";
+    also_agent_tokens = Printf.sprintf "この人が作った agent トークン %d 件も失効します。";
+    also_my_agent_tokens = Printf.sprintf "あなたが作った agent トークン %d 件も失効します。";
     delete_agent = "Agent を削除";
-    delete_agent_hint = "そのセッションと run トークンも使えなくなります。";
+    delete_agent_hint = "そのセッション、run トークン、agent トークンも使えなくなります。";
     delete_this_agent = "この agent を削除";
     confirm_delete_agent = Printf.sprintf "agent %s を、そのセッションとともに削除しますか？";
     users = "ユーザー";

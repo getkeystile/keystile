@@ -80,7 +80,7 @@ takes from the same places.
   Initialized keystile in data.
   $ printf 'postgresql://keystile:s3cret-pw@127.0.0.1:1/keystile?connect_timeout=2\n' > url
   $ keystile migrate-db --data-dir data --database-url-file url --dry-run --json
-  {"ok":true,"data":{"from":"data","to":"postgresql://keystile:***@127.0.0.1:1/keystile?connect_timeout=2","dry_run":true,"tables":{"master_key":1,"ca":1,"settings":0,"users":1,"ui_sessions":0,"api_tokens":0,"user_identities":0,"identity_link_urls":0,"oidc_flows":0,"vaults":0,"vault_members":0,"credentials":0,"oauth_credentials":0,"oauth_connect_flows":0,"services":0,"service_credentials":0,"agents":0,"agent_vaults":0,"run_tokens":0,"sessions":0,"proposals":0,"request_logs":0,"audit_events":2}}}
+  {"ok":true,"data":{"from":"data","to":"postgresql://keystile:***@127.0.0.1:1/keystile?connect_timeout=2","dry_run":true,"tables":{"master_key":1,"ca":1,"settings":0,"users":1,"ui_sessions":0,"api_tokens":0,"user_identities":0,"identity_link_urls":0,"oidc_flows":0,"vaults":0,"vault_members":0,"credentials":0,"oauth_credentials":0,"oauth_connect_flows":0,"services":0,"service_credentials":0,"agents":0,"agent_vaults":0,"run_tokens":0,"agent_tokens":0,"sessions":0,"proposals":0,"request_logs":0,"audit_events":2}}}
   $ keystile migrate-db --data-dir data --database-url-file url > out 2>&1
   [1]
   $ grep -c s3cret out

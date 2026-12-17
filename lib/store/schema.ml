@@ -352,6 +352,26 @@ let sqlite =
       {|CREATE INDEX proposals_vault ON proposals (vault_id, created_at)|};
       {|CREATE INDEX proposals_pending ON proposals (status, expires_at)|};
     ];
+    (* 14: agent tokens. An agent's token for the proxy on every vault the
+       agent has access to: the proxy URL names the vault, and the access is
+       checked on every request. Only an owner makes one; it stops when the
+       owner who made it is deleted or is no longer an owner. Stored as the
+       SHA-256 hash, as sessions and run tokens are, and deleted when revoked. The request log names the
+       agent token that a row came with. *)
+    [
+      {|CREATE TABLE agent_tokens (
+          id TEXT PRIMARY KEY,
+          agent_id TEXT NOT NULL REFERENCES agents (id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          created_by TEXT REFERENCES users (id) ON DELETE SET NULL,
+          created_at TEXT NOT NULL,
+          last_used_at TEXT,
+          expires_at TEXT)|};
+      {|CREATE INDEX agent_tokens_agent ON agent_tokens (agent_id)|};
+      {|ALTER TABLE request_logs ADD COLUMN agent_token_id TEXT|};
+      {|ALTER TABLE request_logs ADD COLUMN agent_token_name TEXT|};
+    ];
   ]
 
 (* The tables of SQLite's version 6, for PostgreSQL. Text that is compared as
@@ -627,6 +647,21 @@ let postgres =
           reason TEXT)|};
       {|CREATE INDEX proposals_vault ON proposals (vault_id, created_at)|};
       {|CREATE INDEX proposals_pending ON proposals (status, expires_at)|};
+    ];
+    (* 14, as in SQLite. *)
+    [
+      {|CREATE TABLE agent_tokens (
+          id TEXT PRIMARY KEY,
+          agent_id TEXT NOT NULL REFERENCES agents (id) ON DELETE CASCADE,
+          name TEXT COLLATE "C" NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          created_by TEXT REFERENCES users (id) ON DELETE SET NULL,
+          created_at TEXT COLLATE "C" NOT NULL,
+          last_used_at TEXT COLLATE "C",
+          expires_at TEXT COLLATE "C")|};
+      {|CREATE INDEX agent_tokens_agent ON agent_tokens (agent_id)|};
+      {|ALTER TABLE request_logs ADD COLUMN agent_token_id TEXT|};
+      {|ALTER TABLE request_logs ADD COLUMN agent_token_name TEXT COLLATE "C"|};
     ];
   ]
 
