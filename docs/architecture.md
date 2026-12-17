@@ -38,7 +38,7 @@ way.
 | `DELETE /api/v1/users/{id}/identities/{identity}` | Unlink a user's identity; ends the user's UI sessions. |
 | `POST /api/v1/users/{id}/link-urls` | A one-time link URL for the user, returned once; 409 without a provider. |
 | `PUT /api/v1/me/password` | Change one's own password. Revokes the user's other UI sessions; API tokens and run tokens stay valid. |
-| `GET, POST /api/v1/tokens`; `DELETE /api/v1/tokens/{id}` | The caller's API tokens. `POST` returns the token once. It also accepts a user's email and password with HTTP Basic, so that the first token can be made without the Web UI; wrong passwords are limited as for logins, and Basic is refused with `--no-password-login`. |
+| `GET, POST /api/v1/tokens`; `DELETE /api/v1/tokens/{id}` | The caller's API tokens. `POST` takes `name` and `expires_in_seconds`, and returns the token once. It also accepts a user's email and password with HTTP Basic, so that the first token can be made without the Web UI; wrong passwords are limited as for logins, and Basic is refused with `--no-password-login`. Left out or null, `expires_in_seconds` means no expiry; 0, a negative number, or an expiry after the year 9999 gets 422, here and for the other tokens. |
 | `GET, POST /api/v1/vaults`; `GET, PATCH, DELETE /api/v1/vaults/{vault}` | Vaults, including `unmatched_host_policy` and `proposals_enabled`. `GET /api/v1/vaults` lists every vault for an owner, and the vaults the user is a member of for the others. |
 | `GET /api/v1/vaults/{vault}/credentials` | Keys and times, never values. |
 | `PUT, DELETE /api/v1/vaults/{vault}/credentials/{key}` | Set (create or replace) or delete a value. |
@@ -50,7 +50,7 @@ way.
 | `GET, POST /api/v1/agents`; `GET, PATCH, DELETE /api/v1/agents/{agent}` | Agents. `GET /api/v1/agents` lists those that the user manages. |
 | `GET /api/v1/agents/{agent}/vaults`; `PUT, DELETE /api/v1/agents/{agent}/vaults/{vault}` | An agent's access to vaults, of those the user is a member of. `DELETE` also deletes the agent's run tokens for the vault and revokes its active sessions there. |
 | `GET, POST /api/v1/sessions`; `DELETE /api/v1/sessions/{id}` | Proxy sessions of the vaults the user is a member of; `POST` takes `agent`, `vault` and `ttl_seconds` and returns the token once with the proxy URL. `GET` filters by `agent` and `vault`. `POST` and `DELETE` also take a run token, for its own agent, vault and sessions. |
-| `GET, POST /api/v1/agents/{agent}/tokens`; `DELETE /api/v1/agents/{agent}/tokens/{id}` | Agent tokens, for owners only. `POST` takes `name` and `expires_in_seconds` (null: no expiry), and returns the token once. The Web API does not take an agent token. |
+| `GET, POST /api/v1/agents/{agent}/tokens`; `DELETE /api/v1/agents/{agent}/tokens/{id}` | Agent tokens, for owners only. `POST` takes `name` and `expires_in_seconds`, and returns the token once. The Web API does not take an agent token. |
 | `GET, POST /api/v1/run-tokens`; `DELETE /api/v1/run-tokens/{id}` | Run tokens of the vaults the user is a member of. `POST` takes `name`, `agent`, `vault` and `expires_in_seconds`, and returns the token once. `GET` filters by `agent`. `DELETE` also revokes the active sessions that the token created. |
 | `PUT /api/v1/master-password` | Change the master password (current and new). |
 | `GET, PATCH /api/v1/settings` | Log retention, the record's retention (`audit_retention_days`) and other instance settings. |

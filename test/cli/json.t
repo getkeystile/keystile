@@ -30,6 +30,17 @@ An error on the command line is a usage error.
   {"ok":false,"error":{"code":"usage","message":"required option --name is missing"}}
   [2]
 
+So is an expiry that is not a day or more, or whose seconds would overflow.
+
+  $ for days in 0 -1 1.5 72057594037927937; do
+  >   KEYSTILE_TOKEN=ks_api_secret keystile run-token create --json --name n --agent a --vault v --expires-in-days=$days 2>/dev/null
+  > done
+  {"ok":false,"error":{"code":"usage","message":"option --expires-in-days: invalid value 0, expected a whole number of days, 1 or more"}}
+  {"ok":false,"error":{"code":"usage","message":"option --expires-in-days: invalid value -1, expected a whole number of days, 1 or more"}}
+  {"ok":false,"error":{"code":"usage","message":"option --expires-in-days: invalid value 1.5, expected a whole number of days, 1 or more"}}
+  {"ok":false,"error":{"code":"usage","message":"option --expires-in-days: invalid value 72057594037927937, expected a whole number of days, 1 or more"}}
+  [2]
+
 A message that cmdliner wraps onto more lines is whole.
 
   $ keystile bogus --json 2>/dev/null

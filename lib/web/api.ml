@@ -354,6 +354,24 @@ let field_int k j =
   | `Null -> Ok None
   | _ -> Error (Printf.sprintf "%s must be an integer" k)
 
+let expires_after t s =
+  if s > 0 then Ptime.add_span (t.now ()) (Ptime.Span.of_int_s s) else None
+
+(* When a new token expires: never, if the field is left out or null. *)
+let field_expiry t j =
+  let k = "expires_in_seconds" in
+  match field_int k j with
+  | Error e -> Error e
+  | Ok None -> Ok None
+  | Ok (Some s) -> (
+      match expires_after t s with
+      | Some e -> Ok (Some e)
+      | None ->
+          Error
+            (k
+           ^ " must be 1 or more, and end before the year 10000; leave it out \
+              for no expiry"))
+
 let required k j =
   match field_string k j with
   | Ok (Some s) -> Ok s
@@ -782,12 +800,7 @@ let get_tokens t req =
 let create_token t req (u : Store.user) =
   body_json req [ "name"; "expires_in_seconds" ] (fun j ->
       let*? name = required "name" j in
-      let*? expires = field_int "expires_in_seconds" j in
-      let expires_at =
-        Option.bind expires (fun s ->
-            if s > 0 then Ptime.add_span (t.now ()) (Ptime.Span.of_int_s s)
-            else None)
-      in
+      let*? expires_at = field_expiry t j in
       if name = "" || String.length name > 100 then
         unprocessable "name must have 1 to 100 characters"
       else
@@ -2163,12 +2176,7 @@ let post_run_tokens t req =
       let*? name = required "name" j in
       let*? agent = required "agent" j in
       let*? vault = required "vault" j in
-      let*? expires = field_int "expires_in_seconds" j in
-      let expires_at =
-        Option.bind expires (fun s ->
-            if s > 0 then Ptime.add_span (t.now ()) (Ptime.Span.of_int_s s)
-            else None)
-      in
+      let*? expires_at = field_expiry t j in
       if name = "" || String.length name > 100 then
         unprocessable "name must have 1 to 100 characters"
       else
@@ -2223,12 +2231,7 @@ let post_agent_tokens t req =
   let*! a = Store.get_agent t.store (Dream.param req "agent") in
   body_json req [ "name"; "expires_in_seconds" ] (fun j ->
       let*? name = required "name" j in
-      let*? expires = field_int "expires_in_seconds" j in
-      let expires_at =
-        Option.bind expires (fun s ->
-            if s > 0 then Ptime.add_span (t.now ()) (Ptime.Span.of_int_s s)
-            else None)
-      in
+      let*? expires_at = field_expiry t j in
       if name = "" || String.length name > Store.max_agent_token_name then
         unprocessable
           (Printf.sprintf "name must have 1 to %d characters"

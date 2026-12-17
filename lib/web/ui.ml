@@ -717,6 +717,19 @@ let password_input ?(autocomplete_ = `new_password) ~id:i n =
       autocomplete autocomplete_;
     ]
 
+(* Days until a token expires; empty for never. The browser refuses the rest
+   before the page that asks for the password, and [expiry_field] in any
+   case. Not a number input: that sends what is no number as empty. *)
+let days_input req ~id =
+  text_input ~id
+    ~extra:
+      [
+        inputmode `numeric;
+        string_attr "pattern" "%s" {|\s*0*[1-9][0-9]*\s*|};
+        string_attr "title" "%s" (msgs req).token_expiry_invalid;
+      ]
+    "days"
+
 let number_input ~id:i ?(attrs = []) n v =
   input
     ([ type_ "number"; class_ "input"; id "%s" i; name "%s" n; value "%s" v ]
@@ -862,6 +875,18 @@ let form_fields req =
 
 let field_value fields k = List.assoc_opt k fields
 let field_or fields k = Option.value (field_value fields k) ~default:""
+
+(* The expiry of a new token, from its days: never, if the field is empty. *)
+let expiry_field (t : t) fields =
+  match String.trim (field_or fields "days") with
+  | "" -> Ok None
+  | s -> (
+      match int_of_string_opt s with
+      (* More days than this overflow as seconds, to any number. *)
+      | Some d when 1 <= d && d <= max_int / 86400 ->
+          Option.to_result ~none:`Invalid
+            (Option.map Option.some (Api.expires_after t (d * 86400)))
+      | _ -> Error `Invalid)
 
 (* Authentication *)
 
@@ -4685,9 +4710,7 @@ let agent_page (t : t) ?error ?session_error ?run_token_error ?agent_token_error
                       (select_input ~id:"r-vault" "vault" (vault_options vaults));
                     field ~id:"r-days" m.expires_after_days
                       ~hint:[ txt "%s" m.expires_hint ]
-                      (text_input ~id:"r-days"
-                         ~extra:[ inputmode `numeric ]
-                         "days");
+                      (days_input req ~id:"r-days");
                   ];
               ]
           in
@@ -4870,12 +4893,15 @@ let post_agent_sessions (t : t) req =
   with_agent t req (fun a ->
       let* fields = form_fields req in
       let fields = Option.value fields ~default:[] in
-      let hours =
-        Option.value
-          (float_of_string_opt (field_or fields "hours"))
-          ~default:24.
+      let ttl =
+        match String.trim (field_or fields "hours") with
+        | "" -> Api.default_ttl
+        | h -> (
+            match float_of_string_opt h with
+            (* Out of the range of int, or nan, it could turn into any. *)
+            | Some h when Float.abs h < 1e6 -> int_of_float (h *. 3600.)
+            | _ -> 0)
       in
-      let ttl = int_of_float (hours *. 3600.) in
       if ttl < Api.min_ttl || ttl > Api.max_ttl then
         agent_page t ~session_error:m.session_length req a
       else
@@ -4958,20 +4984,18 @@ let post_agent_run_tokens (t : t) req =
       let* fields = form_fields req in
       let fields = Option.value fields ~default:[] in
       let name = String.trim (field_or fields "name") in
-      let expires_at =
-        match int_of_string_opt (String.trim (field_or fields "days")) with
-        | Some d when d > 0 ->
-            Ptime.add_span (t.now ()) (Ptime.Span.of_int_s (d * 86400))
-        | _ -> None
-      in
+      let expiry = expiry_field t fields in
       if name = "" then agent_page t ~run_token_error:m.token_needs_name req a
+      else if Result.is_error expiry then
+        agent_page t ~run_token_error:m.token_expiry_invalid req a
       else
         my_vault t req (field_or fields "vault") (fun v ->
             let token = Crypto.new_token Crypto.Run in
             let* r =
               Store.create_run_token t.store ~name ~agent_id:a.id ~vault_id:v.id
                 ~token_hash:(Crypto.hash_token token)
-                ~created_by:(Some (current_user req).id) ~expires_at
+                ~created_by:(Some (current_user req).id)
+                ~expires_at:(Result.get_ok expiry)
             in
             match r with
             | Error e ->
@@ -5006,19 +5030,16 @@ let post_agent_agent_tokens (t : t) req =
       let* fields = form_fields req in
       let fields = Option.value fields ~default:[] in
       let name = String.trim (field_or fields "name") in
-      let expires_at =
-        match int_of_string_opt (String.trim (field_or fields "days")) with
-        | Some d when d > 0 ->
-            Ptime.add_span (t.now ()) (Ptime.Span.of_int_s (d * 86400))
-        | _ -> None
-      in
+      let expiry = expiry_field t fields in
       if name = "" then agent_page t ~agent_token_error:m.token_needs_name req a
+      else if Result.is_error expiry then
+        agent_page t ~agent_token_error:m.token_expiry_invalid req a
       else
         let token = Crypto.new_token Crypto.Agent in
         let* r =
           Store.create_agent_token t.store ~agent_id:a.id ~name
             ~token_hash:(Crypto.hash_token token)
-            ~created_by:(current_user req).id ~expires_at
+            ~created_by:(current_user req).id ~expires_at:(Result.get_ok expiry)
         in
         match r with
         | Error e ->
@@ -5490,9 +5511,7 @@ let account_page (t : t) ?error ?token_error ?message req =
                         (text_input ~required_:true ~id:"k-name" "name");
                       field ~id:"k-days" m.expires_after_days
                         ~hint:[ txt "%s" m.expires_hint ]
-                        (text_input ~id:"k-days"
-                           ~extra:[ inputmode `numeric ]
-                           "days");
+                        (days_input req ~id:"k-days");
                     ];
                 ];
               box
@@ -5596,19 +5615,17 @@ let post_account_tokens (t : t) req =
   let fields = Option.value fields ~default:[] in
   let u = current_user req in
   let name = String.trim (field_or fields "name") in
-  let expires_at =
-    match int_of_string_opt (String.trim (field_or fields "days")) with
-    | Some d when d > 0 ->
-        Ptime.add_span (t.now ()) (Ptime.Span.of_int_s (d * 86400))
-    | _ -> None
-  in
+  let expiry = expiry_field t fields in
   let m = msgs req in
   if name = "" then account_page t ~token_error:m.token_needs_name req
+  else if Result.is_error expiry then
+    account_page t ~token_error:m.token_expiry_invalid req
   else
     let token = Crypto.new_token Crypto.Api in
     ok req
       (Store.create_api_token t.store ~user_id:u.id ~name
-         ~token_hash:(Crypto.hash_token token) ~expires_at)
+         ~token_hash:(Crypto.hash_token token)
+         ~expires_at:(Result.get_ok expiry))
       (fun _ ->
         once_page req ~place:(Outside Account)
           ~title_text:(m.api_token_created name) ~lede:m.api_token_lede

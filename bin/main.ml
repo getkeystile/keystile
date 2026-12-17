@@ -1306,10 +1306,23 @@ let run_token_create_cmd =
       & opt (some string) None
       & info [ name ] ~docv:(String.uppercase_ascii name))
   in
+  (* Up to the days whose seconds are still an int; the server knows the last
+     one that a time can have. *)
+  let days_conv =
+    let parse s =
+      match int_of_string_opt s with
+      | Some d when 1 <= d && d <= max_int / 86400 -> Ok d
+      | _ ->
+          Error
+            (Printf.sprintf
+               "invalid value %s, expected a whole number of days, 1 or more" s)
+    in
+    Arg.conv' ~docv:"DAYS" (parse, Format.pp_print_int)
+  in
   let days =
     Arg.(
       value
-      & opt (some int) None
+      & opt (some days_conv) None
       & info [ "expires-in-days" ] ~docv:"DAYS"
           ~doc:"Expire after $(docv) days. By default, it does not expire.")
   in

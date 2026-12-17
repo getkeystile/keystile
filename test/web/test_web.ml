@@ -3304,6 +3304,182 @@ let add_user env ~email role =
   in
   (u, token, password)
 
+(* The three kinds of tokens that may have an expiry. Each takes the body and
+   the form of a token named "t", without the expiry, and counts its tokens. *)
+let token_kinds =
+  let count list env =
+    Lwt.map (fun r -> List.length (Result.get_ok r)) (list env)
+  in
+  [
+    ( "an API token",
+      "/api/v1/tokens",
+      [ ("name", "t") ],
+      "/account/tokens",
+      count (fun env ->
+          let* user_id = owner_id env in
+          Store.list_api_tokens env.store ~user_id) );
+    ( "a run token",
+      "/api/v1/run-tokens",
+      [ ("name", "t"); ("agent", "bot"); ("vault", "main") ],
+      "/agents/bot/run-tokens",
+      count (fun env -> Store.list_run_tokens env.store ()) );
+    ( "an agent token",
+      "/api/v1/agents/bot/tokens",
+      [ ("name", "t") ],
+      "/agents/bot/agent-tokens",
+      count (fun env -> Store.list_agent_tokens env.store ()) );
+  ]
+
+let each_token_kind f env =
+  (* A clock that stands still, for exact expiries. *)
+  let start = Ptime.truncate ~frac_s:0 (Ptime_clock.now ()) in
+  let env = { env with api = { env.api with now = (fun () -> start) } } in
+  let post path fields =
+    let body = `Assoc (List.map (fun (k, v) -> (k, `String v)) fields) in
+    let+ r = call_json env `POST path ~body () in
+    ignore (expect path 201 r)
+  in
+  let* () = post "/api/v1/vaults" [ ("name", "main") ] in
+  let* () = post "/api/v1/agents" [ ("name", "bot") ] in
+  let* r = call_json env `PUT "/api/v1/agents/bot/vaults/main" () in
+  ignore (expect "access" 204 r);
+  Lwt_list.iter_s (f env start) token_kinds
+
+let last_second =
+  Option.get (Ptime.of_date_time ((9999, 12, 31), ((23, 59, 59), 0)))
+
+let seconds_until_last start =
+  Option.get (Ptime.Span.to_int_s (Ptime.diff last_second start))
+
+let token_expiry_tests =
+  [
+    test "an expiry that is not in the future, or too far, makes no token"
+      (each_token_kind (fun env start (kind, path, fields, _, count) ->
+           let fields = List.map (fun (k, v) -> (k, `String v)) fields in
+           let* before = count env in
+           let* () =
+             Lwt_list.iter_s
+               (fun (what, v) ->
+                 let body = `Assoc (("expires_in_seconds", v) :: fields) in
+                 let+ r = call_json env `POST path ~body () in
+                 let j = expect (kind ^ ": " ^ what) 422 r in
+                 check_contains what (Yojson.Safe.to_string j)
+                   "expires_in_seconds")
+               [
+                 ("zero", `Int 0);
+                 ("negative", `Int (-1));
+                 ("min_int", `Int min_int);
+                 ("after the year 9999", `Int (seconds_until_last start + 1));
+                 ("max_int", `Int max_int);
+                 ("over 63 bits", `Intlit "99999999999999999999");
+                 ("a fraction", `Float 1.5);
+                 ("a string", `String "3600");
+               ]
+           in
+           let+ after = count env in
+           Alcotest.(check int) (kind ^ ": none made") before after));
+    test "an expiry left out or null is none, and a good one is kept"
+      (each_token_kind (fun env start (kind, path, fields, _, _) ->
+           let fields = List.map (fun (k, v) -> (k, `String v)) fields in
+           let expires extra =
+             let+ r =
+               call_json env `POST path ~body:(`Assoc (extra @ fields)) ()
+             in
+             member "expires_at" (expect kind 201 r)
+           in
+           let after s =
+             Option.get (Ptime.add_span start (Ptime.Span.of_int_s s))
+           in
+           let check what extra expected =
+             let+ got = expires extra in
+             Alcotest.(check (option string))
+               (kind ^ ": " ^ what)
+               (Option.map (Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:3) expected)
+               (Yojson.Safe.Util.to_string_option got)
+           in
+           let seconds n = [ ("expires_in_seconds", `Int n) ] in
+           let* () = check "left out" [] None in
+           let* () = check "null" [ ("expires_in_seconds", `Null) ] None in
+           let* () = check "a second" (seconds 1) (Some (after 1)) in
+           let* () = check "an hour" (seconds 3600) (Some (after 3600)) in
+           check "the last second"
+             (seconds (seconds_until_last start))
+             (Some last_second)));
+    test "the forms refuse the same expiries, in both languages"
+      (each_token_kind (fun env start (kind, _, fields, target, count) ->
+           let* session, csrf = log_in env in
+           let post ?lang days =
+             ui env ~session ~csrf ?lang `POST target
+               ~form:(("days", days) :: fields) ()
+           in
+           let* before = count env in
+           let* () =
+             Lwt_list.iter_s
+               (fun days ->
+                 let what = kind ^ ": " ^ days in
+                 let* p = post days in
+                 check_contains what p.text
+                   ">The expiry must be a whole number of days, 1 or more";
+                 let+ p = post ~lang:"ja" days in
+                 check_contains what p.text ">期限は 1 以上の整数の日数")
+               [
+                 "0";
+                 "-1";
+                 "1.5";
+                 "soon";
+                 "30 days";
+                 (* The day after 9999-12-31. *)
+                 string_of_int ((seconds_until_last start / 86400) + 1);
+                 (* In seconds, this wraps around to a small positive
+                    number: 2^56 * 86400 is a multiple of 2^63. *)
+                 string_of_int ((1 lsl 56) + 1);
+                 string_of_int (1 - (1 lsl 56));
+                 string_of_int max_int;
+                 "99999999999999999999";
+               ]
+           in
+           let* after = count env in
+           Alcotest.(check int) (kind ^ ": none made") before after;
+           let* () =
+             Lwt_list.iter_s
+               (fun days ->
+                 let+ p = post days in
+                 check_contains (kind ^ ": " ^ days) p.text "hx-history")
+               [ ""; " "; "1"; "90" ]
+           in
+           let+ after = count env in
+           Alcotest.(check int) (kind ^ ": made") (before + 4) after));
+    test "a session's hours that are no number make no session" (fun env ->
+        let* session, csrf = log_in env in
+        let post target form = ui env ~session ~csrf `POST target ~form () in
+        let* _ = post "/vaults" [ ("name", "prod"); ("policy", "deny") ] in
+        let* _ = post "/agents" [ ("name", "claude"); ("description", "") ] in
+        let* _ = post "/vaults/prod/agents" [ ("agent", "claude") ] in
+        let* () =
+          Lwt_list.iter_s
+            (fun hours ->
+              let+ p =
+                post "/agents/claude/sessions"
+                  [ ("vault", "prod"); ("hours", hours) ]
+              in
+              check_contains hours p.text
+                "A session lasts between 5 minutes and 7 days.")
+            [ "soon"; "0"; "-1"; "169"; "nan"; "inf"; "1e300" ]
+        in
+        let sessions () =
+          Lwt.map
+            (fun r -> List.length (Result.get_ok r))
+            (Store.list_sessions env.store ~now:(Ptime_clock.now ()) ())
+        in
+        let* n = sessions () in
+        Alcotest.(check int) "none made" 0 n;
+        let* _ =
+          post "/agents/claude/sessions" [ ("vault", "prod"); ("hours", "") ]
+        in
+        let+ n = sessions () in
+        Alcotest.(check int) "24 hours if empty" 1 n);
+  ]
+
 let agent_token_tests =
   [
     test "only owners make, list and revoke agent tokens" (fun env ->
@@ -9409,4 +9585,5 @@ let () =
          ("OAuth slots", oauth_proposal_tests);
          ("confirming", reauth_tests);
          ("agent tokens", agent_token_tests);
+         ("token expiries", token_expiry_tests);
        ])
