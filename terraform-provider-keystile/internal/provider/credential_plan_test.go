@@ -19,7 +19,7 @@ func (p fakePrivate) GetKey(_ context.Context, key string) ([]byte, diag.Diagnos
 }
 
 // TestCredentialMoveNeedsRefreshToken plans a change of an OAuth
-// credential's vault, which fakeVaults knows by its name and ID.
+// credential's vault, which fakeVaults knows by its name and by its ID.
 func TestCredentialMoveNeedsRefreshToken(t *testing.T) {
 	ctx := context.Background()
 	r := &credentialResource{client: fakeVaults(t)}
