@@ -6,7 +6,8 @@ sidebar:
 
 These pages show how to run Claude Code, Codex, gh and git through
 keystile. Each page adds a credential and a service to your vault, then
-starts the tool with `keystile run`.
+starts the tool with `keystile run`. Other tools work too, when they meet
+the conditions in [Other tools](#other-tools).
 
 ## Before you begin
 
@@ -32,6 +33,38 @@ Each page has the same steps:
 
 For how keystile picks the service of a request, see
 [Services](/keystile/how-it-works/services/).
+
+## Other tools
+
+`keystile run` is not made for one tool. It puts the proxy and keystile's CA
+in the tool's environment. So another tool works through keystile when it
+does three things:
+
+1. It sends HTTPS through the proxy in `HTTPS_PROXY`. For Node.js,
+   `keystile run` also sets `NODE_USE_ENV_PROXY=1`.
+2. It trusts keystile's CA through one of the variables that `keystile run`
+   sets. See [The agent's environment](/keystile/how-it-works/proxy-flow/#the-agents-environment).
+3. It sends its credential in a header, or with a placeholder that a
+   service replaces. See [How the credential is added](/keystile/how-it-works/services/#how-the-credential-is-added).
+   Give the tool a dummy value, as above.
+
+A tool that ignores the proxy, or pins its own certificates, does not work
+through keystile.
+
+To check a tool, run `keystile doctor` under `keystile run`:
+
+```sh
+KEYSTILE_TOKEN=$RUN_TOKEN keystile run -- keystile doctor
+```
+
+Its `environment`, `proxy`, `ca` and `tls` checks show that keystile's side
+works. They do not show that the tool reads the variables. So run the tool
+next, and look for its requests in the vault's **Log** tab. If keystile
+refuses them, see [When keystile refuses a request](/keystile/agents/refused-requests/).
+
+`keystile skills add` always writes to `.agents/skills/`. A tool that reads
+skills from there can use them as they are. See
+[Agent skills](/keystile/agents/skills/).
 
 ## Set up a terminal for the Web API
 
@@ -139,4 +172,4 @@ The examples were checked on macOS with fake credential values, with
 Claude Code 2.1.337, Codex 0.167.0, gh 2.103.0, git 2.56.1, npm on Node 26
 and pip. Each tool's request reached the upstream with the value from
 keystile in place of the dummy, and the upstream refused the fake value.
-Each page says what was not checked.
+Each page says what was not checked. No other tool was tested.
