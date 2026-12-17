@@ -12,7 +12,6 @@ let the_catalog =
       Alcotest.(check (list string))
         "the first templates"
         [
-          "anthropic";
           "cloudflare";
           "gemini";
           "github";

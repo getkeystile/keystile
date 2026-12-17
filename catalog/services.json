@@ -1,12 +1,5 @@
 [
   {
-    "name": "anthropic",
-    "title": "Anthropic",
-    "docs_url": "https://platform.claude.com/docs/en/api/overview",
-    "host": "api.anthropic.com",
-    "auth": { "type": "api_key", "key": "ANTHROPIC_API_KEY", "header": "x-api-key" }
-  },
-  {
     "name": "openai",
     "title": "OpenAI",
     "docs_url": "https://developers.openai.com/api/reference/overview",
