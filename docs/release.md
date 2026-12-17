@@ -16,9 +16,10 @@ first; the commands below use it:
 VERSION=0.2.0
 ```
 
-1. Open a pull request that sets the version in `lib/keystile.ml`, and merge
-   it.
-2. Wait for the Release run of the merge on main to pass. It fills
+1. Open a pull request that sets the version in `lib/keystile.ml` and where
+   it is written out: `skills/keystile-setup/SKILL.md`, `test/cli/skills.t`
+   and the examples of the install page. Merge it.
+2. Wait for the CI run of the merge on main to pass. Its `release` jobs fill
    [the Cachix cache](#the-cachix-cache).
 3. Tag the merge commit on main and push the tag:
 

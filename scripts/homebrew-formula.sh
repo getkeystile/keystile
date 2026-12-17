@@ -2,7 +2,7 @@
 # Writes the Homebrew formula of a keystile release to standard output, from
 # the release's checksums.txt:
 #
-#   scripts/homebrew-formula.sh 0.1.0 checksums.txt > Formula/keystile.rb
+#   scripts/homebrew-formula.sh 0.2.0 checksums.txt > Formula/keystile.rb
 #
 # .github/workflows/homebrew.yml runs it when a release is published, and
 # pushes the formula to getkeystile/homebrew-tap.

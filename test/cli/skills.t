@@ -13,7 +13,7 @@ The frontmatter records the version and a hash of the skill as shipped.
   $ head -5 .agents/skills/keystile-agent/SKILL.md | sed 's/sha256: .*/sha256: HASH/'
   ---
   metadata:
-    keystile-version: 0.1.0
+    keystile-version: 0.2.0
     keystile-sha256: HASH
   name: keystile-agent
 
@@ -22,7 +22,7 @@ that is already there.
 
   $ mkdir .claude
   $ PATH=/nonexistent $ks skills add --json
-  {"ok":true,"data":{"version":"0.1.0","directories":["./.agents/skills","./.claude/skills"],"skills":[{"name":"keystile-agent","path":"./.agents/skills/keystile-agent/SKILL.md","action":"unchanged"},{"name":"keystile-setup","path":"./.agents/skills/keystile-setup/SKILL.md","action":"unchanged"},{"name":"keystile-agent","path":"./.claude/skills/keystile-agent/SKILL.md","action":"added"},{"name":"keystile-setup","path":"./.claude/skills/keystile-setup/SKILL.md","action":"added"}]}}
+  {"ok":true,"data":{"version":"0.2.0","directories":["./.agents/skills","./.claude/skills"],"skills":[{"name":"keystile-agent","path":"./.agents/skills/keystile-agent/SKILL.md","action":"unchanged"},{"name":"keystile-setup","path":"./.agents/skills/keystile-setup/SKILL.md","action":"unchanged"},{"name":"keystile-agent","path":"./.claude/skills/keystile-agent/SKILL.md","action":"added"},{"name":"keystile-setup","path":"./.claude/skills/keystile-setup/SKILL.md","action":"added"}]}}
 
 A skill that another version wrote, and nobody changed, is replaced.
 

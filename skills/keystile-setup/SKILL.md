@@ -75,4 +75,4 @@ takes them (`proposals`).
 - Services, dummy values and hosts for Claude Code, Codex, gh, git, npm, pip: [Setting up agents](https://getkeystile.github.io/keystile/agents/)
 - The host and header of a common API: "From a template" in the service form, or `GET /api/v1/catalog`. Check the header against its `docs_url`.
 - Running the server: [Deploy keystile](https://getkeystile.github.io/keystile/deploy/)
-- The Web API: [docs/openapi.yaml](https://github.com/getkeystile/keystile/blob/v0.1.0/docs/openapi.yaml)
+- The Web API: [docs/openapi.yaml](https://github.com/getkeystile/keystile/blob/v0.2.0/docs/openapi.yaml)
