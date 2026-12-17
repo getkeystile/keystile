@@ -40,6 +40,10 @@ val service_of_json :
     [substitutions], [substitution_headers], [substitution_query_params] and
     [enabled] may be missing. *)
 
+val service_of_stored_json : t -> (Service.t, string) result
+(** Reads a service that the store keeps, with {!Service.of_stored}: it checks
+    nothing that {!service_of_json} checked when the service was written. *)
+
 val unnamed_target : Service.t -> (string * Substitution.surface) option
 (** The key of the first substitution that replaces in headers or the query
     where the service names none, and that surface ([Header] or [Query]). *)

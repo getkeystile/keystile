@@ -11,24 +11,35 @@ let hex_value c =
   | 'A' .. 'F' -> Some (Char.code c - 55)
   | _ -> None
 
-let normalize s =
+let is_hex c = Option.is_some (hex_value c)
+
+(* RFC 3986, section 2.1: pct-encoded = "%" HEXDIG HEXDIG. *)
+let well_formed s =
+  let n = String.length s in
+  let rec go i =
+    if i >= n then true
+    else if s.[i] = '%' then
+      i + 2 < n && is_hex s.[i + 1] && is_hex s.[i + 2] && go (i + 3)
+    else go (i + 1)
+  in
+  go 0
+
+let decode s =
   let b = Buffer.create (String.length s) in
   let n = String.length s in
   let rec go i =
     if i >= n then ()
-    else if s.[i] = '%' && i + 2 < n then (
-      match (hex_value s.[i + 1], hex_value s.[i + 2]) with
-      | Some h, Some l ->
-          let c = Char.chr ((h * 16) + l) in
-          if is_unreserved c then Buffer.add_char b c
-          else (
-            Buffer.add_char b '%';
-            Buffer.add_char b (Char.uppercase_ascii s.[i + 1]);
-            Buffer.add_char b (Char.uppercase_ascii s.[i + 2]));
-          go (i + 3)
-      | _ ->
-          Buffer.add_char b '%';
-          go (i + 1))
+    else if s.[i] = '%' then (
+      (* [well_formed] holds: two hex digits follow. *)
+      let h = Option.get (hex_value s.[i + 1])
+      and l = Option.get (hex_value s.[i + 2]) in
+      let c = Char.chr ((h * 16) + l) in
+      if is_unreserved c then Buffer.add_char b c
+      else (
+        Buffer.add_char b '%';
+        Buffer.add_char b (Char.uppercase_ascii s.[i + 1]);
+        Buffer.add_char b (Char.uppercase_ascii s.[i + 2]));
+      go (i + 3))
     else (
       Buffer.add_char b s.[i];
       go (i + 1))
@@ -36,8 +47,15 @@ let normalize s =
   go 0;
   Buffer.contents b
 
+(* A malformed path is left as it is, for check to refuse: decoding the
+   percent-encodings around a stray % could make a new one (%7%41 gives %7A),
+   and normalizing again would change the path. *)
+let normalize s = if well_formed s then decode s else s
+
 let check s =
   if not (String.starts_with ~prefix:"/" s) then Error "must start with /"
+  else if not (well_formed s) then
+    Error "must not contain a % that is not followed by two hex digits"
   else
     (* The segments after the leading /; the last may be empty (a trailing
        /). *)
@@ -57,4 +75,5 @@ let validate_prefix s =
     let p = normalize s in
     Result.map (fun () -> p) (check p)
 
+let is_valid_prefix s = validate_prefix s = Ok s
 let has_prefix ~prefix path = String.starts_with ~prefix path

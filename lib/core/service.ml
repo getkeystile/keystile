@@ -99,6 +99,24 @@ let make ~name ~host ?port ?path_prefix ~auth ?(substitutions = [])
         enabled;
       }
 
+(* What make returned when the service was written: nothing is checked again,
+   so that a stricter check in a later version cannot make a stored service
+   unreadable (ADR 042). Only the host pattern is parsed. *)
+let of_stored ~name ~host ?port ?path_prefix ~auth ?(substitutions = [])
+    ?(substitution_headers = []) ?(substitution_query_params = [])
+    ?(enabled = true) () =
+  let* host = Host_pattern.of_string host in
+  Ok
+    {
+      name;
+      rule = { host; port; path_prefix };
+      auth;
+      substitutions;
+      substitution_headers;
+      substitution_query_params;
+      enabled;
+    }
+
 let keys t =
   List.fold_left
     (fun acc k -> if List.mem k acc then acc else acc @ [ k ])

@@ -129,3 +129,15 @@ any other.
   percent-encoded, or with an empty segment (`//`). A path prefix cannot
   have them either. Servers resolve such segments, so `/api/../admin` would
   match `/api/` but reach `/admin`.
+- The proxy also refuses with 400 a path with a `%` that two hex digits do
+  not follow, such as `/a%zz` or `/%7%41`
+  ([RFC 3986, section 2.1](https://www.rfc-editor.org/rfc/rfc3986#section-2.1)),
+  and a path prefix cannot have one. Write a `%` as `%25`. Decoding around a
+  stray `%` can make a new percent-encoding, which a server could decode
+  again: `/%2%45%2%45/` would become `/%2E%2E/`, then `/../`.
+- keystile stores a path prefix as it checked it when it was written, and
+  does not check it again when it reads it back
+  ([ADR 042](https://github.com/getkeystile/keystile/blob/main/docs/adr/042-refuse-malformed-percent-encoding-and-keep-stored-prefixes.md)).
+  A prefix that an older version accepted and this one refuses matches no
+  request; `keystile doctor` lists it, with the service or the pending
+  proposal to change or delete.

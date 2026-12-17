@@ -1919,6 +1919,23 @@ let service_row =
   T.t10 T.string T.string T.string T.string (T.option T.int) (T.option T.string)
     json (T.t3 json json json) T.bool (T.t2 time time)
 
+(* For reading: a JSON column that does not parse is the error of its row,
+   not of the whole query. *)
+let json_read =
+  T.custom
+    ~encode:(fun _ -> Error "json_read is only for reading")
+    ~decode:(fun s ->
+      Ok
+        (try Ok (Yojson.Safe.from_string s)
+         with Yojson.Json_error e -> Error e))
+    T.string
+
+let service_read_row =
+  T.t10 T.string T.string T.string T.string (T.option T.int) (T.option T.string)
+    json_read
+    (T.t3 json_read json_read json_read)
+    T.bool (T.t2 time time)
+
 let decode_service
     ( id,
       vault_id,
@@ -1931,16 +1948,16 @@ let decode_service
       enabled,
       (created_at, updated_at) ) =
   let ( let* ) = Result.bind in
-  let* auth = Json.auth_of_json auth in
-  let* substitutions = Json.substitutions_of_json subs in
+  let* auth = Result.bind auth Json.auth_of_json in
+  let* substitutions = Result.bind subs Json.substitutions_of_json in
   let* substitution_headers =
-    Json.names_of_json "substitution_headers" sub_headers
+    Result.bind sub_headers (Json.names_of_json "substitution_headers")
   in
   let* substitution_query_params =
-    Json.names_of_json "substitution_query_params" sub_query
+    Result.bind sub_query (Json.names_of_json "substitution_query_params")
   in
   let* service =
-    Service.make ~name ~host ?port ?path_prefix ~auth ~substitutions
+    Service.of_stored ~name ~host ?port ?path_prefix ~auth ~substitutions
       ~substitution_headers ~substitution_query_params ~enabled ()
   in
   Ok { id; vault_id; service; created_at; updated_at }
@@ -1950,30 +1967,54 @@ let service_cols =
    substitution_headers, substitution_query_params, enabled, created_at, \
    updated_at"
 
+(* A row that does not decode is logged and left out, so that one row does
+   not hide the others (ADR 042). The proxy matches a disabled stand-in for
+   it instead, with the row's host, port and path prefix: a request that it
+   would have taken is refused, and does not fall back to a less specific
+   service. *)
 let decode_services rows =
   List.fold_right
-    (fun row acc ->
-      match (acc, decode_service row) with
-      | Error e, _ -> Error e
-      | _, Error e -> Error (`K (Db ("stored service is invalid: " ^ e)))
-      | Ok l, Ok s -> Ok (s :: l))
-    rows (Ok [])
+    (fun row (ok, stand_ins) ->
+      match decode_service row with
+      | Ok s -> (s :: ok, stand_ins)
+      | Error e ->
+          let id, vault_id, name, host, port, path_prefix, _, _, _, _ = row in
+          Log.err (fun m ->
+              m
+                "service %s (%s) of vault %s cannot be read, and is left out: \
+                 %s; run keystile doctor"
+                name id vault_id e);
+          let stand_in =
+            Service.of_stored ~name ~host ?port ?path_prefix ~auth:No_auth
+              ~enabled:false ()
+          in
+          (ok, Result.to_option stand_in :: stand_ins))
+    rows ([], [])
+
+let select_services (module C : Caqti_lwt.CONNECTION) ~vault_id =
+  let*? rows =
+    C.collect_list
+      ((T.string ->* service_read_row)
+         ("SELECT " ^ service_cols
+        ^ " FROM services WHERE vault_id = ? ORDER BY name"))
+      vault_id
+  in
+  Lwt.return (Ok (decode_services rows))
 
 let list_services pool ~vault_id =
-  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
-      let*? rows =
-        C.collect_list
-          ((T.string ->* service_row)
-             ("SELECT " ^ service_cols
-            ^ " FROM services WHERE vault_id = ? ORDER BY name"))
-          vault_id
-      in
-      Lwt.return (decode_services rows))
+  use pool (fun c ->
+      let+? services, _ = select_services c ~vault_id in
+      services)
+
+let proxy_services pool ~vault_id =
+  use pool (fun c ->
+      let+? services, stand_ins = select_services c ~vault_id in
+      List.map (fun s -> s.service) services @ List.filter_map Fun.id stand_ins)
 
 let find_service (module C : Caqti_lwt.CONNECTION) ~vault_id name =
   let*? row =
     C.find_opt
-      ((T.t2 T.string T.string ->? service_row)
+      ((T.t2 T.string T.string ->? service_read_row)
          ("SELECT " ^ service_cols
         ^ " FROM services WHERE vault_id = ? AND name = ?"))
       (vault_id, name)
@@ -2208,24 +2249,25 @@ let slot_of_json j =
         }
   | None -> Error "a slot without a key"
 
+let decode_list f s =
+  match Yojson.Safe.from_string s with
+  | `List l ->
+      List.fold_right
+        (fun j acc ->
+          match (acc, f j) with
+          | Ok acc, Ok x -> Ok (x :: acc)
+          | (Error _ as e), _ -> e
+          | _, Error e -> Error e)
+        l (Ok [])
+  | _ -> Error "expected a JSON list"
+  | exception Yojson.Json_error e -> Error e
+
 let list_of f encode =
   T.custom
     ~encode:(fun l -> Ok (Yojson.Safe.to_string (`List (List.map encode l))))
-    ~decode:(fun s ->
-      match Yojson.Safe.from_string s with
-      | `List l ->
-          List.fold_right
-            (fun j acc ->
-              match (acc, f j) with
-              | Ok acc, Ok x -> Ok (x :: acc)
-              | (Error _ as e), _ -> e
-              | _, Error e -> Error e)
-            l (Ok [])
-      | _ -> Error "expected a JSON list"
-      | exception Yojson.Json_error e -> Error e)
-    T.string
+    ~decode:(decode_list f) T.string
 
-let services_json = list_of Json.service_of_json Json.service_to_json
+let services_json = list_of Json.service_of_stored_json Json.service_to_json
 let slots_json = list_of slot_of_json slot_to_json
 
 let proposal_status_t =
@@ -2286,6 +2328,56 @@ let proposal_t =
   @@ T.proj (T.option time) (fun (p : proposal) -> p.decided_at)
   @@ T.proj opt (fun (p : proposal) -> p.reason)
   @@ T.proj_end
+
+(* A proposal read back, or the error of its row: the services and the
+   credentials are decoded here rather than by caqti, so that a row that does
+   not decode does not fail a whole list (ADR 042). Only for reading. *)
+let proposal_read_t =
+  let opt = T.option T.string in
+  let decode
+      ( (id, vault_id, agent_id, agent_name, session_id, session_label, status),
+        (services, credentials, message, created_at, expires_at),
+        (decided_by, decided_at, reason) ) =
+    let row =
+      let ( let* ) = Result.bind in
+      let* services = decode_list Json.service_of_stored_json services in
+      let* credentials = decode_list slot_of_json credentials in
+      Ok
+        {
+          id;
+          vault_id;
+          agent_id;
+          agent_name;
+          session_id;
+          session_label;
+          status;
+          services;
+          credentials;
+          message;
+          created_at;
+          expires_at;
+          decided_by;
+          decided_at;
+          reason;
+        }
+    in
+    Ok (Result.map_error (fun e -> (id, vault_id, e)) row)
+  in
+  T.custom
+    ~encode:(fun _ -> Error "proposal_read_t is only for reading")
+    ~decode
+    (T.t3
+       (T.t7 T.string T.string opt T.string opt opt proposal_status_t)
+       (T.t5 T.string T.string opt time time)
+       (T.t3 opt (T.option time) opt))
+
+let proposal_row = function
+  | Ok p -> Ok p
+  | Error (id, vault_id, e) ->
+      Log.err (fun m ->
+          m "proposal %s of vault %s cannot be read: %s; run keystile doctor" id
+            vault_id e);
+      Error (`K (Db ("proposal " ^ id ^ " cannot be read: " ^ e)))
 
 (* decided_by is the email of the user who decided, for reading. *)
 let proposal_cols =
@@ -3342,11 +3434,11 @@ let create_proposal pool ~(session : usable) ~services ~credentials ~message
       in
       let*? rows =
         C.collect_list
-          ((T.string ->* service_row)
+          ((T.string ->* service_read_row)
              ("SELECT " ^ service_cols ^ " FROM services WHERE vault_id = ?"))
           vault_id
       in
-      let*? current = Lwt.return (decode_services rows) in
+      let current, _ = decode_services rows in
       (* A rule that another service has fails on approval: say so now,
          before a person enters values. The agent sees its vault's services
          with GET /api/v1/session. *)
@@ -3443,26 +3535,30 @@ let create_proposal pool ~(session : usable) ~services ~credentials ~message
         in
         p))
 
+(* A proposal that cannot be read is logged and left out. *)
 let list_proposals pool ~vault_id ~now =
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
       C.collect_list
-        ((T.string ->* proposal_t)
+        ((T.string ->* proposal_read_t)
            ("SELECT " ^ proposal_cols ^ proposal_from
           ^ "WHERE p.vault_id = ? ORDER BY p.created_at DESC, p.id"))
         vault_id)
-  |> Lwt_result.map (List.map (as_of ~now))
+  |> Lwt_result.map
+       (List.filter_map (fun r ->
+            Result.to_option (Result.map (as_of ~now) (proposal_row r))))
 
 let get_proposal pool ?agent_id ~vault_id id ~now =
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
       let*? p =
         C.find_opt
-          ((T.t3 T.string T.string (T.option T.string) ->? proposal_t)
+          ((T.t3 T.string T.string (T.option T.string) ->? proposal_read_t)
              ("SELECT " ^ proposal_cols ^ proposal_from
             ^ "WHERE p.id = $1 AND p.vault_id = $2 AND (CAST($3 AS TEXT) IS \
                NULL OR p.agent_id = $3)"))
           (id, vault_id, agent_id)
       in
-      not_found "proposal" p)
+      let*? p = not_found "proposal" p in
+      Lwt.return (proposal_row p))
   |> Lwt_result.map (as_of ~now)
 
 (* Approving and rejecting, in the Web UI *)
@@ -3481,12 +3577,13 @@ type proposal_view = {
 let proposal_context (module C : Caqti_lwt.CONNECTION) ~vault_id id ~now =
   let*? p =
     C.find_opt
-      ((T.t2 T.string T.string ->? proposal_t)
+      ((T.t2 T.string T.string ->? proposal_read_t)
          ("SELECT " ^ proposal_cols ^ proposal_from
         ^ "WHERE p.id = ? AND p.vault_id = ?"))
       (id, vault_id)
   in
   let*? p = not_found "proposal" p in
+  let*? p = Lwt.return (proposal_row p) in
   let*? v =
     C.find_opt
       ((T.string ->? vault_t)
@@ -3496,12 +3593,12 @@ let proposal_context (module C : Caqti_lwt.CONNECTION) ~vault_id id ~now =
   let*? v = not_found "vault" v in
   let*? rows =
     C.collect_list
-      ((T.string ->* service_row)
+      ((T.string ->* service_read_row)
          ("SELECT " ^ service_cols
         ^ " FROM services WHERE vault_id = ? ORDER BY name"))
       vault_id
   in
-  let*? services = Lwt.return (decode_services rows) in
+  let services, _ = decode_services rows in
   let*? creds =
     C.collect_list
       ((T.string ->* T.t3 T.string T.string time)
@@ -3696,6 +3793,90 @@ let reject_proposal pool ~vault_id id ~reason ~now =
               ("reason", match reason with Some r -> `String r | None -> `Null);
             ];
         decide c ~id ~status:Rejected ~now ~reason))
+
+(* Stored rows that this version would not accept, for keystile doctor *)
+
+type stored_problem = { vault : string; what : string; problem : string }
+
+let prefix_problem prefix =
+  match Path.validate_prefix prefix with
+  | Error e -> Some (Printf.sprintf "path prefix %s %s" prefix e)
+  | Ok p when p <> prefix ->
+      Some
+        (Printf.sprintf
+           "path prefix %s matches no request: it is written %s now" prefix p)
+  | Ok _ -> None
+
+let stored_problems pool ~now =
+  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
+      let*? vaults =
+        C.collect_list
+          ((T.unit ->* T.t2 T.string T.string) "SELECT id, name FROM vaults")
+          ()
+      in
+      let vault id = Option.value ~default:id (List.assoc_opt id vaults) in
+      let*? rows =
+        C.collect_list
+          ((T.unit ->* service_read_row)
+             ("SELECT " ^ service_cols ^ " FROM services ORDER BY name"))
+          ()
+      in
+      let services =
+        List.filter_map
+          (fun row ->
+            let _, vault_id, name, _, _, path_prefix, _, _, _, _ = row in
+            let what = "service " ^ name in
+            match decode_service row with
+            | Error e ->
+                Some
+                  {
+                    vault = vault vault_id;
+                    what;
+                    problem = "cannot be read: " ^ e;
+                  }
+            | Ok _ ->
+                Option.bind path_prefix prefix_problem
+                |> Option.map (fun problem ->
+                    { vault = vault vault_id; what; problem }))
+          rows
+      in
+      let*? proposals =
+        C.collect_list
+          ((T.unit ->* proposal_read_t)
+             ("SELECT " ^ proposal_cols ^ proposal_from
+            ^ "ORDER BY p.created_at, p.id"))
+          ()
+      in
+      let proposals =
+        List.concat_map
+          (function
+            | Error (id, vault_id, e) ->
+                [
+                  {
+                    vault = vault vault_id;
+                    what = "proposal " ^ id;
+                    problem = "cannot be read: " ^ e;
+                  };
+                ]
+            | Ok p -> (
+                match as_of ~now p with
+                | { status = Pending; _ } ->
+                    List.filter_map
+                      (fun (s : Service.t) ->
+                        Option.bind s.rule.path_prefix prefix_problem
+                        |> Option.map (fun problem ->
+                            {
+                              vault = vault p.vault_id;
+                              what =
+                                Printf.sprintf
+                                  "pending proposal %s (service %s)" p.id s.name;
+                              problem;
+                            }))
+                      p.services
+                | _ -> []))
+          proposals
+      in
+      Lwt.return (Ok (services @ proposals)))
 
 (* Settings *)
 

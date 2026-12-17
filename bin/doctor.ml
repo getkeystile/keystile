@@ -112,6 +112,7 @@ let page_backups = Keystile.docs ^ "deploy/backups-and-upgrades/#backups"
 let page_master_password = Keystile.docs ^ "deploy/master-password/"
 let page_network = Keystile.docs ^ "deploy/network/"
 let page_oidc = Keystile.docs ^ "deploy/openid-connect/"
+let page_paths = Keystile.docs ^ "how-it-works/services/#hosts-and-paths"
 
 (* The session token, the user of the proxy URL. *)
 let session_token proxy_url =
@@ -597,6 +598,31 @@ let sslmode_check url =
            (Option.value mode ~default:"not set (prefer)")
            host)
 
+(* Rows written by a version that accepted what this one refuses, such as a
+   path prefix with a stray %: they still load, but match no request. *)
+let stored_check = function
+  | None ->
+      check "stored_rows" Skip
+        "checked once keystile server has migrated the database"
+  | Some (Error e) ->
+      check "stored_rows" Fail
+        ("cannot read the services: " ^ Store.error_message e)
+  | Some (Ok []) ->
+      check "stored_rows" Pass
+        "every stored service and pending proposal is valid"
+  | Some (Ok (problems : Store.stored_problem list)) ->
+      check
+        ~fix:
+          ("change the path prefix of each service, or delete the service, in \
+            the Web UI, the Web API or Terraform; reject each pending proposal \
+            in the Web UI: " ^ page_paths)
+        "stored_rows" Warn
+        (String.concat "; "
+           (List.map
+              (fun (p : Store.stored_problem) ->
+                Printf.sprintf "vault %s, %s: %s" p.vault p.what p.problem)
+              problems))
+
 let server_checks (config : Server.config) ~master_password =
   let database = config.database in
   let init_fix =
@@ -655,7 +681,14 @@ let server_checks (config : Server.config) ~master_password =
                     Some (Result.is_ok r)
                 | _ -> Lwt.return None
               in
-              Lwt.return (Ok (version, key <> None, ca, unlocked)))
+              (* An older schema is migrated first; its rows are read then. *)
+              let* problems =
+                if version = Store.latest_schema_version then
+                  Lwt.map Option.some
+                    (Store.stored_problems store ~now:(Ptime_clock.now ()))
+                else Lwt.return None
+              in
+              Lwt.return (Ok (version, key <> None, ca, unlocked, problems)))
         in
         match r with
         | Error e ->
@@ -675,7 +708,7 @@ let server_checks (config : Server.config) ~master_password =
                   else init_fix
             in
             Lwt.return (dir_checks @ [ check ~fix "database" Fail (where ^ e) ])
-        | Ok (version, has_key, ca, unlocked) ->
+        | Ok (version, has_key, ca, unlocked, problems) ->
             let latest = Store.latest_schema_version in
             let db_check =
               if version > latest then
@@ -730,7 +763,9 @@ let server_checks (config : Server.config) ~master_password =
                           (Printf.sprintf "the CA is valid for %.0f more days"
                              left))
             in
-            Lwt.return (dir_checks @ [ db_check; password_check; ca_check ]))
+            Lwt.return
+              (dir_checks
+              @ [ db_check; password_check; ca_check; stored_check problems ]))
   in
   let* api_check =
     match config.api with

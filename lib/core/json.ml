@@ -217,7 +217,20 @@ let unnamed_target_message key = function
          substitution_query_params"
         key
 
-let service_of_json ?(unnamed = unnamed_target_message) j =
+(* The fields of a service, given to [make] or [of_stored]. *)
+let read_service j
+    (build :
+      name:string ->
+      host:string ->
+      ?port:int ->
+      ?path_prefix:string ->
+      auth:Auth.t ->
+      ?substitutions:Substitution.t list ->
+      ?substitution_headers:string list ->
+      ?substitution_query_params:string list ->
+      ?enabled:bool ->
+      unit ->
+      (Service.t, string) result) =
   let* j = obj j in
   let* () = only service_fields j in
   let* name = string_field "name" j in
@@ -247,10 +260,13 @@ let service_of_json ?(unnamed = unnamed_target_message) j =
     | Some (`Bool b) -> Ok b
     | Some _ -> Error "enabled must be a boolean"
   in
-  let* s =
-    Service.make ~name ~host ?port ?path_prefix ~auth ~substitutions
-      ~substitution_headers ~substitution_query_params ~enabled ()
-  in
+  build ~name ~host ?port ?path_prefix ~auth ~substitutions
+    ~substitution_headers ~substitution_query_params ~enabled ()
+
+let service_of_json ?(unnamed = unnamed_target_message) j =
+  let* s = read_service j Service.make in
   match unnamed_target s with
   | Some (key, surface) -> Error (unnamed key surface)
   | None -> Ok s
+
+let service_of_stored_json j = read_service j Service.of_stored
