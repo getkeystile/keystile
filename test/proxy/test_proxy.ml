@@ -458,10 +458,11 @@ let port_of fd =
 
 let loopback = Unix.ADDR_INET (Unix.inet_addr_loopback, 0)
 
-let start_upstream ?tls () =
+let start_upstream ?tls ~connections () =
   let* fd = Proxy.listen loopback in
   let rec loop () =
     let* client, _ = Lwt_unix.accept fd in
+    incr connections;
     Lwt.async (fun () ->
         Lwt.catch
           (fun () ->
@@ -500,6 +501,8 @@ type env = {
   dek : Crypto.key;
   upstream_ca : Ca.t;
   cfg : Proxy.config;
+  upstream_connections : int ref;
+      (** The connections that both upstreams accepted. *)
 }
 
 let all_addresses =
@@ -522,8 +525,11 @@ let with_env ?(allow_private = all_addresses)
     | Ok c -> c
     | Error (`Msg m) -> Alcotest.fail m
   in
-  let* tls_port = start_upstream ~tls:upstream_tls () in
-  let* plain_port = start_upstream () in
+  let upstream_connections = ref 0 in
+  let* tls_port =
+    start_upstream ~tls:upstream_tls ~connections:upstream_connections ()
+  in
+  let* plain_port = start_upstream ~connections:upstream_connections () in
   (* Sessions are made in the name of a member of the vault: its creator. *)
   let* maker =
     ok "maker"
@@ -628,6 +634,7 @@ let with_env ?(allow_private = all_addresses)
           dek;
           upstream_ca;
           cfg;
+          upstream_connections;
         })
     (fun () ->
       Lwt.catch (fun () -> Lwt_unix.close listener) (fun _ -> Lwt.return_unit))
@@ -1907,6 +1914,121 @@ let two_servers =
           "code" (Some "forbidden_address") o.last_error);
   ]
 
+(* Control characters in the method, the target or a header: the request is
+   refused before it reaches the upstream, which might read a bare LF as the
+   end of a line. *)
+
+let has_control s =
+  String.exists (fun c -> Char.code c < 0x20 || Char.code c = 0x7f) s
+
+let refused_before_upstream env what r =
+  Alcotest.(check int) (what ^ ": status") 400 r.status;
+  Alcotest.(check (option string))
+    (what ^ ": code") (Some "bad_request")
+    (Cohttp.Header.get r.headers "x-keystile-error");
+  Alcotest.(check int)
+    (what ^ ": upstream connections")
+    0
+    !(env.upstream_connections);
+  let+ l = logs_until env (fun l -> l <> []) in
+  match l with
+  | [ (l : Store.log_entry) ] ->
+      Alcotest.(check string) (what ^ ": decision") "denied" l.decision;
+      Alcotest.(check bool)
+        (what ^ ": the log has no control character")
+        false
+        (has_control l.meth || has_control l.path
+        || has_control (Option.value ~default:"" l.error))
+  | l -> Alcotest.failf "%s: %d log entries" what (List.length l)
+
+let in_tunnel what request =
+  e2e what (fun env ->
+      let* ic, oc = open_tunnel env in
+      let* () = send oc request in
+      let* r = read_response ic in
+      refused_before_upstream env what r)
+
+let plain what request =
+  e2e what (fun env ->
+      let* ic, oc = connect_proxy env in
+      let* () = send oc (request env) in
+      let* r = read_response (Ic.create ic) in
+      refused_before_upstream env what r)
+
+let control_tests =
+  [
+    in_tunnel "a method with a tab and a line feed"
+      "DELETE\t/admin\tHTTP/1.1\nX:\tGET /x HTTP/1.1\r\nHost: api.test\r\n\r\n";
+    in_tunnel "a target with a tab and a line feed"
+      "GET /x\tHTTP/1.1\n\
+       X-A:\ta\n\n\
+       DELETE\t/admin\tHTTP/1.1\n\
+       X-Pad: HTTP/1.1\r\n\
+       Host: api.test\r\n\
+       \r\n";
+    in_tunnel "a query with a line feed"
+      "GET /x?a=1\nX-A:\tb HTTP/1.1\r\nHost: api.test\r\n\r\n";
+    in_tunnel "a header value with a line feed"
+      "POST /x HTTP/1.1\r\n\
+       Host: api.test\r\n\
+       X-B: a\n\
+       Content-Length: 1\n\n\
+       Z\r\n\
+       Content-Length: 4\r\n\
+       \r\n\
+       AAAA";
+    in_tunnel "a header value with NUL"
+      "GET /x HTTP/1.1\r\nHost: api.test\r\nX-B: a\000b\r\n\r\n";
+    in_tunnel "a header value with DEL"
+      "GET /x HTTP/1.1\r\nHost: api.test\r\nX-B: a\127b\r\n\r\n";
+    plain "plain HTTP: a target with a tab and a line feed" (fun env ->
+        Printf.sprintf
+          "GET http://plain.test:%d/x\tHTTP/1.1\n\
+           X-A:\ta\n\n\
+           DELETE\t/admin\tHTTP/1.1\n\
+           X-Pad: HTTP/1.1\r\n\
+           Proxy-Authorization: %s\r\n\
+           \r\n"
+          env.plain_port (proxy_auth env));
+    plain "plain HTTP: a method with a tab and a line feed" (fun env ->
+        Printf.sprintf
+          "DELETE\t/admin\tHTTP/1.1\n\
+           X:\tGET http://plain.test:%d/x HTTP/1.1\r\n\
+           Proxy-Authorization: %s\r\n\
+           \r\n"
+          env.plain_port (proxy_auth env));
+    plain "plain HTTP: a header value with a line feed" (fun env ->
+        Printf.sprintf
+          "GET http://plain.test:%d/x HTTP/1.1\r\n\
+           Proxy-Authorization: %s\r\n\
+           X-B: a\n\
+           X-C: b\r\n\
+           \r\n"
+          env.plain_port (proxy_auth env));
+    e2e "tabs and other bytes in header values are forwarded" (fun env ->
+        let* ic, oc = open_tunnel env in
+        let* () =
+          send oc
+            "PATCH /x?a=1&b=%0A HTTP/1.1\r\n\
+             Host: api.test\r\n\
+             X-Tab: a\tb\r\n\
+             X-Text: caf\xc3\xa9\r\n\
+             \r\n"
+        in
+        let+ r = read_response ic in
+        Alcotest.(check int) "status" 200 r.status;
+        Alcotest.(check string) "method" "PATCH" (member "method" (json r));
+        Alcotest.(check string)
+          "resource" "/x?a=1&b=%0A"
+          (member "resource" (json r));
+        Alcotest.(check (option string))
+          "tab" (Some "a\tb")
+          (header "x-tab" (json r));
+        Alcotest.(check (option string))
+          "text" (Some "caf\xc3\xa9")
+          (header "x-text" (json r)));
+  ]
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "keystile.proxy"
@@ -1918,6 +2040,7 @@ let () =
          ("rewrite", rewrite_tests);
          ("end to end", e2e_tests);
          ("http", http_tests);
+         ("control characters", control_tests);
          ("OAuth", oauth_tests);
          ("OAuth on two servers", two_servers);
        ])

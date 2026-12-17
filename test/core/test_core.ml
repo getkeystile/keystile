@@ -890,12 +890,75 @@ let proposal_check_tests =
         Alcotest.check pair "an address" ("", "192.0.2.1") (split "192.0.2.1"));
   ]
 
+let request_syntax_tests =
+  let ok what r = Alcotest.(check bool) what true (Result.is_ok r) in
+  let bad what r = Alcotest.(check bool) what true (Result.is_error r) in
+  [
+    Alcotest.test_case "methods" `Quick (fun () ->
+        List.iter
+          (fun m -> ok m (Request_syntax.check_method m))
+          [ "GET"; "PATCH"; "M-SEARCH"; "x!#$%&'*+.^_`|~" ];
+        List.iter
+          (fun m -> bad (String.escaped m) (Request_syntax.check_method m))
+          [ ""; "GET\t/a"; "GET\nX"; "GE T"; "GET:"; "G\x00"; "caf\xc3\xa9" ]);
+    Alcotest.test_case "targets" `Quick (fun () ->
+        List.iter
+          (fun t -> ok t (Request_syntax.check_target t))
+          [ "/"; "/a/b?c=d&e=%0A"; "/caf\xc3\xa9" ];
+        List.iter
+          (fun t -> bad (String.escaped t) (Request_syntax.check_target t))
+          [ "/a b"; "/a\tb"; "/a\nb"; "/a\rb"; "/a\x00"; "/a?b=\x7f" ]);
+    Alcotest.test_case "headers" `Quick (fun () ->
+        List.iter
+          (fun h -> ok (snd h) (Request_syntax.check_header h))
+          [ ("X-A", "a\tb"); ("X-A", ""); ("X-A", "caf\xc3\xa9 x") ];
+        List.iter
+          (fun h ->
+            bad
+              (String.escaped (fst h ^ ": " ^ snd h))
+              (Request_syntax.check_header h))
+          [
+            ("X-A", "a\nb");
+            ("X-A", "a\rb");
+            ("X-A", "a\x00b");
+            ("X-A", "a\x1bb");
+            ("X-A", "a\x7fb");
+            ("X A", "a");
+            ("X\nA", "a");
+            ("", "a");
+          ]);
+    Alcotest.test_case "messages do not hold what was sent" `Quick (fun () ->
+        match
+          Request_syntax.check ~meth:"GET" ~target:"/a"
+            ~headers:[ ("X-A", "secret\nX") ]
+        with
+        | Ok () -> Alcotest.fail "accepted"
+        | Error m ->
+            let has sub =
+              let n = String.length m and k = String.length sub in
+              let rec go i =
+                i + k <= n && (String.sub m i k = sub || go (i + 1))
+              in
+              go 0
+            in
+            Alcotest.(check bool) "value" false (has "secret");
+            Alcotest.(check bool) "name" true (has "X-A"));
+    Alcotest.test_case "escape" `Quick (fun () ->
+        Alcotest.(check string)
+          "plain" "/a/b%41"
+          (Request_syntax.escape "/a/b%41");
+        Alcotest.(check string)
+          "controls" "/a%09b%0A%20%7F%00"
+          (Request_syntax.escape "/a\tb\n \x7f\x00"));
+  ]
+
 let () =
   Alcotest.run "keystile.core"
     [
       ("name", name_tests);
       ("host_pattern", host_pattern_tests);
       ("path", path_tests);
+      ("request_syntax", request_syntax_tests);
       ("auth", auth_tests);
       ("substitution", substitution_tests);
       ("decision", decision_tests);
