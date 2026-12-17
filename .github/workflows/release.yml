@@ -5,7 +5,7 @@ name: Release
 # arm64, with Nix. Each image job pushes its X.Y.Z-amd64 or X.Y.Z-arm64 to
 # ghcr.io once its image is tried; once all are built and tried, it makes the
 # X.Y.Z tag and attests its provenance, and attests the binaries and puts
-# them in a draft GitHub release. On pull requests and pushes to main that
+# them in a draft GitHub release with the attestation's bundle. On pull requests and pushes to main that
 # touch the build (called by ci.yml), and when run by hand, it only builds
 # and tries them. Runs on main and on tags write what they build to the
 # Cachix cache getkeystile; the others only read it. See docs/release.md.
@@ -260,11 +260,25 @@ jobs:
         run: sha256sum keystile_*.tar.gz install.sh > checksums.txt
 
       - name: Attest the files' provenance
+        id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
 
-      # A draft: the owner writes the notes and publishes it.
+      # The bundle of that attestation, once for each archive, so that an
+      # archive can be checked offline with gh attestation verify --bundle,
+      # and OpenSSF Scorecard finds the provenance among the files. After
+      # the attestation: the bundles are not its subjects.
+      - name: Add the attestation's bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          for archive in dist/keystile_*.tar.gz; do
+            cp "$BUNDLE" "${archive%.tar.gz}.intoto.jsonl"
+          done
+
+      # A draft, with all the files: once published, the release is
+      # immutable. The owner writes the notes and publishes it.
       - name: Make the draft release
         env:
           TAG: ${{ github.ref_name }}
