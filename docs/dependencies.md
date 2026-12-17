@@ -11,6 +11,14 @@
 Dependabot does not update opam packages or Nix flakes, so the libraries
 that keystile builds with come from the nixpkgs revision in `flake.lock`.
 
+Dependabot opens one pull request a week for each ecosystem's minor and patch
+updates, and one for each major update (`groups` in
+[.github/dependabot.yml](../.github/dependabot.yml)). The groups hold version
+updates only: security updates do not wait for the cooldown, and come in
+pull requests of their own. Renovate was considered and not taken: nixpkgs
+is updated by hand anyway, and Dependabot fixes vulnerabilities better, so it
+would gain little.
+
 ## nixpkgs
 
 1. Update the lock and look at what changed:
