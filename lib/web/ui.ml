@@ -4866,7 +4866,11 @@ let users_page (t : t) ?error ?form_error req =
                    agent_tokens)
             with
             | 0 -> text
-            | n -> text ^ " " ^ m.also_agent_tokens n
+            | n ->
+                text ^ " "
+                ^
+                if u.id = me.id then m.also_my_agent_tokens n
+                else m.also_agent_tokens n
           in
           render req ~place:(Outside Users) m.users
             [

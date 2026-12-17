@@ -3427,6 +3427,10 @@ let agent_token_tests =
           "The 2 agent tokens they created are revoked too.";
         let* p = ui env ~session ~lang:"ja" `GET "/users" () in
         check_contains "ja" p.text "この人が作った agent トークン 2 件も失効します。";
+        (* Giving up one's own role says "you". *)
+        let* p = ui env ~session:theirs `GET "/users" () in
+        check_contains "mine" p.text
+          "The 2 agent tokens you created are revoked too.";
         let* _ =
           ui env ~session ~csrf `POST
             (Printf.sprintf "/users/%s/role" second.id)

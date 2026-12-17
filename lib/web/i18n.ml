@@ -314,6 +314,7 @@ type t = {
   via_agent_token : string -> string;
   created_by : string -> string;
   also_agent_tokens : int -> string;
+  also_my_agent_tokens : int -> string;
   delete_agent : string;
   delete_agent_hint : string;
   delete_this_agent : string;
@@ -819,6 +820,10 @@ let en =
       | 1 -> "The agent token they created is revoked too."
       | n ->
           Printf.sprintf "The %d agent tokens they created are revoked too." n);
+    also_my_agent_tokens =
+      (function
+      | 1 -> "The agent token you created is revoked too."
+      | n -> Printf.sprintf "The %d agent tokens you created are revoked too." n);
     delete_agent = "Delete agent";
     delete_agent_hint = "Its sessions, run tokens and agent tokens end too.";
     delete_this_agent = "Delete this agent";
@@ -1337,6 +1342,7 @@ let ja =
     via_agent_token = Printf.sprintf "agent トークン %s";
     created_by = Printf.sprintf "作成: %s";
     also_agent_tokens = Printf.sprintf "この人が作った agent トークン %d 件も失効します。";
+    also_my_agent_tokens = Printf.sprintf "あなたが作った agent トークン %d 件も失効します。";
     delete_agent = "Agent を削除";
     delete_agent_hint = "そのセッション、run トークン、agent トークンも使えなくなります。";
     delete_this_agent = "この agent を削除";
