@@ -463,6 +463,15 @@ type service = {
 }
 
 val list_services : t -> vault_id:string -> service list r
+(** The services of a vault, by name. A row that does not decode is logged and
+    left out; [keystile doctor] reports it. *)
+
+val proxy_services : t -> vault_id:string -> Service.t list r
+(** The services that the proxy matches: those of {!list_services}, and for each
+    row that does not decode, a disabled service with its host, port and path
+    prefix, so that a request it would take is refused rather than sent with a
+    less specific service's credentials. *)
+
 val get_service : t -> vault_id:string -> string -> service r
 
 val create_service : t -> vault_id:string -> Service.t -> service r
@@ -832,6 +841,20 @@ val reject_proposal :
   now:Ptime.t ->
   unit r
 (** [Invalid] when the proposal is not pending. *)
+
+(** {1 Stored rows that this version would not accept} *)
+
+type stored_problem = {
+  vault : string;  (** Its name. *)
+  what : string;  (** ["service <name>"], ["proposal <id>"], ... *)
+  problem : string;
+}
+
+val stored_problems : t -> now:Ptime.t -> stored_problem list r
+(** For [keystile doctor]: the services, and the services of pending proposals,
+    whose path prefix this version would refuse or write otherwise (see
+    {!Keystile_core.Path.is_valid_prefix}), and the rows of services and
+    proposals that do not decode. Reads only. *)
 
 (** {1 Settings} *)
 

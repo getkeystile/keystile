@@ -110,6 +110,18 @@ that is compared as time or ordered is `COLLATE "C"`, and emails are unique
 on `lower(email)`, which with that collation folds ASCII only, as SQLite's
 `NOCASE` does.
 
+Services and the services of proposals are checked when they are written,
+not when they are read back
+([ADR 042](adr/042-refuse-malformed-percent-encoding-and-keep-stored-prefixes.md)):
+`Service.of_stored` parses the host pattern, normalizes the path prefix as
+requests are (so a prefix that an older version stored unnormalized matches
+as before), and keeps the rest as stored, so a stricter check in a later
+version does not make a row unreadable. A row
+that still does not decode (its JSON, say) is logged and left out of lists,
+and the proxy matches a disabled stand-in for it; reading that one row fails.
+`keystile doctor` lists such rows, and stored path prefixes that the current
+version would refuse or write otherwise.
+
 Several servers can share a PostgreSQL database
 ([ADR 028](adr/028-run-several-servers-on-one-postgresql.md)): what decides
 who may do what is in the database, and what each server keeps in memory

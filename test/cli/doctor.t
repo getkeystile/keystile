@@ -25,12 +25,13 @@ The master password is checked only when it is given.
   ok    database         schema version 13
   skip  master_password  not given; give it with --master-password-file, --password-stdin or KEYSTILE_MASTER_PASSWORD to check it
   ok    ca               the CA is valid for 3650 more days
+  ok    stored_rows      every stored service and pending proposal is valid
   ok    listen           the Web API can listen on 127.0.0.1:0
   ok    proxy-listen     the proxy can listen on 127.0.0.1:0
   skip  oidc             no --oidc-issuer
 
   $ keystile doctor --json --data-dir data $ports --master-password-file master
-  {"ok":true,"data":{"side":"server","failed":0,"warnings":0,"checks":[{"id":"data_dir","status":"pass","message":"data is private to its owner"},{"id":"database","status":"pass","message":"schema version 13"},{"id":"master_password","status":"pass","message":"it opens the data key"},{"id":"ca","status":"pass","message":"the CA is valid for 3650 more days"},{"id":"listen","status":"pass","message":"the Web API can listen on 127.0.0.1:0"},{"id":"proxy-listen","status":"pass","message":"the proxy can listen on 127.0.0.1:0"},{"id":"oidc","status":"skip","message":"no --oidc-issuer"}]}}
+  {"ok":true,"data":{"side":"server","failed":0,"warnings":0,"checks":[{"id":"data_dir","status":"pass","message":"data is private to its owner"},{"id":"database","status":"pass","message":"schema version 13"},{"id":"master_password","status":"pass","message":"it opens the data key"},{"id":"ca","status":"pass","message":"the CA is valid for 3650 more days"},{"id":"stored_rows","status":"pass","message":"every stored service and pending proposal is valid"},{"id":"listen","status":"pass","message":"the Web API can listen on 127.0.0.1:0"},{"id":"proxy-listen","status":"pass","message":"the proxy can listen on 127.0.0.1:0"},{"id":"oidc","status":"skip","message":"no --oidc-issuer"}]}}
 
 A wrong master password fails, and is not shown.
 

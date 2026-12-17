@@ -1158,6 +1158,40 @@ let e2e_tests =
         in
         let+ logs = logs_until env denied in
         Alcotest.(check bool) "logged as denied" true (denied logs));
+    e2e "a stray % is refused with 400" (fun env ->
+        let* t = tunnel env () in
+        let ic, oc =
+          match t with Ok c -> c | Error c -> Alcotest.failf "CONNECT: %d" c
+        in
+        let* () =
+          send oc "GET /a/%2%45%2%45/admin HTTP/1.1\r\nHost: api.test\r\n\r\n"
+        in
+        let* r = read_response ic in
+        Alcotest.(check int) "stray %" 400 r.status;
+        let* ic, oc = open_tunnel env in
+        let* () = send oc "GET /a%2Fb/x HTTP/1.1\r\nHost: api.test\r\n\r\n" in
+        let+ r = read_response ic in
+        Alcotest.(check int) "encoded /" 200 r.status;
+        Alcotest.(check string)
+          "sent as it came" "/a%2Fb/x"
+          Yojson.Safe.Util.(member "resource" (json r) |> to_string));
+    e2e "a service row that does not decode leaves the others working"
+      (fun env ->
+        let* () =
+          ok "broken"
+            (Store.in_transaction env.store
+               (fun (module C : Caqti_lwt.CONNECTION) ->
+                 C.exec
+                   (Caqti_request.Infix.(Caqti_type.(unit ->. unit))
+                      ~oneshot:true
+                      "UPDATE services SET auth = 'not json' WHERE name = \
+                       'noport'")
+                   ()))
+        in
+        let* ic, oc = open_tunnel env in
+        let* () = send oc "GET /v1/x HTTP/1.1\r\nHost: api.test\r\n\r\n" in
+        let+ r = read_response ic in
+        Alcotest.(check int) "status" 200 r.status);
     (* PostgreSQL refuses text that is not UTF-8: the row is still written,
        with the bytes as %XX. *)
     e2e "a path that is not UTF-8 is logged" (fun env ->

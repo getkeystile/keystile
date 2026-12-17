@@ -1220,6 +1220,42 @@ let unknown_field_tests =
               service (bearer @ [ ("token", `String "OTHER_TOKEN") ]) [],
               "token" );
           ]);
+    test "a path prefix with a stray % is refused" (fun env ->
+        let* r =
+          call_json env `POST "/api/v1/vaults"
+            ~body:(`Assoc [ ("name", `String "vault-one") ])
+            ()
+        in
+        let _ = expect "vault" 201 r in
+        let service name prefix =
+          `Assoc
+            [
+              ("name", `String name);
+              ("host", `String "api.example.com");
+              ("path_prefix", `String prefix);
+              ("auth", `Assoc [ ("type", `String "none") ]);
+            ]
+        in
+        let post name prefix =
+          call_json env `POST "/api/v1/vaults/vault-one/services"
+            ~body:(service name prefix) ()
+        in
+        let* () =
+          Lwt_list.iter_s
+            (fun prefix ->
+              let+ r = post "stray" prefix in
+              ignore (expect prefix 422 r))
+            [ "/a/%2%45%2%45/"; "/%7%41"; "/x%zz"; "/a%" ]
+        in
+        let* r = post "encoded" "/a%2f/" in
+        let j = expect "encoded" 201 r in
+        Alcotest.(check string)
+          "normalized" "/a%2F/"
+          (to_string (member "path_prefix" j));
+        let+ r = call_json env `GET "/api/v1/vaults/vault-one/services" () in
+        Alcotest.(check int)
+          "listed" 1
+          (List.length (items (expect "list" 200 r))));
     test "a service refuses unknown fields in nested objects" (fun env ->
         let* r =
           call_json env `POST "/api/v1/vaults"
@@ -6550,6 +6586,35 @@ let proposal_tests =
         Alcotest.(check int)
           "no service" 0
           (List.length (items (expect "s" 200 r))));
+    test "a proposal with a stray % in a path prefix is refused" (fun env ->
+        let* session = proposal_setup env in
+        let with_prefix prefix =
+          match a_service "api.example.com" with
+          | `Assoc l -> `Assoc (("path_prefix", `String prefix) :: l)
+          | j -> j
+        in
+        let* r =
+          propose env session
+            (`Assoc
+               [
+                 ("services", `List [ with_prefix "/a/%2%45%2%45/" ]);
+                 ("credentials", `List [ slot "EXAMPLE_KEY" ]);
+               ])
+        in
+        let _ = expect "refused" 422 r in
+        let* r =
+          propose env session
+            (`Assoc
+               [
+                 ("services", `List [ with_prefix "/a/" ]);
+                 ("credentials", `List [ slot "EXAMPLE_KEY" ]);
+               ])
+        in
+        let _ = expect "taken" 201 r in
+        let+ r = call_json env `GET "/api/v1/vaults/main/proposals" () in
+        Alcotest.(check int)
+          "listed" 1
+          (List.length (items (expect "list" 200 r))));
     test "a proposal never takes a value" (fun env ->
         let* session = proposal_setup env in
         let* r =

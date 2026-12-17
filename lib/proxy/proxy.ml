@@ -123,10 +123,8 @@ let recheck cfg s =
   match r with Ok (Some usable) -> Some { s with usable } | _ -> None
 
 let services cfg ~vault_id =
-  let+ r = Store.list_services cfg.store ~vault_id in
-  match r with
-  | Ok l -> Ok (List.map (fun (s : Store.service) -> s.service) l)
-  | Error e -> Error (Store.error_message e)
+  let+ r = Store.proxy_services cfg.store ~vault_id in
+  Result.map_error Store.error_message r
 
 let oauth_http ~authenticator ~allow_private =
   Keystile_oauth.Oauth.http ~authenticator

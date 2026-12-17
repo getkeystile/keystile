@@ -96,7 +96,29 @@ let path_tests =
           (Path.normalize "/%61pi/x");
         Alcotest.(check string) "reserved" "/a%2Fb" (Path.normalize "/a%2fb");
         Alcotest.(check string) "lone %" "/a%zz" (Path.normalize "/a%zz");
-        Alcotest.(check string) "trailing %" "/a%" (Path.normalize "/a%"));
+        Alcotest.(check string) "trailing %" "/a%" (Path.normalize "/a%");
+        Alcotest.(check string) "encoded %" "/a%25" (Path.normalize "/a%25");
+        (* Around a stray %, nothing is decoded: decoding %41 would make %7A,
+           which a second pass would decode again. *)
+        Alcotest.(check string)
+          "stray % before an encoding" "/%7%41" (Path.normalize "/%7%41");
+        Alcotest.(check string)
+          "stray % in a dot segment" "/a/%2%45%2%45/"
+          (Path.normalize "/a/%2%45%2%45/"));
+    check_valid "well formed"
+      (fun p -> if Path.well_formed p then Ok () else Error "")
+      [
+        ("/a%2Fb", true);
+        ("/a%2fb", true);
+        ("/a%25", true);
+        ("/", true);
+        ("/a%", false);
+        ("/a%2", false);
+        ("/a%zz", false);
+        ("/a%%41", false);
+        ("/%7%41", false);
+        ("/%2%45%2%45", false);
+      ];
     check_valid "prefixes" Path.validate_prefix
       [
         ("/api/", true);
@@ -105,7 +127,21 @@ let path_tests =
         ("/a#b", false);
         ("/a/../b/", false);
         ("/a//b/", false);
+        ("/a%2F/", true);
+        ("/a/%2%45%2%45/", false);
+        ("/%7%41", false);
+        ("/x%zz", false);
+        ("/%", false);
       ];
+    Alcotest.test_case "prefixes are stored normalized" `Quick (fun () ->
+        let v p = Result.get_ok (Path.validate_prefix p) in
+        Alcotest.(check string) "unreserved" "/z" (v "/%7A");
+        Alcotest.(check string) "reserved" "/a%2F/" (v "/a%2f/");
+        Alcotest.(check bool) "valid" true (Path.is_valid_prefix "/a%2F/");
+        Alcotest.(check bool)
+          "not normalized" false
+          (Path.is_valid_prefix "/%7A");
+        Alcotest.(check bool) "dots" false (Path.is_valid_prefix "/a/%2E%2E/"));
     check_valid "dot and empty segments"
       (fun p -> Path.check (Path.normalize p))
       [
@@ -121,6 +157,10 @@ let path_tests =
         ("//admin/users", false);
         ("/x//admin", false);
         ("x/y", false);
+        ("/repos/myorg/%2%45%2%45/other/x", false);
+        ("/%6%31dmin/x", false);
+        ("/a%", false);
+        ("/a%2Fb", true);
       ];
   ]
 
@@ -425,9 +465,29 @@ let decision_tests =
         Alcotest.(check bool)
           "out of a disabled one" true (d "/x/../admin/users");
         Alcotest.(check bool) "//" true (d "//admin/users");
+        Alcotest.(check bool)
+          "stray %" true
+          (d "/repos/myorg/%2%45%2%45/other/x");
+        Alcotest.(check bool) "%2E%2E" true (d "/repos/myorg/%2E%2E/other/x");
         Alcotest.check outcome "plain" (Use org)
           (Decision.decide Passthrough [ org; off ]
              (request ~path:"/repos/myorg/s" "api.github.com")));
+    Alcotest.test_case "a stray % does not get round a disabled service" `Quick
+      (fun () ->
+        let root = service "root" "api.example.com" ~path_prefix:"/" in
+        let off =
+          service ~enabled:false "admin" "api.example.com" ~path_prefix:"/admin"
+        in
+        let d path =
+          Decision.decide Passthrough [ root; off ]
+            (request ~path:(Path.normalize path) "api.example.com")
+        in
+        Alcotest.check outcome "encoded" (Service_disabled off) (d "/%61dmin/x");
+        (match d "/%6%31dmin/x" with
+        | Invalid_path _ -> ()
+        | o -> Alcotest.failf "stray %%: %a" (Alcotest.pp outcome) o);
+        Alcotest.check outcome "reserved stays encoded" (Use root)
+          (d "/a%2Fdmin/x"));
     Alcotest.test_case "same rule is ambiguous" `Quick (fun () ->
         let other = service "other" "api.example.com" in
         Alcotest.(check bool) "same_rule" true (Service.same_rule exact other);
@@ -612,6 +672,26 @@ let properties =
           | Use _ | Forward_unmatched | Service_disabled _ ->
               List.for_all segment_ok segments && not (List.mem "" inner)
           | Invalid_path _ | Host_not_allowed | Ambiguous _ -> true);
+      QCheck2.Test.make ~name:"normalizing a path twice changes nothing"
+        ~count:5000
+        QCheck2.Gen.(
+          string_size
+            ~gen:(oneof_list (String.to_seq "%/.2457aAeEzZ" |> List.of_seq))
+            (int_range 0 16))
+        (fun p ->
+          let n = Path.normalize p in
+          Path.normalize n = n && Path.well_formed n = Path.well_formed p);
+      QCheck2.Test.make ~name:"a valid prefix is stored as it is read"
+        ~count:5000
+        QCheck2.Gen.(
+          map (( ^ ) "/")
+            (string_size
+               ~gen:(oneof_list (String.to_seq "%/.2457aAeEzZ" |> List.of_seq))
+               (int_range 0 16)))
+        (fun p ->
+          match Path.validate_prefix p with
+          | Ok q -> Path.validate_prefix q = Ok q && Path.is_valid_prefix q
+          | Error _ -> true);
       QCheck2.Test.make
         ~name:"encoded values contain only unreserved characters and %"
         ~count:1000 QCheck2.Gen.string (fun v ->

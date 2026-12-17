@@ -2736,6 +2736,234 @@ let connect_flows =
         Alcotest.check opt "B's, older than all of A's" (Some "sealed b0") r);
   ]
 
+(* Rows that an older version wrote: a path prefix it took from a stray %,
+   such as /a/%2E%2E/ from /a/%2%45%2%45/, or a row that does not decode.
+   They are written here with SQL, since this version refuses them. *)
+let raw db sql =
+  ok sql
+    (Store.in_transaction db (fun (module C : Caqti_lwt.CONNECTION) ->
+         C.exec
+           (Caqti_request.Infix.(Caqti_type.(unit ->. unit)) ~oneshot:true sql)
+           ()))
+
+let problems db =
+  let+ l = ok "problems" (Store.stored_problems db ~now:(Ptime_clock.now ())) in
+  List.sort compare
+    (List.map (fun (p : Store.stored_problem) -> (p.vault, p.what)) l)
+
+let prefix_of (s : Store.service) =
+  Option.value ~default:"" s.service.rule.path_prefix
+
+let stored_rows =
+  let none = Auth.No_auth in
+  [
+    test "a stored path prefix is read as requests are normalized" (fun db ->
+        (* Rows as an older version wrote them: from /a/%2%45%2%45/ it
+           stored /a/%2E%2E/, from /%7%41 it stored /%7A, and /x%zz as is.
+           Each of the three is disabled, beside an enabled service for
+           every path, which must not take their requests. *)
+        let* v, _ = maker_vault db in
+        let create s = ok "create" (Store.create_service db ~vault_id:v.id s) in
+        let* _ = create (service "root" none ~path_prefix:"/") in
+        let* _ =
+          create (service "dots" none ~path_prefix:"/a/x/" ~enabled:false)
+        in
+        let* _ =
+          create (service "upper" none ~path_prefix:"/b/" ~enabled:false)
+        in
+        let* _ =
+          create (service "stray" none ~path_prefix:"/c/" ~enabled:false)
+        in
+        let set name prefix =
+          raw db
+            (Printf.sprintf
+               "UPDATE services SET path_prefix = '%s' WHERE name = '%s'" prefix
+               name)
+        in
+        let* () = set "dots" "/a/%2E%2E/" in
+        let* () = set "upper" "/%7A" in
+        let* () = set "stray" "/x%zz" in
+        let* l = ok "list" (Store.list_services db ~vault_id:v.id) in
+        Alcotest.(check (list (pair string string)))
+          "normalized as requests are"
+          [
+            ("dots", "/a/../");
+            ("root", "/");
+            ("stray", "/x%zz");
+            ("upper", "/z");
+          ]
+          (List.map
+             (fun (s : Store.service) -> (s.service.name, prefix_of s))
+             l);
+        let* proxy = ok "proxy" (Store.proxy_services db ~vault_id:v.id) in
+        let d path =
+          match
+            Decision.decide Deny proxy
+              {
+                Service.scheme = Https;
+                host = "api.example.com";
+                port = 443;
+                path = Path.normalize path;
+              }
+          with
+          | Use s -> "use " ^ s.name
+          | Service_disabled s -> "disabled " ^ s.name
+          | Invalid_path _ -> "400"
+          | _ -> "other"
+        in
+        Alcotest.(check (list (pair string string)))
+          "decisions"
+          [
+            ("/z/x", "disabled upper");
+            ("/%7A/x", "disabled upper");
+            ("/%7%41/x", "400");
+            ("/a/%2E%2E/x", "400");
+            ("/a/%2%45%2%45/x", "400");
+            ("/x%zz/y", "400");
+            ("/other", "use root");
+          ]
+          (List.map
+             (fun p -> (p, d p))
+             [
+               "/z/x";
+               "/%7A/x";
+               "/%7%41/x";
+               "/a/%2E%2E/x";
+               "/a/%2%45%2%45/x";
+               "/x%zz/y";
+               "/other";
+             ]);
+        let+ found = problems db in
+        Alcotest.(check (list (pair string string)))
+          "doctor"
+          [
+            ("main", "service dots");
+            ("main", "service stray");
+            ("main", "service upper");
+          ]
+          found);
+    test "a service row that does not decode is left out" (fun db ->
+        let* v, _ = maker_vault db in
+        let create s = ok "create" (Store.create_service db ~vault_id:v.id s) in
+        let* _ = create (service "root" none ~path_prefix:"/") in
+        let* _ = create (service "admin" none ~path_prefix:"/admin/") in
+        let* () =
+          raw db "UPDATE services SET auth = 'not json' WHERE name = 'admin'"
+        in
+        let* l = ok "list" (Store.list_services db ~vault_id:v.id) in
+        Alcotest.(check (list string))
+          "listed" [ "root" ]
+          (List.map (fun (s : Store.service) -> s.service.name) l);
+        let* () =
+          expect_error "get"
+            (fun _ -> true)
+            (Store.get_service db ~vault_id:v.id "admin")
+        in
+        (* The proxy matches a disabled stand-in: no fall back to root. *)
+        let* proxy = ok "proxy" (Store.proxy_services db ~vault_id:v.id) in
+        let d path =
+          Decision.decide Deny proxy
+            {
+              Service.scheme = Https;
+              host = "api.example.com";
+              port = 443;
+              path;
+            }
+        in
+        Alcotest.(check (option string))
+          "admin" (Some "admin")
+          (match d "/admin/users" with
+          | Service_disabled s -> Some s.name
+          | _ -> None);
+        Alcotest.(check (option string))
+          "root" (Some "root")
+          (match d "/other" with Use s -> Some s.name | _ -> None);
+        let+ found = problems db in
+        Alcotest.(check (list (pair string string)))
+          "doctor"
+          [ ("main", "service admin") ]
+          found);
+    test "a stored proposal is read as it is stored" (fun db ->
+        let* v, maker = maker_vault db in
+        let* a =
+          ok "agent" (Store.create_agent db ~name:"bot" ~description:"")
+        in
+        let* () = ok "grant" (Store.grant db ~agent_id:a.id ~vault_id:v.id) in
+        let now = Ptime_clock.now () in
+        let* _ =
+          ok "session"
+            (Store.create_session db ~agent_id:a.id ~vault_id:v.id
+               ~token_hash:"h1" ~created_by:(Some maker) ~now
+               ~expires_at:(at 60.))
+        in
+        let* u =
+          ok "find" (Store.find_usable_session db ~token_hash:"h1" ~now)
+        in
+        let propose () =
+          ok "propose"
+            (Store.create_proposal db ~session:(Option.get u)
+               ~services:[ service "proposed" none ~path_prefix:"/p/" ]
+               ~credentials:[] ~message:None ~now)
+        in
+        let* dots = propose () in
+        let* broken = propose () in
+        let* fine = propose () in
+        let* () =
+          raw db
+            (Printf.sprintf
+               "UPDATE proposals SET services = REPLACE(services, '\"/p/\"', \
+                '\"/a/%%2E%%2E/\"') WHERE id = '%s'"
+               dots.id)
+        in
+        let* () =
+          raw db
+            (Printf.sprintf
+               "UPDATE proposals SET services = 'not json' WHERE id = '%s'"
+               broken.id)
+        in
+        let* l = ok "list" (Store.list_proposals db ~vault_id:v.id ~now) in
+        Alcotest.(check (list string))
+          "listed"
+          (List.sort compare [ dots.id; fine.id ])
+          (List.sort compare (List.map (fun (p : Store.proposal) -> p.id) l));
+        let* p = ok "get" (Store.get_proposal db ~vault_id:v.id dots.id ~now) in
+        Alcotest.(check (list (option string)))
+          "normalized" [ Some "/a/../" ]
+          (List.map (fun (s : Service.t) -> s.rule.path_prefix) p.services);
+        let* () =
+          expect_error "get broken"
+            (fun _ -> true)
+            (Store.get_proposal db ~vault_id:v.id broken.id ~now)
+        in
+        let* found = problems db in
+        Alcotest.(check (list (pair string string)))
+          "doctor"
+          (List.sort compare
+             [
+               ("main", "pending proposal " ^ dots.id ^ " (service proposed)");
+               ("main", "proposal " ^ broken.id);
+             ])
+          found;
+        (* Approving checks the service as one that a person sends. *)
+        let* view =
+          ok "view" (Store.view_proposal db ~vault_id:v.id dots.id ~now)
+        in
+        let* () =
+          expect_error "approve" is_invalid
+            (Store.approve_proposal db ~vault_id:v.id dots.id
+               ~version:view.version ~values:[] ~now)
+        in
+        let* () =
+          ok "reject"
+            (Store.reject_proposal db ~vault_id:v.id dots.id ~reason:None ~now)
+        in
+        let+ found = problems db in
+        Alcotest.(check (list (pair string string)))
+          "after rejecting"
+          [ ("main", "proposal " ^ broken.id) ]
+          found);
+  ]
+
 let () =
   Keystile_crypto.Crypto.init_rng ();
   Lwt_main.run
@@ -2761,4 +2989,5 @@ let () =
          ("cut off", cut_off);
          ("copying", copying);
          ("oidc flows", oidc_flows);
+         ("stored rows", stored_rows);
        ])

@@ -38,6 +38,27 @@ val make :
     control characters), and refuses two substitutions with the same
     placeholder. *)
 
+val of_stored :
+  name:string ->
+  host:string ->
+  ?port:int ->
+  ?path_prefix:string ->
+  auth:Auth.t ->
+  ?substitutions:Substitution.t list ->
+  ?substitution_headers:string list ->
+  ?substitution_query_params:string list ->
+  ?enabled:bool ->
+  unit ->
+  (t, string) result
+(** A service read back from the store, which {!make} checked when it was
+    written. It parses the host pattern and checks nothing again. The path
+    prefix is normalized with {!Path.normalize}, as requests are, so that one
+    that an older version stored unnormalized matches as it did; one that is not
+    well formed stays as it is, and a request it would match is refused. A
+    stricter check in a later version must not make a stored service unreadable;
+    [keystile doctor] reports a stored path prefix that {!make} would now refuse
+    or write otherwise. *)
+
 val keys : t -> string list
 (** Every credential key that the service uses. *)
 
