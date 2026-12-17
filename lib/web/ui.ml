@@ -2900,6 +2900,80 @@ let post_connect_credential (t : t) req =
             credentials_tab t ~connect_error:message ~connect_values:values req
               v)
 
+(* The callback of an approval: no UI session comes along, so the page holds
+   the session's CSRF token and the key of the approval, and its button, a
+   POST from this page with the session's cookie, finishes it. The page is not
+   stored. *)
+let connect_error_message (m : I18n.t) = function
+  | `No_flow -> (`Forbidden, m.connect_no_flow)
+  | `State -> (`Forbidden, m.connect_state)
+  | `Provider code -> (`Bad_Request, m.connect_refused code)
+  | `Exchange code -> (`Bad_Gateway, m.connect_exchange_failed code)
+  | `No_refresh_token -> (`Bad_Gateway, m.connect_no_refresh_token)
+  | `Gone -> (`Gone, m.connect_gone)
+  | `Not_allowed -> (`Forbidden, m.vault_not_allowed)
+  | `Store e -> (`Internal_Server_Error, Store.error_message e)
+
+let proposal_path (b : Api.approval_back) =
+  Printf.sprintf "/vaults/%s/proposals/%s" b.back_vault b.back_proposal
+
+let approval_callback_page (t : t) req back r =
+  let m = msgs req in
+  ignore t;
+  let back_link =
+    match back with Some b -> proposal_path b | None -> "/vaults"
+  in
+  match r with
+  | Ok (key, (f : Api.approval_flow)) ->
+      Dream.info (fun log ->
+          log "OAuth: the provider answered for proposal %s in vault %s"
+            f.af_proposal_id f.af_vault_name);
+      respond
+        ~headers:[ ("Cache-Control", "no-store") ]
+        (page req ~width:Narrow m.approval_finish_title
+           [
+             h1 [] [ txt "%s" m.approval_finish_title ];
+             HTML.p
+               [ class_ "t2" ]
+               [ txt "%s" (m.approval_finish_lede f.af_key) ];
+             form
+               [
+                 method_ `POST; action "%s/connected" back_link; Hx.boost false;
+               ]
+               [
+                 input [ type_ "hidden"; name "csrf"; value "%s" f.af_csrf ];
+                 input [ type_ "hidden"; name "approval"; value "%s" key ];
+                 actions_row
+                   [
+                     submit m.approve;
+                     a
+                       [ class_ "btn"; href "%s" back_link ]
+                       [ txt "%s" m.cancel ];
+                   ];
+               ];
+           ])
+  | Error e ->
+      let status, message = connect_error_message m e in
+      Dream.warning (fun log ->
+          log "OAuth: approving a proposal failed at the provider: %s"
+            (match e with
+            | `Provider c -> "the provider sent " ^ c
+            | `Store e -> Store.error_message e
+            | _ -> "no flow"));
+      respond ~status
+        (page req m.connect_failed
+           [
+             h1 [] [ txt "%s" m.connect_failed ];
+             error_box message;
+             HTML.p [] [ txt "%s" m.approval_not_saved ];
+             HTML.p []
+               [
+                 a
+                   [ class_ "btn"; href "%s" back_link ]
+                   [ txt "%s" m.back_to_proposal ];
+               ];
+           ])
+
 (* The provider sends the browser back here. Its Strict session cookie does
    not come along, so the flow says who started it; the page that follows
    moves on by itself, and the cookie comes with that. *)
@@ -2907,67 +2981,74 @@ let get_oauth_callback (t : t) req =
   let m = msgs req in
   match t.connect_callback with
   | None -> Dream.empty `Not_Found
-  | Some _ ->
-      let flow =
-        Dream.cookie ~decrypt:false ~secure:(secure t req) req connect_cookie
-      in
-      let* vault, r = Api.connect_finish t ~flow (Dream.all_queries req) in
-      let back =
-        match vault with
-        | Some name -> Printf.sprintf "/vaults/%s/credentials" name
-        | None -> "/vaults"
-      in
-      let* resp =
-        match r with
-        | Ok key ->
-            Dream.info (fun log ->
-                log "OAuth: connected %s in vault %s" key
-                  (Option.value vault ~default:""));
-            respond
-              (page req m.credentials
-                 [
-                   meta [ http_equiv `refresh; content "0;url=%s" back ];
-                   p [] [ a [ href "%s" back ] [ txt "%s" m.continue ] ];
-                 ])
-        | Error e ->
-            let status, message =
-              match e with
-              | `No_flow -> (`Forbidden, m.connect_no_flow)
-              | `State -> (`Forbidden, m.connect_state)
-              | `Provider code -> (`Bad_Request, m.connect_refused code)
-              | `Exchange code -> (`Bad_Gateway, m.connect_exchange_failed code)
-              | `No_refresh_token -> (`Bad_Gateway, m.connect_no_refresh_token)
-              | `Gone -> (`Gone, m.connect_gone)
-              | `Not_allowed -> (`Forbidden, m.vault_not_allowed)
-              | `Store e -> (`Internal_Server_Error, Store.error_message e)
-            in
-            Dream.warning (fun log ->
-                log "OAuth: connecting failed: %s"
-                  (match e with
-                  | `No_flow -> "no flow"
-                  | `State -> "wrong state"
-                  | `Provider c -> "the provider sent " ^ c
-                  | `Exchange c -> "the token endpoint answered " ^ c
-                  | `No_refresh_token -> "no refresh token"
-                  | `Gone -> "the vault or the user is gone"
-                  | `Not_allowed -> "the user may no longer set credentials"
-                  | `Store e -> Store.error_message e));
-            respond ~status
-              (page req m.connect_failed
-                 [
-                   h1 [] [ txt "%s" m.connect_failed ];
-                   error_box message;
-                   p []
+  | Some _ -> (
+      let* approval = Api.approval_connect_callback t (Dream.all_queries req) in
+      match approval with
+      | Some (back, r) -> approval_callback_page t req back r
+      | None ->
+          let flow =
+            Dream.cookie ~decrypt:false ~secure:(secure t req) req
+              connect_cookie
+          in
+          let* vault, r = Api.connect_finish t ~flow (Dream.all_queries req) in
+          let back =
+            match vault with
+            | Some name -> Printf.sprintf "/vaults/%s/credentials" name
+            | None -> "/vaults"
+          in
+          let* resp =
+            match r with
+            | Ok key ->
+                Dream.info (fun log ->
+                    log "OAuth: connected %s in vault %s" key
+                      (Option.value vault ~default:""));
+                respond
+                  (page req m.credentials
                      [
-                       a
-                         [ class_ "btn"; href "%s" back ]
-                         [ txt "%s" m.back_to_credentials ];
-                     ];
-                 ])
-      in
-      Dream.drop_cookie ~path:(Some "/") ~secure:(secure t req) resp req
-        connect_cookie;
-      Lwt.return resp
+                       meta [ http_equiv `refresh; content "0;url=%s" back ];
+                       p [] [ a [ href "%s" back ] [ txt "%s" m.continue ] ];
+                     ])
+            | Error e ->
+                let status, message =
+                  match e with
+                  | `No_flow -> (`Forbidden, m.connect_no_flow)
+                  | `State -> (`Forbidden, m.connect_state)
+                  | `Provider code -> (`Bad_Request, m.connect_refused code)
+                  | `Exchange code ->
+                      (`Bad_Gateway, m.connect_exchange_failed code)
+                  | `No_refresh_token ->
+                      (`Bad_Gateway, m.connect_no_refresh_token)
+                  | `Gone -> (`Gone, m.connect_gone)
+                  | `Not_allowed -> (`Forbidden, m.vault_not_allowed)
+                  | `Store e -> (`Internal_Server_Error, Store.error_message e)
+                in
+                Dream.warning (fun log ->
+                    log "OAuth: connecting failed: %s"
+                      (match e with
+                      | `No_flow -> "no flow"
+                      | `State -> "wrong state"
+                      | `Provider c -> "the provider sent " ^ c
+                      | `Exchange c -> "the token endpoint answered " ^ c
+                      | `No_refresh_token -> "no refresh token"
+                      | `Gone -> "the vault or the user is gone"
+                      | `Not_allowed -> "the user may no longer set credentials"
+                      | `Store e -> Store.error_message e));
+                respond ~status
+                  (page req m.connect_failed
+                     [
+                       h1 [] [ txt "%s" m.connect_failed ];
+                       error_box message;
+                       p []
+                         [
+                           a
+                             [ class_ "btn"; href "%s" back ]
+                             [ txt "%s" m.back_to_credentials ];
+                         ];
+                     ])
+          in
+          Dream.drop_cookie ~path:(Some "/") ~secure:(secure t req) resp req
+            connect_cookie;
+          Lwt.return resp)
 
 let post_delete_credential (t : t) req =
   with_vault t req (fun v ->
@@ -3820,13 +3901,28 @@ let proposal_warnings (view : Store.proposal_view) =
       (s, Proposal_check.warnings ~policy:view.vault.policy ~existing ~keys s))
     view.proposal.services
 
+(* The OAuth slot of a proposal: there is at most one. *)
+let oauth_slot (p : Store.proposal) =
+  List.find_map
+    (fun (sl : Store.slot) -> Option.map (fun o -> (sl, o)) sl.oauth)
+    p.credentials
+
+(* Whether the slot's token URL is one that no OAuth credential of the vault
+   uses yet: it would get the client secret and the refresh tokens. *)
+let new_token_url (view : Store.proposal_view) (o : Store.slot_oauth) =
+  not (List.mem o.token_url view.vault_token_urls)
+
+let url_host u = Option.value (Uri.host (Uri.of_string u)) ~default:u
+
 let proposal_page (t : t) req ?error ?notice (v : Store.vault)
     (view : Store.proposal_view) =
   let m = msgs req in
   let p = view.proposal in
   let pending = p.status = Store.Pending in
+  let oauth = oauth_slot p in
+  let no_connect = oauth <> None && t.connect_callback = None in
   (* A vault that stopped taking proposals keeps those that wait, to reject. *)
-  let approvable = pending && view.vault.proposals_enabled in
+  let approvable = pending && view.vault.proposals_enabled && not no_connect in
   let fact label_text node =
     [ dt [] [ txt "%s" label_text ]; dd [] [ node ] ]
   in
@@ -3896,6 +3992,77 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
              ]);
       ]
   in
+  let oauth_slot_body i (sl : Store.slot) (o : Store.slot_oauth) =
+    let url u =
+      div []
+        [
+          host_node (url_host u);
+          br [];
+          span [ class_ "mono t2" ] [ txt "%s" u ];
+        ]
+    in
+    let fact label_text node =
+      [ dt [] [ txt "%s" label_text ]; dd [] [ node ] ]
+    in
+    let warn = new_token_url view o in
+    div
+      [ class_ "oauth-slot" ]
+      [
+        HTML.p [ class_ "t2" ] [ txt "%s" m.slot_oauth_lede ];
+        dl
+          [ class_ "facts" ]
+          (List.concat
+             [
+               fact m.authorize_url (url o.authorize_url);
+               fact m.token_url (url o.token_url);
+               fact m.client_id (mono o.client_id);
+               fact m.token_auth
+                 (txt "%s"
+                    (match o.token_auth with
+                    | `None -> m.token_auth_none
+                    | `Basic -> m.token_auth_basic
+                    | `Post -> m.token_auth_post));
+               fact m.scopes
+                 (mono
+                    (match o.scopes with
+                    | [] -> m.none_
+                    | l -> String.concat " " l));
+               (match t.connect_callback with
+               | Some u ->
+                   fact m.redirect_url
+                     (copy_field m ~id:(i ^ "-redirect") (Uri.to_string u))
+               | None -> []);
+             ]);
+        (if warn then
+           ul
+             [ class_ "warnings" ]
+             [
+               li [] [ txt "%s" (m.warn_new_token_url (url_host o.token_url)) ];
+             ]
+         else null []);
+        (if approvable && warn then
+           label
+             [ class_ "ack" ]
+             [
+               input
+                 [
+                   type_ "checkbox";
+                   name "confirm-slot-%s" sl.key;
+                   value "on";
+                   required;
+                   string_attr "form" "approve";
+                 ];
+               txt "%s" m.confirm_token_url;
+             ]
+         else null []);
+        (if approvable && o.token_auth <> `None then
+           field ~id:i m.client_secret
+             ~hint:[ txt "%s" m.client_secret_hint ]
+             (password_input ~id:i ("secret-" ^ sl.key)
+             +@ string_attr "form" "approve")
+         else null []);
+      ]
+  in
   let slot_box (sl : Store.slot) =
     let exists = List.mem_assoc sl.key view.vault_keys in
     let i = "slot-" ^ sl.key in
@@ -3914,13 +4081,17 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
                        Option.map (said m.obtain_at) u;
                        Option.map (said m.how_to_obtain) ins;
                      ]));
-            (if approvable then
-               field ~id:i m.slot_value
-                 ?hint:
-                   (if exists then Some [ txt "%s" m.slot_replaces ] else None)
-                 (password_input ~id:i ("value-" ^ sl.key)
-                 +@ string_attr "form" "approve")
-             else null []);
+            (match sl.oauth with
+            | None ->
+                if approvable then
+                  field ~id:i m.slot_value
+                    ?hint:
+                      (if exists then Some [ txt "%s" m.slot_replaces ]
+                       else None)
+                    (password_input ~id:i ("value-" ^ sl.key)
+                    +@ string_attr "form" "approve")
+                else null []
+            | Some o -> oauth_slot_body i sl o);
           ];
       ]
   in
@@ -3935,7 +4106,9 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
       error_opt error;
       notice_opt notice;
       notice_opt
-        (if pending && not approvable then Some m.vault_takes_no_proposals
+        (if pending && not view.vault.proposals_enabled then
+           Some m.vault_takes_no_proposals
+         else if pending && no_connect then Some m.approve_needs_public_url
          else None);
       box
         [
@@ -3985,15 +4158,20 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
            [ class_ "decide" ]
            [
              (if approvable then
+                (* Not boosted when it goes on to the provider, which htmx
+                   cannot follow. *)
                 post_form req
-                  ~attrs:[ id "approve" ]
+                  ~attrs:
+                    (id "approve"
+                    :: (if oauth = None then [] else [ Hx.boost false ]))
                   (Printf.sprintf "/vaults/%s/proposals/%s/approve" v.name p.id)
                   [
                     input
                       [
                         type_ "hidden"; name "version"; value "%s" view.version;
                       ];
-                    submit ~primary:true m.approve;
+                    submit ~primary:true
+                      (if oauth = None then m.approve else m.connect_and_approve);
                   ]
               else null []);
              post_form req
@@ -4026,6 +4204,50 @@ let get_proposal (t : t) req =
   in
   with_proposal t req (fun v view -> proposal_page t req ?notice v view)
 
+(* Approving a proposal with an OAuth slot, once the user confirmed it was
+   them: what the store would refuse is said now, before the provider, and the
+   browser goes there. No cookie is set: the provider's state finds the
+   approval. See [Api.approval_connect_start] and ADR 045. *)
+let approve_with_connect (t : t) req v (view : Store.proposal_view) ~version
+    ~values (sl : Store.slot) (o : Store.slot_oauth) ~client_secret =
+  let m = msgs req in
+  let p = view.proposal in
+  let missing =
+    List.filter
+      (fun (s : Store.slot) ->
+        s.oauth = None && not (List.mem_assoc s.key values))
+      p.credentials
+  in
+  if version <> view.version then
+    proposal_page t req ~error:m.proposal_changed v view
+  else if p.status <> Store.Pending then
+    proposal_page t req
+      ~error:("the proposal is " ^ Store.string_of_proposal_status p.status)
+      v view
+  else if missing <> [] then
+    proposal_page t req
+      ~error:
+        ("enter a value for "
+        ^ String.concat ", " (List.map (fun (s : Store.slot) -> s.key) missing)
+        )
+      v view
+  else
+    let token = Option.get (Dream.field req token_field) in
+    let* r =
+      Api.approval_connect_start t ~user_id:(current_user req).id
+        ~session_hash:(Crypto.hash_token token) ~csrf:(csrf_of_token token)
+        ~vault:v ~proposal_id:p.id ~version ~values ~key:sl.key o ~client_secret
+    in
+    match r with
+    | Ok uri ->
+        Dream.info (fun log ->
+            log "OAuth: connecting %s to approve proposal %s in vault %s" sl.key
+              p.id v.name);
+        see_other req (Uri.to_string uri)
+    | Error (`Invalid e) -> proposal_page t req ~error:e v view
+    | Error (`Store e) ->
+        proposal_page t req ~error:(Store.error_message e) v view
+
 (* Approving: every service with warnings needs its box checked, here as in
    the form; the store checks the rest again in one transaction. *)
 let post_approve_proposal (t : t) req =
@@ -4040,7 +4262,15 @@ let post_approve_proposal (t : t) req =
             && field_value fields (Printf.sprintf "confirm-%d" i) <> Some "on")
           (List.mapi (fun i x -> (i, x)) (proposal_warnings view))
       in
-      if unconfirmed then proposal_page t req ~error:m.confirm_all v view
+      let unconfirmed_url =
+        match oauth_slot view.proposal with
+        | Some (sl, o) ->
+            new_token_url view o
+            && field_value fields ("confirm-slot-" ^ sl.key) <> Some "on"
+        | None -> false
+      in
+      if unconfirmed || unconfirmed_url then
+        proposal_page t req ~error:m.confirm_all v view
       else
         let values =
           List.filter_map
@@ -4056,19 +4286,28 @@ let post_approve_proposal (t : t) req =
                         value ))
             view.proposal.credentials
         in
-        let* r =
-          Store.approve_proposal t.store ~vault_id:v.id view.proposal.id
-            ~version:(field_or fields "version")
-            ~values ~now:(t.now ())
-        in
-        match r with
-        | Ok (Store.Approved p) ->
-            see_other req
-              (Printf.sprintf "/vaults/%s/proposals/%s?done=approved" v.name
-                 p.id)
-        | Ok (Stale view) ->
-            proposal_page t req ~error:m.proposal_changed v view
-        | Error e -> proposal_page t req ~error:(Store.error_message e) v view)
+        let version = field_or fields "version" in
+        match oauth_slot view.proposal with
+        | Some (sl, o) ->
+            approve_with_connect t req v view ~version ~values sl o
+              ~client_secret:
+                (match field_value fields ("secret-" ^ sl.key) with
+                | Some "" | None -> None
+                | s -> s)
+        | None -> (
+            let* r =
+              Store.approve_proposal t.store ~vault_id:v.id view.proposal.id
+                ~version ~values ~now:(t.now ())
+            in
+            match r with
+            | Ok (Store.Approved p) ->
+                see_other req
+                  (Printf.sprintf "/vaults/%s/proposals/%s?done=approved" v.name
+                     p.id)
+            | Ok (Stale view) ->
+                proposal_page t req ~error:m.proposal_changed v view
+            | Error e ->
+                proposal_page t req ~error:(Store.error_message e) v view))
 
 (* The reason is counted in characters, as the field's maxlength, and never
    cut: a cut could split a character. *)
@@ -5805,6 +6044,43 @@ let post_reauth_finish (t : t) =
   | Some p when p.confirmed -> dispatch t req p
   | _ -> reauth_expired req
 
+(* The button of the page after the provider, for an approval: the action
+   was confirmed before the browser left (ADR 044), so it is not asked again;
+   the approval must have been started by this user in this UI session, and
+   is used once. Only from the UI's own pages. *)
+let post_proposal_connected (t : t) =
+  from_the_ui_only t @@ fun req ->
+  let m = msgs req in
+  with_proposal t req (fun v view ->
+      let* fields = form_fields req in
+      let fields = Option.value fields ~default:[] in
+      let token = Option.get (Dream.field req token_field) in
+      let* r =
+        Api.approval_connect_finish t ~user:(current_user req)
+          ~session_hash:(Crypto.hash_token token) ~vault:v
+          ~proposal_id:view.proposal.id
+          (field_or fields "approval")
+      in
+      match r with
+      | Ok (Store.Approved p) ->
+          Dream.info (fun log ->
+              log "OAuth: approved proposal %s in vault %s" p.id v.name);
+          see_other req
+            (Printf.sprintf "/vaults/%s/proposals/%s?done=approved" v.name p.id)
+      | Ok (Stale view) ->
+          proposal_page t req ~error:m.proposal_changed_at_provider v view
+      | Error `No_flow -> proposal_page t req ~error:m.approval_no_flow v view
+      | Error e ->
+          let _, message = connect_error_message m e in
+          Dream.warning (fun log ->
+              log "OAuth: approving proposal %s failed: %s" view.proposal.id
+                (match e with
+                | `Exchange c -> "the token endpoint answered " ^ c
+                | `No_refresh_token -> "no refresh token"
+                | `Store e -> Store.error_message e
+                | _ -> "refused"));
+          proposal_page t req ~error:message ~notice:m.approval_not_saved v view)
+
 (* Routes *)
 
 (* The switches: GETs, since they only change how pages look. *)
@@ -5917,6 +6193,10 @@ let table =
       "/vaults/:vault/proposals/:id/approve",
       vault_members,
       post_approve_proposal );
+    ( `POST,
+      "/vaults/:vault/proposals/:id/connected",
+      vault_members,
+      post_proposal_connected );
     ( `POST,
       "/vaults/:vault/proposals/:id/reject",
       vault_members,

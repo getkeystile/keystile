@@ -643,6 +643,7 @@ let sessions =
             description = None;
             obtain_url = None;
             obtain_instructions = None;
+            oauth = None;
           }
         in
         let* p =
@@ -664,6 +665,99 @@ let sessions =
         in
         ok "reject"
           (Store.reject_proposal db ~vault_id:v.id p.id ~reason:None ~now));
+    test "an OAuth slot is approved only with its own client, connected"
+      (fun db ->
+        let* v, maker = maker_vault db in
+        let* a =
+          ok "agent" (Store.create_agent db ~name:"bot" ~description:"")
+        in
+        let* () = ok "grant" (Store.grant db ~agent_id:a.id ~vault_id:v.id) in
+        let now = Ptime_clock.now () in
+        let* _ =
+          ok "session"
+            (Store.create_session db ~agent_id:a.id ~vault_id:v.id
+               ~token_hash:"h1" ~created_by:(Some maker) ~now
+               ~expires_at:(at 60.))
+        in
+        let* u =
+          ok "find" (Store.find_usable_session db ~token_hash:"h1" ~now)
+        in
+        let o =
+          {
+            Store.authorize_url = "https://idp.example/authorize";
+            token_url = "https://idp.example/token";
+            client_id = "client-1";
+            token_auth = `None;
+            scopes = [ "read" ];
+          }
+        in
+        let slot key oauth =
+          {
+            Store.key;
+            description = None;
+            obtain_url = None;
+            obtain_instructions = None;
+            oauth;
+          }
+        in
+        let* () =
+          expect_error "two OAuth slots" is_invalid
+            (Store.create_proposal db ~session:(Option.get u) ~services:[]
+               ~credentials:[ slot "A_TOKEN" (Some o); slot "B_TOKEN" (Some o) ]
+               ~message:None ~now)
+        in
+        let* p =
+          ok "propose"
+            (Store.create_proposal db ~session:(Option.get u) ~services:[]
+               ~credentials:[ slot "A_TOKEN" (Some o) ]
+               ~message:None ~now)
+        in
+        let* view =
+          ok "view" (Store.view_proposal db ~vault_id:v.id p.id ~now)
+        in
+        let write ?(key = "A_TOKEN") client =
+          {
+            Store.oauth_key = key;
+            oauth_ciphertext = "sealed";
+            oauth_client = client;
+            oauth_secrets = { client_secret = None; refresh_token = "sealed" };
+            oauth_expires_at = None;
+            oauth_authorize_url = o.authorize_url;
+          }
+        in
+        let approve ?oauth () =
+          Store.approve_proposal db ?oauth ~vault_id:v.id p.id
+            ~version:view.version ~values:[] ~now
+        in
+        let* () = expect_error "not connected" is_invalid (approve ()) in
+        let* () =
+          expect_error "another token URL" is_invalid
+            (approve
+               ~oauth:
+                 (write
+                    {
+                      (Store.slot_client o) with
+                      token_url = "https://evil.example/token";
+                    })
+               ())
+        in
+        let* () =
+          expect_error "another key" is_invalid
+            (approve ~oauth:(write ~key:"B_TOKEN" (Store.slot_client o)) ())
+        in
+        let* r =
+          ok "connected" (approve ~oauth:(write (Store.slot_client o)) ())
+        in
+        (match r with
+        | Store.Approved _ -> ()
+        | Stale _ -> Alcotest.fail "stale");
+        let+ r =
+          ok "refresh"
+            (Store.get_oauth_refresh db ~vault_id:v.id ~key:"A_TOKEN")
+        in
+        Alcotest.(check (option string))
+          "the slot's token URL" (Some o.token_url)
+          (Option.map (fun (r : Store.oauth_refresh) -> r.client.token_url) r));
     test "a session keeps its label" (fun db ->
         let* v, maker = maker_vault db in
         let* a =
@@ -2686,6 +2780,7 @@ let audit =
             description = None;
             obtain_url = None;
             obtain_instructions = None;
+            oauth = None;
           }
         in
         let* p =

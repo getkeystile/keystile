@@ -1774,8 +1774,78 @@ let set_credential pool ~vault_id ~key ~ciphertext =
 
 type oauth_secrets = { client_secret : string option; refresh_token : string }
 
+(* Writes an OAuth credential inside a transaction: see
+   [set_oauth_credential]. *)
+let write_oauth_credential (module C : Caqti_lwt.CONNECTION) ~refreshed_at
+    ~authorize_url ~now:n ~vault_id ~key ~ciphertext ~client
+    ~(secrets : oauth_secrets) ~expires_at =
+  let*? () =
+    record_credential_set
+      (module C)
+      ~vault_id ~key ~kind:"oauth"
+      [
+        ("token_url", `String client.token_url);
+        ("client_id", `String client.client_id);
+        ( "token_auth",
+          `String
+            (match client.token_auth with
+            | `None -> "none"
+            | `Basic -> "basic"
+            | `Post -> "post") );
+        ("scopes", opt_json (fun s -> `String s) client.scopes);
+        ("client_secret_set", `Bool (secrets.client_secret <> None));
+        ("refresh_token_set", `Bool true);
+        ("connected", `Bool (authorize_url <> None));
+      ]
+  in
+  let*? id =
+    upsert_credential (module C) ~vault_id ~key ~kind:"oauth" ~ciphertext ~now:n
+  in
+  (* A new generation: a refresh that began with the old tokens
+       can no longer write. *)
+  let*? () =
+    C.exec
+      ((T.t9 T.string oauth_client_t (T.option T.octets) T.octets
+          (T.option time) T.string time time time
+       ->. T.unit)
+         {|INSERT INTO oauth_credentials (credential_id, token_url,
+             client_id, token_auth, scopes, client_secret,
+             refresh_token, expires_at, generation, lease_until,
+             stopped, last_refreshed_at, last_error, last_error_at,
+             created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+             (SELECT oauth_generation FROM credentials WHERE id = ?),
+             NULL, FALSE, ?, NULL, NULL, ?, ?)
+           ON CONFLICT (credential_id) DO UPDATE SET
+             token_url = excluded.token_url,
+             client_id = excluded.client_id,
+             token_auth = excluded.token_auth,
+             scopes = excluded.scopes,
+             client_secret = excluded.client_secret,
+             refresh_token = excluded.refresh_token,
+             expires_at = excluded.expires_at,
+             generation = oauth_credentials.generation + 1,
+             lease_until = NULL, stopped = FALSE,
+             last_refreshed_at = excluded.last_refreshed_at,
+             last_error = NULL, last_error_at = NULL,
+             updated_at = excluded.updated_at|})
+      ( id,
+        client,
+        secrets.client_secret,
+        secrets.refresh_token,
+        expires_at,
+        id,
+        refreshed_at,
+        n,
+        n )
+  in
+  C.exec
+    ((T.t2 (T.option T.string) T.string ->. T.unit)
+       "UPDATE oauth_credentials SET authorize_url = ? WHERE credential_id = ?")
+    (authorize_url, id)
+
 let set_oauth_credential ?refreshed_at ?authorize_url pool ~vault_id ~key
-    ~ciphertext ~client ~(secrets : oauth_secrets) ~expires_at =
+    ~ciphertext ~client ~secrets ~expires_at =
   let n = now () in
   let refreshed_at = Option.value refreshed_at ~default:n in
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
@@ -1785,73 +1855,10 @@ let set_oauth_credential ?refreshed_at ?authorize_url pool ~vault_id ~key
           transaction
             (module C)
             (fun () ->
-              let*? () =
-                record_credential_set
-                  (module C)
-                  ~vault_id ~key ~kind:"oauth"
-                  [
-                    ("token_url", `String client.token_url);
-                    ("client_id", `String client.client_id);
-                    ( "token_auth",
-                      `String
-                        (match client.token_auth with
-                        | `None -> "none"
-                        | `Basic -> "basic"
-                        | `Post -> "post") );
-                    ("scopes", opt_json (fun s -> `String s) client.scopes);
-                    ("client_secret_set", `Bool (secrets.client_secret <> None));
-                    ("refresh_token_set", `Bool true);
-                    ("connected", `Bool (authorize_url <> None));
-                  ]
-              in
-              let*? id =
-                upsert_credential
-                  (module C)
-                  ~vault_id ~key ~kind:"oauth" ~ciphertext ~now:n
-              in
-              (* A new generation: a refresh that began with the old tokens
-                 can no longer write. *)
-              let*? () =
-                C.exec
-                  ((T.t9 T.string oauth_client_t (T.option T.octets) T.octets
-                      (T.option time) T.string time time time
-                   ->. T.unit)
-                     {|INSERT INTO oauth_credentials (credential_id, token_url,
-                       client_id, token_auth, scopes, client_secret,
-                       refresh_token, expires_at, generation, lease_until,
-                       stopped, last_refreshed_at, last_error, last_error_at,
-                       created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-                       (SELECT oauth_generation FROM credentials WHERE id = ?),
-                       NULL, FALSE, ?, NULL, NULL, ?, ?)
-                     ON CONFLICT (credential_id) DO UPDATE SET
-                       token_url = excluded.token_url,
-                       client_id = excluded.client_id,
-                       token_auth = excluded.token_auth,
-                       scopes = excluded.scopes,
-                       client_secret = excluded.client_secret,
-                       refresh_token = excluded.refresh_token,
-                       expires_at = excluded.expires_at,
-                       generation = oauth_credentials.generation + 1,
-                       lease_until = NULL, stopped = FALSE,
-                       last_refreshed_at = excluded.last_refreshed_at,
-                       last_error = NULL, last_error_at = NULL,
-                       updated_at = excluded.updated_at|})
-                  ( id,
-                    client,
-                    secrets.client_secret,
-                    secrets.refresh_token,
-                    expires_at,
-                    id,
-                    refreshed_at,
-                    n,
-                    n )
-              in
-              C.exec
-                ((T.t2 (T.option T.string) T.string ->. T.unit)
-                   "UPDATE oauth_credentials SET authorize_url = ? WHERE \
-                    credential_id = ?")
-                (authorize_url, id)))
+              write_oauth_credential
+                (module C)
+                ~refreshed_at ~authorize_url ~now:n ~vault_id ~key ~ciphertext
+                ~client ~secrets ~expires_at))
 
 type oauth_refresh = {
   credential_id : string;
@@ -2302,12 +2309,30 @@ let delete_service pool ~vault_id name =
 
 (* Proposals *)
 
+type slot_oauth = {
+  authorize_url : string;
+  token_url : string;
+  client_id : string;
+  token_auth : token_auth;
+  scopes : string list;
+}
+
 type slot = {
   key : string;
   description : string option;
   obtain_url : string option;
   obtain_instructions : string option;
+  oauth : slot_oauth option;
 }
+
+let slot_client (o : slot_oauth) =
+  {
+    token_url = o.token_url;
+    client_id = o.client_id;
+    token_auth = o.token_auth;
+    scopes =
+      (match o.scopes with [] -> None | l -> Some (String.concat " " l));
+  }
 
 type proposal_status = Pending | Approved | Rejected | Expired
 
@@ -2348,30 +2373,87 @@ let max_proposal_slots = 10
 let max_pending_per_vault = 20
 let max_pending_per_agent = 5
 
+let string_of_token_auth = function
+  | `None -> "none"
+  | `Basic -> "basic"
+  | `Post -> "post"
+
+let slot_oauth_to_json (o : slot_oauth) =
+  `Assoc
+    [
+      ("authorize_url", `String o.authorize_url);
+      ("token_url", `String o.token_url);
+      ("client_id", `String o.client_id);
+      ("token_auth", `String (string_of_token_auth o.token_auth));
+      ("scopes", `List (List.map (fun s -> `String s) o.scopes));
+    ]
+
 let slot_to_json s =
   let opt = function None -> `Null | Some v -> `String v in
   `Assoc
-    [
-      ("key", `String s.key);
-      ("description", opt s.description);
-      ("obtain_url", opt s.obtain_url);
-      ("obtain_instructions", opt s.obtain_instructions);
-    ]
+    ([
+       ("key", `String s.key);
+       ("description", opt s.description);
+       ("obtain_url", opt s.obtain_url);
+       ("obtain_instructions", opt s.obtain_instructions);
+     ]
+    @
+    match s.oauth with
+    | None -> []
+    | Some o -> [ ("oauth", slot_oauth_to_json o) ])
 
 let slot_of_json j =
   let str k =
     match Yojson.Safe.Util.member k j with `String v -> Some v | _ -> None
   in
-  match str "key" with
-  | Some key ->
+  let oauth =
+    match Yojson.Safe.Util.member "oauth" j with
+    | `Null -> Ok None
+    | o -> (
+        let str k =
+          match Yojson.Safe.Util.member k o with
+          | `String v -> Ok v
+          | _ -> Error ("an OAuth slot without " ^ k)
+        in
+        let ( let* ) = Result.bind in
+        let* authorize_url = str "authorize_url" in
+        let* token_url = str "token_url" in
+        let* client_id = str "client_id" in
+        let* token_auth = str "token_auth" in
+        let* token_auth =
+          match token_auth with
+          | "none" -> Ok `None
+          | "basic" -> Ok `Basic
+          | "post" -> Ok `Post
+          | s -> Error ("an OAuth slot with token_auth " ^ s)
+        in
+        match Yojson.Safe.Util.member "scopes" o with
+        | `List l
+          when List.for_all (function `String _ -> true | _ -> false) l ->
+            Ok
+              (Some
+                 {
+                   authorize_url;
+                   token_url;
+                   client_id;
+                   token_auth;
+                   scopes =
+                     List.map (function `String s -> s | _ -> assert false) l;
+                 })
+        | _ -> Error "an OAuth slot without scopes")
+  in
+  match (str "key", oauth) with
+  | Some key, Ok oauth ->
       Ok
         {
           key;
           description = str "description";
           obtain_url = str "obtain_url";
           obtain_instructions = str "obtain_instructions";
+          oauth;
         }
-  | None -> Error "a slot without a key"
+  | None, _ -> Error "a slot without a key"
+  | _, Error e -> Error e
 
 let decode_list f s =
   match Yojson.Safe.from_string s with
@@ -2540,6 +2622,25 @@ let proposal_changes services credentials =
            services) );
     ("credentials", `List (List.map (fun s -> `String s.key) credentials));
   ]
+  @
+  (* The OAuth slot's client, never a secret: there is none. *)
+  match
+    List.filter_map
+      (fun s ->
+        Option.map
+          (fun (o : slot_oauth) ->
+            `Assoc
+              [
+                ("key", `String s.key);
+                ("authorize_url", `String o.authorize_url);
+                ("token_url", `String o.token_url);
+                ("client_id", `String o.client_id);
+              ])
+          s.oauth)
+      credentials
+  with
+  | [] -> []
+  | l -> [ ("oauth", `List l) ]
 
 (* Marks pending proposals expired, with a record of each, in the
    transaction of the caller. *)
@@ -3825,8 +3926,11 @@ let create_proposal pool ~(session : usable) ~services ~credentials ~message
       else if List.exists oauth keys || List.exists oauth slot_keys then
         fail
           (Invalid
-             "a proposal cannot use or set an OAuth credential; a person \
-              changes those")
+             "a proposal cannot use or replace an OAuth credential of the \
+              vault; a person changes those")
+      else if
+        List.length (List.filter (fun s -> s.oauth <> None) credentials) > 1
+      then fail (Invalid "a proposal has at most one OAuth slot")
       else (
         record "proposal.create" ~vault_id ~target_kind:"proposal" ~target_id:id
           ~changes:(proposal_changes services credentials);
@@ -3894,6 +3998,7 @@ type proposal_view = {
   vault : vault;
   vault_services : service list;
   vault_keys : (string * bool) list;
+  vault_token_urls : string list;
   version : string;
 }
 
@@ -3932,6 +4037,14 @@ let proposal_context (module C : Caqti_lwt.CONNECTION) ~vault_id id ~now =
           ORDER BY key")
       vault_id
   in
+  let*? token_urls =
+    C.collect_list
+      ((T.string ->* T.string)
+         "SELECT DISTINCT o.token_url FROM oauth_credentials o JOIN \
+          credentials c ON c.id = o.credential_id WHERE c.vault_id = ? AND \
+          c.kind = 'oauth' ORDER BY o.token_url")
+      vault_id
+  in
   let p = as_of ~now p in
   let t = Ptime.to_rfc3339 ~frac_s:6 in
   let version =
@@ -3957,6 +4070,7 @@ let proposal_context (module C : Caqti_lwt.CONNECTION) ~vault_id id ~now =
          vault = v;
          vault_services = services;
          vault_keys = List.map (fun (k, kind, _) -> (k, kind = "oauth")) creds;
+         vault_token_urls = token_urls;
          version;
        })
 
@@ -3974,7 +4088,16 @@ let decide (module C : Caqti_lwt.CONNECTION) ~id ~status ~now ~reason =
         reason = ? WHERE id = ?")
     (string_of_proposal_status status, user, now, (reason, id))
 
-let approve_proposal pool ~vault_id id ~version ~values ~now =
+type oauth_write = {
+  oauth_key : string;
+  oauth_ciphertext : string;
+  oauth_client : oauth_client;
+  oauth_secrets : oauth_secrets;
+  oauth_expires_at : Ptime.t option;
+  oauth_authorize_url : string;
+}
+
+let approve_proposal pool ?oauth ~vault_id id ~version ~values ~now =
   use pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       Lwt.with_value proposal_key (Some id) (fun () ->
           transaction
@@ -3993,22 +4116,45 @@ let approve_proposal pool ~vault_id id ~version ~values ~now =
                 let missing =
                   List.filter
                     (fun (sl : slot) ->
+                      sl.oauth = None
+                      &&
                       match List.assoc_opt sl.key values with
                       | Some v -> v = ""
                       | None -> true)
                     p.credentials
                 in
-                let oauth k = List.assoc_opt k view.vault_keys = Some true in
-                if missing <> [] then
+                (* The OAuth credential must be the one that the slot
+                   describes, connected now. *)
+                let oauth_matches =
+                  match
+                    ( List.find_opt
+                        (fun (sl : slot) -> sl.oauth <> None)
+                        p.credentials,
+                      oauth )
+                  with
+                  | None, None -> true
+                  | Some { key; oauth = Some o; _ }, Some w ->
+                      w.oauth_key = key
+                      && w.oauth_client = slot_client o
+                      && w.oauth_authorize_url = o.authorize_url
+                  | _ -> false
+                in
+                let is_oauth k = List.assoc_opt k view.vault_keys = Some true in
+                if not oauth_matches then
+                  fail
+                    (Invalid
+                       "the OAuth credential is not the one that the proposal \
+                        describes")
+                else if missing <> [] then
                   fail
                     (Invalid
                        ("enter a value for "
                        ^ String.concat ", "
                            (List.map (fun (sl : slot) -> sl.key) missing)))
                 else if
-                  List.exists (fun (sl : slot) -> oauth sl.key) p.credentials
+                  List.exists (fun (sl : slot) -> is_oauth sl.key) p.credentials
                   || List.exists
-                       (fun s -> List.exists oauth (Service.keys s))
+                       (fun s -> List.exists is_oauth (Service.keys s))
                        p.services
                 then
                   fail
@@ -4049,20 +4195,31 @@ let approve_proposal pool ~vault_id id ~version ~values ~now =
                     List.fold_left
                       (fun acc (sl : slot) ->
                         let*? () = acc in
-                        let ciphertext = List.assoc sl.key values in
-                        let*? () =
-                          record_credential_set
-                            (module C)
-                            ~vault_id ~key:sl.key ~kind:"static"
-                            [ ("value_set", `Bool true) ]
-                        in
-                        let*? _ =
-                          upsert_credential
-                            (module C)
-                            ~vault_id ~key:sl.key ~kind:"static" ~ciphertext
-                            ~now
-                        in
-                        Lwt.return (Ok ()))
+                        match (sl.oauth, oauth) with
+                        | Some _, Some w ->
+                            write_oauth_credential
+                              (module C)
+                              ~refreshed_at:now
+                              ~authorize_url:(Some w.oauth_authorize_url) ~now
+                              ~vault_id ~key:sl.key
+                              ~ciphertext:w.oauth_ciphertext
+                              ~client:w.oauth_client ~secrets:w.oauth_secrets
+                              ~expires_at:w.oauth_expires_at
+                        | _ ->
+                            let ciphertext = List.assoc sl.key values in
+                            let*? () =
+                              record_credential_set
+                                (module C)
+                                ~vault_id ~key:sl.key ~kind:"static"
+                                [ ("value_set", `Bool true) ]
+                            in
+                            let*? _ =
+                              upsert_credential
+                                (module C)
+                                ~vault_id ~key:sl.key ~kind:"static" ~ciphertext
+                                ~now
+                            in
+                            Lwt.return (Ok ()))
                       (Lwt.return (Ok ())) p.credentials
                   in
                   let*? () =

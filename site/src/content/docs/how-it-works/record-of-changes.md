@@ -42,7 +42,8 @@ changed. The fields are a fixed list for each kind of target:
 - a token: its name and expiry.
 - roles and settings.
 - a proposal: its services (name, host, port, path prefix, credential keys)
-  and the keys of its slots, never the agent's message.
+  and the keys of its slots, with the URLs and client ID of an OAuth slot,
+  never the agent's message.
 
 Saving a setting unchanged records nothing.
 

@@ -1310,6 +1310,287 @@ let connect_finish t ~flow query :
                   fail `Gone
               | Error e, _ | _, Error e -> fail (`Store e))))
 
+(* Approving a proposal with an OAuth slot: the person entered the client
+   secret and approved, and confirmed it was them (ADR 044); the browser goes
+   to the provider. Unlike connecting from the credentials page, no cookie
+   finds the flow: the provider's state does, once, so nothing that a page on
+   another port of the same host could read leads to it. The callback keeps
+   the code in a second flow, under a key that is only in the page it
+   returns; the button of that page, with the UI session that approved,
+   exchanges the code and approves in one transaction. See ADR 045. *)
+
+let approval_finish_lifetime = 300
+
+type approval_flow = {
+  af_user_id : string;
+  af_session_hash : string;
+  af_csrf : string;
+  af_vault_id : string;
+  af_vault_name : string;
+  af_proposal_id : string;
+  af_version : string;
+  af_values : (string * string) list;  (** Sealed as credential values. *)
+  af_key : string;
+  af_client : Keystile_oauth.Oauth.client;
+  af_authorize_url : string;
+  af_state : string;
+  af_verifier : string;
+  af_code : string option;
+}
+
+let approval_context ~stage key_hash =
+  Printf.sprintf "keystile:proposal_connect:%s:%s" stage key_hash
+
+let approval_flow_to_json f =
+  let opt = function Some s -> `String s | None -> `Null in
+  `Assoc
+    [
+      ("user_id", `String f.af_user_id);
+      ("session_hash", `String f.af_session_hash);
+      ("csrf", `String f.af_csrf);
+      ("vault_id", `String f.af_vault_id);
+      ("vault_name", `String f.af_vault_name);
+      ("proposal_id", `String f.af_proposal_id);
+      ("version", `String f.af_version);
+      ( "values",
+        `Assoc
+          (List.map
+             (fun (k, v) -> (k, `String (Base64.encode_string v)))
+             f.af_values) );
+      ("key", `String f.af_key);
+      ("authorize_url", `String f.af_authorize_url);
+      ("token_url", `String (Uri.to_string f.af_client.token_url));
+      ("client_id", `String f.af_client.client_id);
+      ( "token_auth",
+        `String
+          (Keystile_oauth.Oauth.string_of_token_auth f.af_client.token_auth) );
+      ("client_secret", opt f.af_client.client_secret);
+      ("scopes", opt f.af_client.scopes);
+      ("state", `String f.af_state);
+      ("verifier", `String f.af_verifier);
+      ("code", opt f.af_code);
+    ]
+
+let approval_flow_of_json j =
+  let open Yojson.Safe.Util in
+  let s k = to_string (member k j) and o k = to_string_option (member k j) in
+  match Keystile_oauth.Oauth.token_auth_of_string (s "token_auth") with
+  | Error e -> Error e
+  | Ok token_auth ->
+      Ok
+        {
+          af_user_id = s "user_id";
+          af_session_hash = s "session_hash";
+          af_csrf = s "csrf";
+          af_vault_id = s "vault_id";
+          af_vault_name = s "vault_name";
+          af_proposal_id = s "proposal_id";
+          af_version = s "version";
+          af_values =
+            List.map
+              (fun (k, v) -> (k, Base64.decode_exn (to_string v)))
+              (to_assoc (member "values" j));
+          af_key = s "key";
+          af_authorize_url = s "authorize_url";
+          af_client =
+            {
+              token_url = Uri.of_string (s "token_url");
+              client_id = s "client_id";
+              token_auth;
+              client_secret = o "client_secret";
+              scopes = o "scopes";
+            };
+          af_state = s "state";
+          af_verifier = s "verifier";
+          af_code = o "code";
+        }
+
+let put_approval_flow t ~stage ~key ~lifetime f =
+  let key_hash = Crypto.hash_token key in
+  let now = t.now () in
+  Store.put_oauth_connect_flow t.store ~user_id:f.af_user_id ~key_hash
+    ~ciphertext:
+      (Crypto.seal t.dek
+         ~context:(approval_context ~stage key_hash)
+         (Yojson.Safe.to_string (approval_flow_to_json f)))
+    ~expires_at:(Option.get (Ptime.add_span now (Ptime.Span.of_int_s lifetime)))
+    ~now ~max_flows_per_user:max_connect_flows_per_user
+    ~max_flows:max_connect_flows
+
+(* [Ok None] when no flow of this stage waits under [key]. *)
+let take_approval_flow t ~stage ~key =
+  let key_hash = Crypto.hash_token key in
+  let+ taken =
+    Store.take_oauth_connect_flow t.store ~key_hash ~now:(t.now ())
+  in
+  match taken with
+  | Error e -> Error (`Store e)
+  | Ok None -> Ok None
+  | Ok (Some c) -> (
+      match
+        Crypto.open_ t.dek ~context:(approval_context ~stage key_hash) c
+      with
+      (* A flow of another kind, under the same hash: there is none, as each
+         key is random, but it is not this stage's either way. *)
+      | Error _ -> Ok None
+      | Ok plain -> (
+          match approval_flow_of_json (Yojson.Safe.from_string plain) with
+          | Ok f -> Ok (Some f)
+          | Error e -> Error (`Store (Store.Db e))
+          | exception
+              ( Yojson.Json_error e
+              | Yojson.Safe.Util.Type_error (e, _)
+              | Invalid_argument e ) ->
+              Error (`Store (Store.Db e))))
+
+let approval_connect_start t ~user_id ~session_hash ~csrf ~(vault : Store.vault)
+    ~proposal_id ~version ~values ~key (o : Store.slot_oauth) ~client_secret =
+  let module Oauth = Keystile_oauth.Oauth in
+  match t.connect_callback with
+  | None -> Lwt.return (Error (`Invalid "connecting needs --public-url"))
+  | Some redirect_uri -> (
+      let c = Store.slot_client o in
+      match
+        ( Oauth.check_authorize_url o.authorize_url,
+          check_oauth_client ~key ~token_url:c.token_url ~client_id:c.client_id
+            ~token_auth:(Some (Oauth.string_of_token_auth c.token_auth))
+            ~client_secret ~scopes:c.scopes )
+      with
+      | Error m, _ | _, Error m -> Lwt.return (Error (`Invalid m))
+      | Ok authorize_url, Ok client -> (
+          let r () = Crypto.base64url (Crypto.random 32) in
+          let f =
+            {
+              af_user_id = user_id;
+              af_session_hash = session_hash;
+              af_csrf = csrf;
+              af_vault_id = vault.id;
+              af_vault_name = vault.name;
+              af_proposal_id = proposal_id;
+              af_version = version;
+              af_values = values;
+              af_key = key;
+              af_client = client;
+              af_authorize_url = o.authorize_url;
+              af_state = r ();
+              af_verifier = r ();
+              af_code = None;
+            }
+          in
+          let+ stored =
+            put_approval_flow t ~stage:"state" ~key:f.af_state
+              ~lifetime:connect_lifetime f
+          in
+          match stored with
+          | Error e -> Error (`Store e)
+          | Ok () ->
+              Ok
+                (Oauth.authorization_url ~authorize_url client ~redirect_uri
+                   ~state:f.af_state ~verifier:f.af_verifier)))
+
+type approval_back = { back_vault : string; back_proposal : string }
+
+let approval_connect_callback t query =
+  let q k = List.assoc_opt k query in
+  match q "state" with
+  | None | Some "" -> Lwt.return None
+  | Some state -> (
+      let* taken = take_approval_flow t ~stage:"state" ~key:state in
+      match taken with
+      | Ok None -> Lwt.return None
+      | Error e -> Lwt.return (Some (None, Error e))
+      | Ok (Some f) -> (
+          let back =
+            Some
+              { back_vault = f.af_vault_name; back_proposal = f.af_proposal_id }
+          in
+          match (q "error", q "code") with
+          | Some e, _ ->
+              Lwt.return
+                (Some
+                   ( back,
+                     Error
+                       (`Provider
+                          (if List.mem e authorization_errors then e
+                           else "other")) ))
+          | None, (None | Some "") ->
+              Lwt.return (Some (back, Error (`Provider "invalid_request")))
+          | None, Some code -> (
+              let key = Crypto.base64url (Crypto.random 32) in
+              let f = { f with af_code = Some code } in
+              let+ r =
+                put_approval_flow t ~stage:"finish" ~key
+                  ~lifetime:approval_finish_lifetime f
+              in
+              match r with
+              | Error e -> Some (back, Error (`Store e))
+              | Ok () -> Some (back, Ok (key, f)))))
+
+let approval_connect_finish t ~(user : Store.user) ~session_hash
+    ~(vault : Store.vault) ~proposal_id key =
+  let module Oauth = Keystile_oauth.Oauth in
+  let* taken = take_approval_flow t ~stage:"finish" ~key in
+  match taken with
+  | Error e -> Lwt.return (Error e)
+  | Ok None -> Lwt.return (Error `No_flow)
+  | Ok (Some f)
+    when f.af_user_id <> user.id
+         || (not (Crypto.equal f.af_session_hash session_hash))
+         || f.af_vault_id <> vault.id
+         || f.af_proposal_id <> proposal_id ->
+      Lwt.return (Error `No_flow)
+  | Ok (Some f) -> (
+      let redirect_uri = Option.get t.connect_callback in
+      let* r =
+        Oauth.exchange_code t.oauth f.af_client
+          ~code:(Option.value f.af_code ~default:"")
+          ~redirect_uri ~verifier:f.af_verifier
+      in
+      match r with
+      | Error e -> Lwt.return (Error (`Exchange (Oauth.failure_code e)))
+      | Ok { refresh_token = None; _ } -> Lwt.return (Error `No_refresh_token)
+      | Ok ({ refresh_token = Some refresh_token; _ } as tokens) -> (
+          let seal context v = Crypto.seal t.dek ~context v in
+          let vault_id = vault.id and key = f.af_key in
+          let now = t.now () in
+          let c = f.af_client in
+          let oauth =
+            {
+              Store.oauth_key = key;
+              oauth_ciphertext =
+                seal
+                  (Store.credential_context ~vault_id ~key)
+                  tokens.access_token;
+              oauth_client =
+                {
+                  token_url = Uri.to_string c.token_url;
+                  client_id = c.client_id;
+                  token_auth = c.token_auth;
+                  scopes = c.scopes;
+                };
+              oauth_secrets =
+                {
+                  client_secret =
+                    Option.map
+                      (seal (Store.client_secret_context ~vault_id ~key))
+                      c.client_secret;
+                  refresh_token =
+                    seal
+                      (Store.refresh_token_context ~vault_id ~key)
+                      refresh_token;
+                };
+              oauth_expires_at =
+                Option.bind tokens.expires_in (fun s ->
+                    Ptime.add_span now (Ptime.Span.of_int_s s));
+              oauth_authorize_url = f.af_authorize_url;
+            }
+          in
+          let+ r =
+            Store.approve_proposal t.store ~oauth ~vault_id f.af_proposal_id
+              ~version:f.af_version ~values:f.af_values ~now
+          in
+          match r with Ok a -> Ok a | Error e -> Error (`Store e)))
+
 let oauth_input j =
   let ( let* ) = Result.bind in
   let* () =
@@ -2029,14 +2310,29 @@ let get_session t req =
 
 (* Proposals *)
 
-let slot_json (s : Store.slot) =
+let slot_oauth_json (o : Store.slot_oauth) =
   `Assoc
     [
-      ("key", str s.key);
-      ("description", opt str s.description);
-      ("obtain_url", opt str s.obtain_url);
-      ("obtain_instructions", opt str s.obtain_instructions);
+      ("authorize_url", str o.authorize_url);
+      ("token_url", str o.token_url);
+      ("client_id", str o.client_id);
+      ( "token_auth",
+        str (Keystile_oauth.Oauth.string_of_token_auth o.token_auth) );
+      ("scopes", `List (List.map str o.scopes));
     ]
+
+let slot_json (s : Store.slot) =
+  `Assoc
+    ([
+       ("key", str s.key);
+       ("description", opt str s.description);
+       ("obtain_url", opt str s.obtain_url);
+       ("obtain_instructions", opt str s.obtain_instructions);
+     ]
+    @
+    match s.oauth with
+    | None -> []
+    | Some o -> [ ("oauth", slot_oauth_json o) ])
 
 (* The page where a person decides: in the Web UI, for its members. *)
 let proposal_url t ~vault (p : Store.proposal) =
@@ -2085,7 +2381,115 @@ let agent_text ~what ~max = function
   | Some "" -> Ok None
   | Some s -> Ok (Some s)
 
-let slot_fields = [ "key"; "description"; "obtain_url"; "obtain_instructions" ]
+let slot_fields =
+  [ "key"; "description"; "obtain_url"; "obtain_instructions"; "oauth" ]
+
+let slot_oauth_fields =
+  [ "authorize_url"; "token_url"; "client_id"; "token_auth"; "scopes" ]
+
+(* What a provider takes as a scope (RFC 6749, section 3.3): printable ASCII
+   but the space, the double quote and the backslash. *)
+let scope_token s =
+  s <> ""
+  && String.for_all (fun c -> c > ' ' && c <= '~' && c <> '"' && c <> '\\') s
+
+let max_scopes = 50
+
+(* The client of an OAuth slot. Never a secret: the person who approves
+   enters the client secret, and the provider gives the tokens. Both URLs are
+   HTTPS, as when a person connects. *)
+let slot_oauth_of_json j =
+  let module Oauth = Keystile_oauth.Oauth in
+  let ( let* ) = Result.bind in
+  let* () =
+    match j with
+    | `Assoc kvs -> (
+        match
+          List.find_opt
+            (fun k -> List.mem_assoc k kvs)
+            [ "client_secret"; "refresh_token"; "access_token"; "value" ]
+        with
+        | Some k ->
+            Error
+              ("oauth takes no " ^ k
+             ^ ": the person who approves the proposal enters the client \
+                secret, and the provider gives the tokens")
+        | None -> Json.only slot_oauth_fields j)
+    | _ -> Error "oauth must be an object"
+  in
+  let text k =
+    let* v = required k j in
+    let* v = agent_text ~what:k ~max:max_note (Some (String.trim v)) in
+    match v with Some v -> Ok v | None -> Error (k ^ " is required")
+  in
+  (* The approval page shows the hosts as they are: in ASCII, which a
+     look-alike in another script cannot pass for. *)
+  let ascii_host k u =
+    match Uri.host u with
+    | Some h
+      when String.for_all
+             (function
+               | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '.' -> true
+               | _ -> false)
+             h ->
+        Ok (Uri.with_host u (Some (String.lowercase_ascii h)))
+    | _ ->
+        Error
+          (k
+         ^ " must have a host in ASCII: letters, digits, hyphens and dots \
+            (punycode for other scripts)")
+  in
+  let* authorize_url = text "authorize_url" in
+  let* authorize_url = Oauth.check_authorize_url authorize_url in
+  let* authorize_url = ascii_host "authorize_url" authorize_url in
+  let* token_url = text "token_url" in
+  let* token_url = Oauth.check_token_url token_url in
+  let* token_url = ascii_host "token_url" token_url in
+  let* client_id = text "client_id" in
+  let* () =
+    if String.exists (fun c -> c < ' ' || c = '\x7f') client_id then
+      Error "client_id has a control character"
+    else Ok ()
+  in
+  let* token_auth = field_string ~required:false "token_auth" j in
+  let* token_auth =
+    match token_auth with
+    | None | Some "" -> Ok `None
+    | Some s -> Oauth.token_auth_of_string s
+  in
+  let* scopes =
+    match member "scopes" j with
+    | `Null -> Ok []
+    | `List l when List.length l > max_scopes ->
+        Error (Printf.sprintf "scopes has more than %d scopes" max_scopes)
+    | `List l ->
+        List.fold_right
+          (fun x acc ->
+            let* acc = acc in
+            match x with
+            | `String s when scope_token s && String.length s <= 200 ->
+                Ok (s :: acc)
+            | _ ->
+                Error
+                  "scopes must be strings of printable ASCII, without spaces, \
+                   quotes or backslashes")
+          l (Ok [])
+    | _ -> Error "scopes must be a list"
+  in
+  let* () =
+    match List.sort_uniq compare scopes with
+    | l when List.length l <> List.length scopes ->
+        Error "scopes has a scope twice"
+    | _ -> Ok ()
+  in
+  Ok
+    {
+      Store.authorize_url = Uri.to_string authorize_url;
+      token_url = Uri.to_string token_url;
+      client_id;
+      token_auth;
+      scopes;
+    }
 
 (* A slot names a credential that a person enters; the agent never gives the
    value, so a slot with one is refused before anything else. *)
@@ -2111,7 +2515,14 @@ let slot_of_json i j =
       let* description = text "description" ~max:500 in
       let* obtain_url = text "obtain_url" ~max:max_note in
       let* obtain_instructions = text "obtain_instructions" ~max:max_note in
-      Ok { Store.key; description; obtain_url; obtain_instructions }
+      let* oauth =
+        match member "oauth" j with
+        | `Null -> Ok None
+        | o ->
+            Result.map Option.some
+              (Result.map_error (fun e -> "oauth: " ^ e) (slot_oauth_of_json o))
+      in
+      Ok { Store.key; description; obtain_url; obtain_instructions; oauth }
   | _ -> Error (at "must be an object")
 
 let list_field k j f =

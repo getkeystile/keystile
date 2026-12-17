@@ -1575,6 +1575,48 @@ components:
         obtain_instructions:
           type: [string, "null"]
           maxLength: 2000
+        oauth:
+          $ref: "#/components/schemas/SlotOAuth"
+    SlotOAuth:
+      description: >-
+        An OAuth credential that the person who approves connects at its
+        provider, with this client. It never has a client secret or a token
+        (422): the person enters the client secret, and the provider gives
+        the tokens. A proposal has at most one OAuth slot, and its key is not
+        that of an OAuth credential of the vault. The approval page shows both
+        hosts, and asks for a checked box when no OAuth credential of the
+        vault uses the token URL yet.
+      type: object
+      additionalProperties: false
+      required: [authorize_url, token_url, client_id]
+      properties:
+        authorize_url:
+          description: >-
+            HTTPS, with a host in ASCII, without user or fragment; extra
+            parameters of the provider go in its query.
+          type: string
+          maxLength: 2000
+        token_url:
+          description: HTTPS, with a host in ASCII, without user or fragment.
+          type: string
+          maxLength: 2000
+        client_id:
+          type: string
+          maxLength: 2000
+        token_auth:
+          description: >-
+            How the client authenticates at the token URL; `basic` and `post`
+            need the client secret that the person enters.
+          type: string
+          enum: [none, basic, post]
+          default: none
+        scopes:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items:
+            type: string
+            pattern: "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,200}$"
     ProposalInput:
       type: object
       additionalProperties: false
@@ -1587,7 +1629,7 @@ components:
             the name of a service of the vault replaces it when approved, and
             one with the rule of another service is refused (409). Each
             credential they use is in the vault or a slot, and none is an OAuth
-            credential.
+            credential of the vault; an OAuth slot of the proposal may be used.
           type: array
           maxItems: 10
           items:

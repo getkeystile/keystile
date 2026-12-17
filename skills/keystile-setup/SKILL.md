@@ -63,7 +63,10 @@ takes them (`proposals`).
    changes to each service, the warnings, and what the agent wrote, which is
    not checked. Approving happens there only; there is no token for it.
 3. The person enters each credential's value on that page, checks the box of
-   each service with warnings, and approves or rejects it with a reason.
+   each service with warnings, and approves or rejects it with a reason. For
+   an OAuth slot, they check the hosts of both URLs, enter the client secret
+   if asked, and connect at the provider; the redirect URL on the page must
+   be registered there.
 4. In a vault that Terraform manages, suggest `proposals_enabled = false`.
 
 ## Where things are

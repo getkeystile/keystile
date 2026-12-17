@@ -42,7 +42,8 @@ done. A stolen session cookie alone then cannot send a credential to a new
 host, make a token or give anyone more access. These actions are:
 
 - adding or editing a service (its host, and the credentials it uses);
-- approving a proposal;
+- approving a proposal (with an OAuth slot, before the browser goes to the
+  provider; the page after the provider asks nothing again);
 - giving an agent access to a vault, and making a session, a run token or
   an agent token for it;
 - making an API token;

@@ -802,12 +802,27 @@ val trim_audit : t -> older_than:Ptime.t -> unit r
     applied only when a person approves it in the Web UI. See "Proposals" in
     [site/src/content/docs/how-it-works/proposals.md]. *)
 
+type slot_oauth = {
+  authorize_url : string;
+  token_url : string;
+  client_id : string;
+  token_auth : token_auth;
+  scopes : string list;
+}
+(** The client of an OAuth credential that a person connects on approval: no
+    secret, which the person enters. *)
+
 type slot = {
   key : string;
   description : string option;
   obtain_url : string option;  (** Shown as text, never as a link. *)
   obtain_instructions : string option;
+  oauth : slot_oauth option;
+      (** For an OAuth credential, connected through its provider. *)
 }
+
+val slot_client : slot_oauth -> oauth_client
+(** The scopes are joined with spaces, [None] for none. *)
 
 type proposal_status = Pending | Approved | Rejected | Expired
 
@@ -856,7 +871,8 @@ val create_proposal :
     agent as the actor. [Forbidden] when the vault does not take proposals;
     [Conflict] past {!max_pending_per_vault} or {!max_pending_per_agent};
     [Invalid] when a service uses a credential that is neither in the vault nor
-    a slot, or when a service or a slot is an OAuth credential. *)
+    a slot, when a service uses or a slot replaces an OAuth credential of the
+    vault, or when more than one slot is an OAuth one. *)
 
 val list_proposals : t -> vault_id:string -> now:Ptime.t -> proposal list r
 (** Newest first. *)
@@ -883,6 +899,8 @@ type proposal_view = {
   vault_services : service list;
   vault_keys : (string * bool) list;
       (** The vault's credential keys, with [true] for an OAuth one. *)
+  vault_token_urls : string list;
+      (** The token URLs of the vault's OAuth credentials. *)
   version : string;
       (** A hash of the proposal's status, the vault's policy and the times of
           its services and credentials. *)
@@ -897,8 +915,20 @@ type approval =
   | Stale of proposal_view
       (** Something changed since the page was shown: nothing was written. *)
 
+type oauth_write = {
+  oauth_key : string;
+  oauth_ciphertext : string;  (** The access token, sealed as a value. *)
+  oauth_client : oauth_client;
+  oauth_secrets : oauth_secrets;
+  oauth_expires_at : Ptime.t option;
+  oauth_authorize_url : string;
+}
+(** An OAuth credential that was just connected, for the proposal's OAuth slot.
+*)
+
 val approve_proposal :
   t ->
+  ?oauth:oauth_write ->
   vault_id:string ->
   string ->
   version:string ->
@@ -909,9 +939,11 @@ val approve_proposal :
     current state, takes the sealed value of every slot from [values], checks
     each service again as {!create_service} does, then sets the credentials,
     creates or replaces the services by name, and marks the proposal approved.
-    Every record carries the proposal's ID. [Invalid] when the proposal is not
-    pending, a value is missing, or a check fails; [Conflict] when a rule is
-    taken. *)
+    Every record carries the proposal's ID. A proposal with an OAuth slot needs
+    [oauth], for that key and with the slot's client and authorization URL; it
+    is written as {!set_oauth_credential} does. [Invalid] when the proposal is
+    not pending, a value is missing, [oauth] is missing or is not the slot's, or
+    a check fails; [Conflict] when a rule is taken. *)
 
 val reject_proposal :
   t ->

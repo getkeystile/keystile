@@ -543,4 +543,8 @@ h2.section { margin: 24px 0 8px; font-size: var(--fs-body); font-weight: 600; }
 .warnings li + li { margin-top: 4px; }
 .ack { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-weight: 500; cursor: pointer; }
 .ack input { margin-top: 3px; }
+/* An OAuth slot: the client that the agent gave, then what the person does. */
+.oauth-slot > * + * { margin-top: 12px; }
+.oauth-slot > .ack { margin-top: 12px; }
+.agent-text + .oauth-slot { margin-top: 16px; }
 .decide { display: flex; flex-direction: column; gap: 16px; margin-top: 24px; }

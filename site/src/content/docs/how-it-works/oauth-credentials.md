@@ -67,6 +67,11 @@ still has it. The credential is recorded as set by that user.
 Only the provider's error code is shown: one of RFC 6749, section 4.1.2.1,
 or else `other`. Its text, the code and the tokens are not logged.
 
+A [proposal](/keystile/how-it-works/proposals/#oauth-slots) can give the
+URLs and the client, and the person who approves connects it. That flow
+sets no cookie: see
+[Approving with an OAuth slot](/keystile/how-it-works/proposals/#approving-with-an-oauth-slot).
+
 ## When the token is refreshed
 
 The proxy refreshes the access token when a request is about to use it and

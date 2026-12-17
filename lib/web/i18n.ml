@@ -462,6 +462,17 @@ type t = {
   pending_count : int -> string;
   take_proposals : string;
   take_proposals_hint : string;
+  slot_oauth_lede : string;
+  warn_new_token_url : string -> string;
+  confirm_token_url : string;
+  connect_and_approve : string;
+  approve_needs_public_url : string;
+  approval_finish_title : string;
+  approval_finish_lede : string -> string;
+  back_to_proposal : string;
+  approval_no_flow : string;
+  approval_not_saved : string;
+  proposal_changed_at_provider : string;
 }
 
 let en =
@@ -1036,6 +1047,33 @@ let en =
     take_proposals_hint =
       "Turn it off in a vault that Terraform manages: an approved proposal \
        changes services outside its state.";
+    slot_oauth_lede =
+      "An OAuth credential: approving sends you to the provider to connect it. \
+       The agent gave the URLs and the client; check their hosts. Enter only \
+       the client secret, if the client has one.";
+    warn_new_token_url =
+      Printf.sprintf
+        "No OAuth credential of this vault uses the token URL %s yet. keystile \
+         sends the code, the client secret and the refresh token there, now \
+         and at every refresh.";
+    confirm_token_url = "I have checked the hosts of both URLs.";
+    connect_and_approve = "Connect and approve";
+    approve_needs_public_url =
+      "Connecting needs the server's --public-url: this proposal cannot be \
+       approved until it is set.";
+    approval_finish_title = "Finish approving";
+    approval_finish_lede =
+      Printf.sprintf
+        "The provider gave access for %s. Nothing is saved yet: approve to \
+         save the credential and the services of the proposal.";
+    back_to_proposal = "Back to the proposal";
+    approval_no_flow =
+      "This approval expired, was used, or was started in another session. \
+       Approve the proposal again.";
+    approval_not_saved = "The proposal was not approved, and nothing was saved.";
+    proposal_changed_at_provider =
+      "The vault or the proposal changed while you were at the provider. \
+       Nothing was saved: read it again before approving.";
   }
 
 (* vault, service, credential and agent stay in English, as in the CLI, the
@@ -1518,6 +1556,27 @@ let ja =
     take_proposals_hint =
       "Terraform で管理する vault では切ってください。承認した申請は Terraform の state の外で service \
        を変えます。";
+    slot_oauth_lede =
+      "OAuth の credential です。承認すると provider の画面へ移り、つなぎます。URL と client は agent \
+       が書いたものなので、ホストを確かめてください。入れるのは client secret（client にあれば）だけです。";
+    warn_new_token_url =
+      Printf.sprintf
+        "この vault の OAuth の credential は、まだ token URL %s を使っていません。keystile \
+         はここへ認可 code、client secret、refresh token を送ります（今と、更新のたび）。";
+    confirm_token_url = "2 つの URL のホストを確かめました。";
+    connect_and_approve = "つないで承認する";
+    approve_needs_public_url =
+      "つなぐにはサーバーの --public-url が要ります。設定するまで、この申請は承認できません。";
+    approval_finish_title = "承認を仕上げる";
+    approval_finish_lede =
+      Printf.sprintf
+        "provider が %s のアクセスを許しました。まだ何も保存していません。承認すると、申請の credential と service \
+         を保存します。";
+    back_to_proposal = "申請に戻る";
+    approval_no_flow = "この承認は期限が切れたか、使われたか、別のセッションで始まりました。もう一度承認してください。";
+    approval_not_saved = "申請は承認されず、何も保存していません。";
+    proposal_changed_at_provider =
+      "provider の画面にいる間に vault か申請が変わりました。何も保存していません。もう一度読んでから承認してください。";
   }
 
 let messages = function En -> en | Ja -> ja
