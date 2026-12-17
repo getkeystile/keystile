@@ -19,7 +19,7 @@ A broken rule or promise there is a finding.
 - Migrations: new ones are added at the end of `lib/store/schema.ml`, and none is edited ([storage](docs/architecture.md#storage)).
 - The Web API: routes and [docs/openapi.yaml](docs/openapi.yaml) agree, and the provider's client follows ([Web API](docs/architecture.md#web-api)).
 - Documentation: user-facing changes are in the page of the site (`site/src/content/docs/`) they belong to, in `README.md` (English only) too when they change its highlights, installation or first steps, and in the UI's text in English and Japanese, and the pages of [How keystile works](site/src/content/docs/how-it-works/index.md) and [docs/architecture.md](docs/architecture.md) match the code.
-- Tests: a fix comes with a test that fails on the code before it.
+- Tests: a fix comes with a test that fails on the code before it, and new functionality comes with tests of it.
 
 ## Report
 
