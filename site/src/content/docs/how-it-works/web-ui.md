@@ -35,6 +35,38 @@ also goes to other ports of the host. When agents run on keystile's
 machine, serve the Web UI over HTTPS at a host name, as in
 [Keep agents apart](/keystile/deploy/keep-agents-apart/#when-agents-run-on-the-servers-machine).
 
+## Confirming it is you
+
+Some actions ask the user to confirm it is them, each time, before they are
+done. A stolen session cookie alone then cannot send a credential to a new
+host, make a token or give anyone more access. These actions are:
+
+- adding or editing a service (its host, and the credentials it uses);
+- approving a proposal;
+- giving an agent access to a vault, and making a session or a run token
+  for it;
+- making an API token;
+- adding a vault member or changing their role;
+- adding a user, changing a user's role, and making a link URL;
+- linking an account at the OpenID Connect provider.
+
+The form is sent as usual. keystile keeps the action in the database for 5
+minutes, encrypted with the data key and tied to the user and the UI
+session, and shows a page that asks for the user's password. With the
+[OpenID Connect provider](/keystile/how-it-works/authentication/#confirming-an-action-at-the-provider),
+the page also offers to log in there again. The action is done once, after
+the password or the new login, and the route's role check runs again then.
+A wrong password counts toward the
+[limits on login attempts](/keystile/how-it-works/authentication/#limits-on-login-attempts),
+and each failure is recorded as `user.reauth_fail`.
+
+There is no time after a confirmation when the next action needs none: a
+stolen cookie would carry that time too. Changing one's own password asks
+for the current one, under the same limits. For the reasons, see
+[ADR 044](https://github.com/getkeystile/keystile/blob/main/docs/adr/044-confirm-sensitive-actions-each-time.md).
+
+The Web API is not affected: it takes tokens, not the cookie.
+
 ## Navigation
 
 The side bar has two groups. Pages that the user's role does not allow are

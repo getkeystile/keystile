@@ -56,6 +56,10 @@ Saving a setting unchanged records nothing.
   with a `reason`.
 - Proposals that expire are recorded as `system`, with `proposal.expire` and
   the reason.
+- A sensitive action of the Web UI that was not confirmed (a wrong
+  password, another user or an earlier login at the provider) is recorded
+  as `user.reauth_fail`, with a `reason`, and changes nothing. See
+  [Confirming it is you](/keystile/how-it-works/web-ui/#confirming-it-is-you).
 
 The proxy's refreshes of OAuth credentials are recorded as `system`:
 

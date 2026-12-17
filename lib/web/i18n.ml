@@ -114,6 +114,17 @@ type t = {
   provider_unavailable : string -> string;
   provider_refused : string -> string;
   oidc_failed : string;
+  reauth_title : string;
+  reauth_lede : string;
+  reauth_password : string;
+  reauth_confirm : string;
+  reauth_with : string -> string;
+  reauth_wrong : string;
+  reauth_expired : string;
+  reauth_no_way : string;
+  reauth_other_user : string -> string;
+  reauth_stale : string -> string;
+  reauth_no_auth_time : string -> string;
   not_linked : string -> string;
   continue : string;
   (* Vaults *)
@@ -495,6 +506,32 @@ let en =
       Printf.sprintf "%s cannot be reached; try again later.";
     provider_refused = Printf.sprintf "%s did not log you in.";
     oidc_failed = "The login could not be checked; start again.";
+    reauth_title = "Confirm it's you";
+    reauth_lede =
+      "This action can give access to credentials or change who can use them, \
+       so it waits until you confirm it's you, each time.";
+    reauth_password = "Your password";
+    reauth_confirm = "Confirm";
+    reauth_with = Printf.sprintf "Confirm with %s";
+    reauth_wrong = "Wrong password.";
+    reauth_expired =
+      "The action waited too long or was already done. Nothing was changed; \
+       send it again.";
+    reauth_no_way =
+      "There is no way to confirm it's you: password login is turned off and \
+       your account is linked to no provider.";
+    reauth_other_user =
+      Printf.sprintf
+        "%s logged in another account. Nothing was changed; send the action \
+         again.";
+    reauth_stale =
+      Printf.sprintf
+        "%s did not say that you logged in again just now. Nothing was changed.";
+    reauth_no_auth_time =
+      Printf.sprintf
+        "%s did not say when you logged in, so it cannot confirm actions. \
+         Nothing was changed; send the action again and confirm with your \
+         password.";
     not_linked =
       Printf.sprintf
         "This %s account is not linked to a keystile user. Ask an owner to \
@@ -993,6 +1030,22 @@ let ja =
     provider_unavailable = Printf.sprintf "%s につながりません。しばらくしてから試してください。";
     provider_refused = Printf.sprintf "%s でログインできませんでした。";
     oidc_failed = "ログインを確かめられませんでした。最初からやり直してください。";
+    reauth_title = "本人の確認";
+    reauth_lede =
+      "この操作は、credential を使えるようにしたり、使える人を変えたりします。そのため、毎回、本人であることを確かめてから行います。";
+    reauth_password = "あなたのパスワード";
+    reauth_confirm = "確認する";
+    reauth_with = Printf.sprintf "%s で確認する";
+    reauth_wrong = "パスワードが違います。";
+    reauth_expired = "操作を待てる時間が過ぎたか、もう行われています。何も変えていません。もう一度送ってください。";
+    reauth_no_way =
+      "本人を確かめる方法がありません。パスワードでのログインが切られていて、アカウントはどのプロバイダにもつながっていません。";
+    reauth_other_user =
+      Printf.sprintf "%s で別のアカウントにログインしました。何も変えていません。もう一度操作してください。";
+    reauth_stale = Printf.sprintf "%s から、いまログインし直したことを確かめられませんでした。何も変えていません。";
+    reauth_no_auth_time =
+      Printf.sprintf
+        "%s がログインした時刻を返さないため、操作を確かめられません。何も変えていません。もう一度操作し、パスワードで確かめてください。";
     not_linked =
       Printf.sprintf "この %s のアカウントは keystile のユーザーに結びついていません。オーナーに結びつけを頼んでください。";
     continue = "続ける";

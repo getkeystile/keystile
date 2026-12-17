@@ -87,9 +87,14 @@ let theme_of req = Option.value (Dream.field req theme_field) ~default:Auto
 let csrf_of_token token = Crypto.hash_token ("keystile:csrf:" ^ token)
 let csrf req = csrf_of_token (Option.get (Dream.field req token_field))
 
+(* Set on the request that does an action once it is confirmed, which is
+   made inside the server: whether the browser's request was secure. *)
+let secure_field : bool Dream.field = Dream.new_field ~name:"ui-secure" ()
+
 (* Dream puts the __Host- prefix on Secure cookies, so reading, setting and
    dropping the cookie must agree on [secure]. *)
-let secure (t : t) req = t.secure_cookies || Dream.tls req
+let secure (t : t) req =
+  t.secure_cookies || Dream.tls req || Dream.field req secure_field = Some true
 
 let session_token t req =
   Dream.cookie ~decrypt:false ~secure:(secure t req) req cookie_name
@@ -136,18 +141,24 @@ let safe_next s =
 
 (* The page to come back to after switching: the page itself, or for a page
    rendered for a POST, the page whose form was sent. *)
+let here_field : string Dream.field = Dream.new_field ~name:"ui-here" ()
+
 let here req =
-  if Dream.method_ req = `GET then Dream.target req
-  else
-    match Dream.header req "Referer" with
-    | None -> "/"
-    | Some r -> (
-        match String.index_from_opt r 0 ':' with
-        | Some i when i + 2 < String.length r && String.sub r i 3 = "://" -> (
-            match String.index_from_opt r (i + 3) '/' with
-            | Some j -> String.sub r j (String.length r - j)
-            | None -> "/")
-        | _ -> "/")
+  match Dream.field req here_field with
+  | Some h -> h
+  | None -> (
+      if Dream.method_ req = `GET then Dream.target req
+      else
+        match Dream.header req "Referer" with
+        | None -> "/"
+        | Some r -> (
+            match String.index_from_opt r 0 ':' with
+            | Some i when i + 2 < String.length r && String.sub r i 3 = "://"
+              -> (
+                match String.index_from_opt r (i + 3) '/' with
+                | Some j -> String.sub r j (String.length r - j)
+                | None -> "/")
+            | _ -> "/"))
 
 (* A value in a query: everything but letters, digits, -._~ and / is
    percent-encoded. *)
@@ -1050,6 +1061,111 @@ let moving_on req target =
       p [] [ a [ href "%s" target ] [ txt "%s" m.continue ] ];
     ]
 
+(* Confirming it is you. A sensitive action, sent from a form, waits in the
+   database for [reauth_lifetime], sealed with the data key as a login that
+   waits for the provider, bound to the user and to the UI session. It is
+   done once, after the user's password, or after a new login at the
+   provider whose ID token says that the user authenticated just now. See
+   "Confirming it is you" in site/src/content/docs/how-it-works/web-ui.md
+   and ADR 044. *)
+
+let reauth_lifetime = 300.
+let reauth_cookie = "keystile_reauth"
+let now_s (t : t) = Ptime.to_float_s (t.now ())
+let reauth_flows (t : t) = Api.oidc_flows t.store t.dek
+
+let put_reauth (t : t) (p : Api.reauth) =
+  let key = Crypto.base64url (Crypto.random 32) in
+  let+ r =
+    (reauth_flows t).put key
+      {
+        Oidc.state = "";
+        nonce = "";
+        verifier = "";
+        expires = now_s t +. float_of_int Oidc.flow_lifetime;
+        data = Api.Reauth p;
+      }
+  in
+  Result.map (fun () -> key) r
+
+let live_reauth (t : t) (p : Api.reauth) =
+  p.created +. reauth_lifetime > now_s t
+
+(* A failure is recorded as the user it was for. *)
+let record_failed_reauth (t : t) ~user_id reason =
+  let+ r = Store.record_failed_reauth t.store ~user_id ~reason in
+  match r with
+  | Ok () -> ()
+  | Error e ->
+      Dream.error (fun log ->
+          log "recording a failed confirmation: %s" (Store.error_message e))
+
+(* After the provider, the browser has no UI session cookie yet: a page of
+   its own, with the way back. *)
+let reauth_failed req ~status ~back message =
+  let m = msgs req in
+  respond ~status
+    (page req m.reauth_title
+       [
+         h1 [] [ txt "%s" m.reauth_title ];
+         error_box message;
+         p [] [ a [ class_ "btn"; href "%s" back ] [ txt "%s" m.continue ] ];
+       ])
+
+(* The provider logged the user in again: the user must be the one who sent
+   the action, and must have authenticated after being sent there. An ID
+   token without auth_time is refused: keystile asked with max_age=0, and
+   then the provider must give it. *)
+let oidc_reauth (t : t) req (o : Api.oidc) (id : Oidc.identity) (p : Api.reauth)
+    =
+  let m = msgs req in
+  let* label =
+    Lwt.map
+      (function Ok (u : Store.user) -> u.email | Error _ -> p.reauth_user)
+      (Store.get_user t.store p.reauth_user)
+  in
+  Store.as_actor
+    {
+      Store.actor_kind = "user";
+      actor_id = Some p.reauth_user;
+      actor_label = label;
+      auth_kind = "oidc";
+      auth_id = None;
+    }
+  @@ fun () ->
+  let fail reason message =
+    Dream.warning (fun log ->
+        log "OIDC confirmation refused for user %s: %s" p.reauth_user reason);
+    let* () = record_failed_reauth t ~user_id:p.reauth_user reason in
+    reauth_failed req ~status:`Forbidden ~back:p.back message
+  in
+  let* u =
+    Store.login_identity t.store ~issuer:id.issuer ~subject:id.subject
+      ~now:(t.now ())
+  in
+  let asked = Option.value p.asked_provider ~default:p.created in
+  match u with
+  | Error e ->
+      reauth_failed req ~status:`Internal_Server_Error ~back:p.back
+        (Store.error_message e)
+  | Ok (Some u) when u.id = p.reauth_user -> (
+      match id.auth_time with
+      | _ when not (live_reauth t p) -> fail "expired" m.reauth_expired
+      | Some at when at >= asked -. float_of_int Oidc.leeway -> (
+          let* r = put_reauth t { p with confirmed = true } in
+          match r with
+          | Error e ->
+              reauth_failed req ~status:`Internal_Server_Error ~back:p.back e
+          | Ok key ->
+              let* resp = respond (moving_on req "/reauth/finish") in
+              Dream.set_cookie ~encrypt:false ~http_only:true
+                ~same_site:(Some `Lax) ~secure:(secure t req) ~path:(Some "/")
+                ~max_age:reauth_lifetime resp req reauth_cookie key;
+              Lwt.return resp)
+      | Some _ -> fail "stale_login" (m.reauth_stale o.name)
+      | None -> fail "no_auth_time" (m.reauth_no_auth_time o.name))
+  | Ok _ -> fail "other_user" (m.reauth_other_user o.name)
+
 let get_oidc_callback (t : t) req =
   let m = msgs req in
   match t.oidc with
@@ -1077,6 +1193,7 @@ let get_oidc_callback (t : t) req =
             | `No_flow | `State | `Token _ -> m.oidc_failed
           in
           Lwt.bind (oidc_failed t req ~status:`Forbidden message) drop
+      | Ok (id, Api.Reauth p) -> Lwt.bind (oidc_reauth t req o id p) drop
       | Ok (id, Api.Log_in) -> (
           let* u =
             Store.login_identity t.store ~issuer:id.issuer ~subject:id.subject
@@ -1172,9 +1289,9 @@ let get_oidc_callback (t : t) req =
                       drop resp))))
 
 (* Starts a flow and sends the browser to the provider. *)
-let to_provider (t : t) req (o : Api.oidc) intent ~on_error =
+let to_provider ?fresh (t : t) req (o : Api.oidc) intent ~on_error =
   let m = msgs req in
-  let* r = Oidc.start o.client ~now:(t.now ()) intent in
+  let* r = Oidc.start ?fresh o.client ~now:(t.now ()) intent in
   match r with
   | Ok (key, uri) ->
       let* resp = see_other req (Uri.to_string uri) in
@@ -4820,23 +4937,33 @@ let post_account_password (t : t) req =
   let m = msgs req in
   let u = current_user req in
   let next = field_or fields "new" in
-  if
-    not
-      (Crypto.verify_password (field_or fields "current") ~hash:u.password_hash)
-  then account_page t ~error:m.current_password_wrong req
-  else
-    match password_error req next with
-    | Some e -> account_page t ~error:e req
-    | None ->
-        let token = Option.get (Dream.field req token_field) in
-        ok req
-          (Store.set_password_hash t.store ~user_id:u.id
-             (Crypto.hash_password ~params:t.scrypt next))
-          (fun () ->
-            ok req
-              (Store.delete_other_ui_sessions t.store ~user_id:u.id
-                 ~keep_hash:(Crypto.hash_token token))
-              (fun () -> account_page t ~message:m.password_changed req))
+  (* As at the login, with its limit on failures. *)
+  let* current =
+    Api.password_user t req ~email:u.email ~password:(field_or fields "current")
+  in
+  match current with
+  | Error (`Too_many _) ->
+      let* () = record_failed_reauth t ~user_id:u.id "too_many_attempts" in
+      account_page t ~error:m.too_many_attempts req
+  | Error (`Store e) -> store_error req e
+  | Error `Wrong ->
+      let* () = record_failed_reauth t ~user_id:u.id "wrong_password" in
+      account_page t ~error:m.current_password_wrong req
+  | Ok found when found.id <> u.id ->
+      account_page t ~error:m.current_password_wrong req
+  | Ok _ -> (
+      match password_error req next with
+      | Some e -> account_page t ~error:e req
+      | None ->
+          let token = Option.get (Dream.field req token_field) in
+          ok req
+            (Store.set_password_hash t.store ~user_id:u.id
+               (Crypto.hash_password ~params:t.scrypt next))
+            (fun () ->
+              ok req
+                (Store.delete_other_ui_sessions t.store ~user_id:u.id
+                   ~keep_hash:(Crypto.hash_token token))
+                (fun () -> account_page t ~message:m.password_changed req)))
 
 let post_account_tokens (t : t) req =
   let* fields = form_fields req in
@@ -5041,6 +5168,211 @@ let post_master_password (t : t) req =
       | Ok () -> settings_page t ~message:(msgs req).master_password_changed req
       | Error e -> settings_page t ~error:e req)
 
+(* Confirming it is you: the page that asks, the gate in front of the
+   sensitive routes, and the routes that answer the page. *)
+
+(* The provider, if the user has an identity there to log in with again. *)
+let reauth_provider (t : t) (u : Store.user) =
+  match t.oidc with
+  | None -> Lwt.return None
+  | Some o -> (
+      let issuer = (Oidc.config o.client).issuer in
+      let+ ids = Store.list_identities ~user_id:u.id t.store in
+      match ids with
+      | Ok l when List.exists (fun (i : Store.identity) -> i.issuer = issuer) l
+        ->
+          Some o
+      | _ -> None)
+
+let reauth_page (t : t) req ?error ?(status = `OK) ~back key =
+  let m = msgs req in
+  let* provider = reauth_provider t (current_user req) in
+  let pending = input [ type_ "hidden"; name "reauth"; value "%s" key ] in
+  render req ~status ~width:Narrow m.reauth_title
+    [
+      page_head ~lede:[ txt "%s" m.reauth_lede ] m.reauth_title;
+      error_opt error;
+      (if (not t.password_login) && provider = None then
+         error_box m.reauth_no_way
+       else null []);
+      (if not t.password_login then null []
+       else
+         post_form req "/reauth"
+           [
+             pending;
+             (* For password managers: whose password this is. *)
+             input
+               [
+                 type_ "hidden";
+                 autocomplete `username;
+                 value "%s" (current_user req).email;
+               ];
+             box
+               [
+                 box_body
+                   [
+                     field ~id:"reauth-password" m.reauth_password
+                       (password_input ~autocomplete_:`current_password
+                          ~id:"reauth-password" "password");
+                     actions_row [ submit m.reauth_confirm ];
+                   ];
+               ];
+           ]);
+      (match provider with
+      | None -> null []
+      | Some o ->
+          (* Not boosted: htmx cannot follow a redirect to the provider. *)
+          post_form req
+            ~attrs:[ Hx.boost false ]
+            "/reauth/oidc"
+            [
+              pending;
+              actions_row
+                [
+                  submit ~primary:(not t.password_login) (m.reauth_with o.name);
+                ];
+            ]);
+      actions_row [ a [ class_ "btn"; href "%s" back ] [ txt "%s" m.cancel ] ];
+    ]
+
+(* Set on the request that does a confirmed action. Only the server sets
+   it: a browser cannot. *)
+let confirmed_field : unit Dream.field = Dream.new_field ~name:"ui-confirmed" ()
+
+(* The routes that do confirmed actions, set on every request of the UI. *)
+let dispatch_field : Dream.handler Dream.field =
+  Dream.new_field ~name:"ui-dispatch" ()
+
+(* In front of a sensitive route: the action waits, and the page asks. *)
+let confirm_first (t : t) handler req =
+  if Dream.field req confirmed_field <> None then handler req
+  else
+    let* fields = form_fields req in
+    let u = current_user req in
+    let token = Option.get (Dream.field req token_field) in
+    let back = safe_next (here req) in
+    let pending =
+      {
+        Api.reauth_user = u.id;
+        session_hash = Crypto.hash_token token;
+        path = Dream.target req;
+        form =
+          List.filter
+            (fun (k, _) -> k <> "csrf")
+            (Option.value fields ~default:[]);
+        back;
+        created = now_s t;
+        asked_provider = None;
+        confirmed = false;
+      }
+    in
+    let* r = put_reauth t pending in
+    match r with
+    | Ok key -> reauth_page t req ~back key
+    | Error e -> error_page req ~status:`Internal_Server_Error e
+
+(* The action of [key], if it waits for this user and this session. It is
+   taken either way. *)
+let take_reauth (t : t) req key =
+  let u = current_user req in
+  let token = Option.get (Dream.field req token_field) in
+  let+ r = (reauth_flows t).take key in
+  match r with
+  | Ok (Some { Oidc.data = Api.Reauth p; _ })
+    when p.reauth_user = u.id
+         && Crypto.equal p.session_hash (Crypto.hash_token token)
+         && live_reauth t p ->
+      Some p
+  | Ok _ -> None
+  | Error e ->
+      Dream.warning (fun log -> log "reading a waiting action: %s" e);
+      None
+
+let reauth_expired req = error_page req ~status:`Gone (msgs req).reauth_expired
+
+(* Does the action: its route, with its form, as the user of this request,
+   after the route's role check again. *)
+let dispatch (t : t) req (p : Api.reauth) =
+  let r =
+    Dream.request ~method_:`POST ~target:p.path
+      ~headers:[ ("Content-Type", "application/x-www-form-urlencoded") ]
+      (Dream.to_form_urlencoded p.form)
+  in
+  Dream.set_client r (Dream.client req);
+  Dream.set_field r user_field (current_user req);
+  Dream.set_field r token_field (Option.get (Dream.field req token_field));
+  Dream.set_field r lang_field (lang_of req);
+  Dream.set_field r theme_field (theme_of req);
+  Dream.set_field r secure_field (secure t req);
+  Dream.set_field r here_field p.back;
+  Dream.set_field r confirmed_field ();
+  match Dream.field req dispatch_field with
+  | Some h -> h r
+  | None -> Dream.empty `Not_Found
+
+let post_reauth (t : t) req =
+  let m = msgs req in
+  let* fields = form_fields req in
+  let fields = Option.value fields ~default:[] in
+  let* p = take_reauth t req (field_or fields "reauth") in
+  match p with
+  | None -> reauth_expired req
+  | Some _ when not t.password_login ->
+      error_page req ~status:`Forbidden m.password_login_off
+  | Some p -> (
+      let again ~status error reason =
+        let* () = record_failed_reauth t ~user_id:p.reauth_user reason in
+        let* r = put_reauth t p in
+        match r with
+        | Ok key -> reauth_page t req ~status ~error ~back:p.back key
+        | Error e -> error_page req ~status:`Internal_Server_Error e
+      in
+      let u = current_user req in
+      let* r =
+        Api.password_user t req ~email:u.email
+          ~password:(field_or fields "password")
+      in
+      match r with
+      | Ok found when found.id = u.id && not p.confirmed -> dispatch t req p
+      | Ok _ | Error `Wrong ->
+          again ~status:`Unauthorized m.reauth_wrong "wrong_password"
+      | Error (`Too_many _) ->
+          again ~status:`Too_Many_Requests m.too_many_attempts
+            "too_many_attempts"
+      | Error (`Store e) -> store_error req e)
+
+let post_reauth_oidc (t : t) req =
+  let m = msgs req in
+  let* fields = form_fields req in
+  let fields = Option.value fields ~default:[] in
+  let* p = take_reauth t req (field_or fields "reauth") in
+  let* provider = reauth_provider t (current_user req) in
+  match (p, provider) with
+  | Some p, Some o when not p.confirmed ->
+      to_provider ~fresh:true t req o
+        (Api.Reauth { p with asked_provider = Some (now_s t) })
+        ~on_error:(fun status e -> error_page req ~status e)
+  | Some _, None -> error_page req ~status:`Forbidden m.reauth_no_way
+  | _ -> reauth_expired req
+
+(* The page that the provider's callback moves on to, with the UI session's
+   cookie again. *)
+let get_reauth_finish (t : t) req =
+  let key =
+    Dream.cookie ~decrypt:false ~secure:(secure t req) req reauth_cookie
+  in
+  let* p =
+    match key with Some k -> take_reauth t req k | None -> Lwt.return None
+  in
+  let* resp =
+    match p with
+    | Some p when p.confirmed -> dispatch t req p
+    | _ -> reauth_expired req
+  in
+  Dream.drop_cookie ~path:(Some "/") ~secure:(secure t req) resp req
+    reauth_cookie;
+  Lwt.return resp
+
 (* Routes *)
 
 (* The switches: GETs, since they only change how pages look. *)
@@ -5192,6 +5524,29 @@ let table =
     (`POST, "/settings/logs", owners, post_settings_logs);
     (`POST, "/settings/audit", owners, post_settings_audit);
     (`POST, "/settings/master-password", owners, post_master_password);
+    (`POST, "/reauth", users, post_reauth);
+    (`POST, "/reauth/oidc", users, post_reauth_oidc);
+    (`GET, "/reauth/finish", users, get_reauth_finish);
+  ]
+
+(* The routes whose actions wait until the user confirms it is them: those
+   that can send a credential to a new host, make a token, or give someone
+   more access. See "Confirming it is you" in
+   site/src/content/docs/how-it-works/web-ui.md. *)
+let reauth_routes =
+  [
+    "/vaults/:vault/services";
+    "/vaults/:vault/services/:service";
+    "/vaults/:vault/agents";
+    "/vaults/:vault/members";
+    "/vaults/:vault/proposals/:id/approve";
+    "/agents/:agent/sessions";
+    "/agents/:agent/run-tokens";
+    "/users";
+    "/users/:id/role";
+    "/users/:id/link-url";
+    "/account/identities";
+    "/account/tokens";
   ]
 
 let route_roles =
@@ -5227,6 +5582,19 @@ let require (t : t) need handler req =
 
 let routes (t : t) =
   let ui h = with_prefs t (h t) in
+  let sensitive m path = m = `POST && List.mem path reauth_routes in
+  (* Where a confirmed action goes: its route, behind the role check, with no
+     login (the request that confirms it has one). *)
+  let confirmed =
+    lazy
+      (Dream.router
+         (List.filter_map
+            (fun (m, path, need, h) ->
+              if sensitive m path then
+                Some (Dream.post path (require t need (confirm_first t (h t))))
+              else None)
+            table))
+  in
   [
     Dream.get htmx_path
       (asset ~content_type:"text/javascript; charset=utf-8" Assets.htmx);
@@ -5250,6 +5618,11 @@ let routes (t : t) =
   ]
   @ List.map
       (fun (m, path, need, h) ->
-        let h = ui (fun t -> logged_in t (require t need (h t))) in
+        let h t = if sensitive m path then confirm_first t (h t) else h t in
+        let h =
+          ui (fun t req ->
+              Dream.set_field req dispatch_field (Lazy.force confirmed);
+              logged_in t (require t need (h t)) req)
+        in
         match m with `GET -> Dream.get path h | `POST -> Dream.post path h)
       table

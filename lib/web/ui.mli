@@ -31,6 +31,17 @@ val safe_next : string -> string
 val csrf_of_token : string -> string
 (** The CSRF token of a UI session token. *)
 
+val reauth_cookie : string
+(** [keystile_reauth]: ties an action that the provider confirmed to the
+    browser, from the provider's callback to [/reauth/finish]. *)
+
+val reauth_lifetime : float
+(** 300 seconds: how long an action waits to be confirmed. *)
+
+val reauth_routes : string list
+(** The POST routes whose actions wait until the user confirms it is them, with
+    the password or a new login at the provider, each time. *)
+
 val routes : Api.t -> Dream.route list
 
 type need =

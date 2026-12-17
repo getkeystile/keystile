@@ -60,6 +60,17 @@ cannot log in. Link each user in one of two ways:
 - An owner selects **Create link URL** for the user on the **Users** page,
   and sends them the URL. It works once, for 24 hours.
 
+## Confirming actions
+
+Some actions in the Web UI ask the user to
+[confirm it is them](/keystile/how-it-works/web-ui/#confirming-it-is-you).
+A user with a linked account can do it by logging in at the provider again.
+keystile asks with `prompt=login` and `max_age=0`, and needs `auth_time` in
+the ID token. With a provider that does not give it, keystile says so, and
+users confirm with their password, so keep passwords on. If the server runs
+with `--no-password-login`, restart it for a while without it, and let a
+user with a password do the action.
+
 ## Turn off passwords
 
 `--no-password-login` turns passwords off for every user, owners too. It
