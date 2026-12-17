@@ -1,6 +1,11 @@
 # opam packages and the Nix flake are not covered by Dependabot; see
 # docs/dependencies.md for how to update them. The container image is built
 # with Nix (flake.nix), not from a Dockerfile.
+#
+# Each ecosystem's minor and patch updates come in one pull request (its
+# group); a major update comes in a pull request of its own. The groups set no
+# applies-to, so they hold version updates only: security updates still come
+# one by one.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -10,12 +15,20 @@ updates:
     # Leave new releases a week to be found out if they are compromised.
     cooldown:
       default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: gomod
     directory: /terraform-provider-keystile
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      go:
+        patterns: ["*"]
+        update-types: [minor, patch]
   # The website's build (site/package-lock.json); see docs/dependencies.md.
   - package-ecosystem: npm
     directory: /site
@@ -23,3 +36,7 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: [minor, patch]
