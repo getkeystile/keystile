@@ -81,7 +81,9 @@ why. Set the provider's new version first:
 VERSION=0.2.0
 ```
 
-1. Merge the provider's changes here.
+1. Merge the provider's changes here. `.go-version` is the Go that builds the
+   release: raise it to the latest patch on [go.dev](https://go.dev/dl/)
+   first, at least 7 days old unless it fixes a vulnerability that matters.
 2. Push the directory's history to the provider repository:
 
    ```sh
