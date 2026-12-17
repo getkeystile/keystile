@@ -28,6 +28,7 @@
   yojson
   base64
   keystile.ca
+  tls_peers
   ptime.clock.os
   tls
   tls-lwt

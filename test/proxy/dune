@@ -9,6 +9,7 @@
   keystile.proxy
   keystile.oauth
   fake_token_endpoint
+  tls_peers
   cohttp
   cohttp-lwt-unix
   http

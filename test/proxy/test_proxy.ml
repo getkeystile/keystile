@@ -513,18 +513,25 @@ let all_addresses =
 let with_env ?(allow_private = all_addresses)
     ?(resolve = fun _ -> Lwt.return [ localhost ])
     ?(max_body = Proxy.default_max_body) ?(limits = Proxy.default_limits)
-    ?(clock = now) f =
+    ?(clock = now) ?upstream f =
   Crypto.init_rng ();
   Test_db.with_store @@ fun store ->
   let dek, _ = Crypto.generate_key () in
   let ca = get (Ca.create ~now:(now ())) in
   (* The upstream's own CA, which the proxy trusts. *)
   let upstream_ca = get (Ca.create ~now:(now ())) in
-  let cert, key = get (Ca.leaf upstream_ca ~now:(now ()) "api.test") in
-  let upstream_tls =
-    match Tls.Config.server ~certificates:(`Single ([ cert ], key)) () with
-    | Ok c -> c
-    | Error (`Msg m) -> Alcotest.fail m
+  (* [upstream] makes the upstream's TLS, with the CA that the proxy trusts
+     for it too. *)
+  let upstream_tls, trusted =
+    match upstream with
+    | Some peer ->
+        let (p : Tls_peers.peer) = peer () in
+        (p.tls, [ p.trusted ])
+    | None -> (
+        let cert, key = get (Ca.leaf upstream_ca ~now:(now ()) "api.test") in
+        match Tls.Config.server ~certificates:(`Single ([ cert ], key)) () with
+        | Ok c -> (c, [])
+        | Error (`Msg m) -> Alcotest.fail m)
   in
   let upstream_connections = ref 0 in
   let* tls_port =
@@ -599,7 +606,7 @@ let with_env ?(allow_private = all_addresses)
   let upstream_authenticator =
     X509.Authenticator.chain_of_trust
       ~time:(fun () -> Some (now ()))
-      [ Ca.certificate upstream_ca ]
+      (Ca.certificate upstream_ca :: trusted)
   in
   let cfg : Proxy.config =
     {
@@ -765,9 +772,9 @@ let contains ~sub s =
   go 0
 
 (* Fails the test instead of hanging when the proxy stops answering. *)
-let e2e name f =
+let e2e ?upstream name f =
   Alcotest_lwt.test_case name `Quick (fun _ () ->
-      with_env (fun env ->
+      with_env ?upstream (fun env ->
           Lwt.catch
             (fun () -> Lwt_unix.with_timeout 5. (fun () -> f env))
             (function
@@ -1870,6 +1877,32 @@ let e2e_tests =
             Alcotest.(check int) "served once it closes" 200 r.status));
   ]
 
+(* The upstreams whose keys are long enough, and those that are refused. *)
+let upstream_tls_tests =
+  List.map
+    (fun (name, upstream, expected) ->
+      e2e ~upstream name (fun env ->
+          let* ic, oc = open_tunnel env in
+          let* () = send oc "GET /x HTTP/1.1\r\nHost: api.test\r\n\r\n" in
+          let* r = read_response ic in
+          let+ l = logs_until env (fun l -> l <> []) in
+          let log : Store.log_entry = List.hd l in
+          match expected with
+          | `Accepted ->
+              Alcotest.(check int) ("status: " ^ r.body) 200 r.status;
+              Alcotest.(check (option string)) "log" None log.error
+          | `Refused why ->
+              Alcotest.(check int) "status" 502 r.status;
+              let says what s =
+                if not (contains ~sub:why s) then
+                  Alcotest.failf "%s: %S does not say %S" what s why;
+                if contains ~sub:"secret-token" s then
+                  Alcotest.failf "%s shows the credential: %s" what s
+              in
+              says "the answer" r.body;
+              says "the request log" (Option.value log.error ~default:"")))
+    (Tls_peers.cases ~host:"api.test")
+
 (* OAuth credentials: the proxy refreshes an access token that is about to
    expire, at the fake token endpoint, which the upstream's CA signs. *)
 
@@ -2278,6 +2311,7 @@ let () =
          ("agent tokens", agent_token_tests);
          ("http", http_tests);
          ("control characters", control_tests);
+         ("upstream TLS", upstream_tls_tests);
          ("OAuth", oauth_tests);
          ("OAuth on two servers", two_servers);
        ])

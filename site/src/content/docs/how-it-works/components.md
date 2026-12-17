@@ -44,7 +44,7 @@ the rules can be tested without sockets or a database:
 | `keystile.store` | Schema, migrations, queries. |
 | `keystile.ca` | The CA, issuing and caching leaf certificates. |
 | `keystile.proxy` | The proxy listener and the forwarding of requests. |
-| `keystile.http_client` | keystile's own HTTP requests (to an OpenID Connect provider, to a token endpoint): HTTP/1.1 over ocaml-tls, with a check of the addresses it connects to. |
+| `keystile.http_client` | keystile's own HTTP requests (to an OpenID Connect provider, to a token endpoint): HTTP/1.1 over ocaml-tls, with a check of the addresses it connects to; and the TLS configuration of every connection that keystile opens. |
 | `keystile.oidc` | Logging in with an OpenID Connect provider: discovery, keys, the checks of ID tokens. |
 | `keystile.oauth` | Refreshing the access token of an OAuth credential at its token endpoint. |
 | `keystile.web` | Web API and Web UI on Dream. |

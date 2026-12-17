@@ -8,6 +8,7 @@
   keystile.core
   keystile.crypto
   keystile.server
+  keystile.http_client
   cohttp
   cohttp-lwt-unix
   uri

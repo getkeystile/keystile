@@ -21,3 +21,4 @@ store is read with ca-certs.
 ## Consequences
 
 - It is less used than OpenSSL, with no hardware acceleration beyond what mirage-crypto has.
+- It accepts RSA and Diffie-Hellman keys of 1024 bits; [ADR 048](048-refuse-tls-keys-under-2048-bits.md) refuses them where keystile is the client.

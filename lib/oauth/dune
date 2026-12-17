@@ -11,5 +11,6 @@
   uri
   x509
   ipaddr
+  logs
   lwt
   lwt.unix))

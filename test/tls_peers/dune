@@ -1,0 +1,6 @@
+; TLS servers with keys and cipher suites of each kind, for the tests of what
+; keystile connects to.
+
+(library
+ (name tls_peers)
+ (libraries tls x509 ptime ptime.clock.os))

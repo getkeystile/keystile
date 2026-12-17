@@ -808,6 +808,20 @@ let http_tests =
         match r with
         | Error (`Unavailable _) -> ()
         | _ -> Alcotest.fail "an untrusted certificate was accepted");
+    test "a certificate cannot forge lines of the log" (fun () ->
+        let p =
+          Tls_peers.(serve (chain ~subject:forged_subject "other.test"))
+        in
+        let* idp = Fake_idp.start ~tls:p.tls () in
+        let authenticator =
+          X509.Authenticator.chain_of_trust
+            ~time:(fun () -> Some (Ptime_clock.now ()))
+            [ p.trusted ]
+        in
+        let+ r = round_trip (over_http ~authenticator idp) idp in
+        match r with
+        | Ok _ -> Alcotest.fail "connected"
+        | Error e -> Tls_peers.check_one_line (Oidc.error_message e));
     test "plain HTTP to another host is refused before connecting" (fun () ->
         let http = Oidc_http.http ~authenticator:none_trusted () in
         Lwt.catch

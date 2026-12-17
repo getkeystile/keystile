@@ -1,0 +1,15 @@
+(test
+ (name test_http_client)
+ (libraries
+  keystile.http_client
+  keystile.crypto
+  fake_token_endpoint
+  tls_peers
+  x509
+  uri
+  alcotest
+  alcotest-lwt
+  lwt
+  lwt.unix
+  unix
+  ptime.clock.os))

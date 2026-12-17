@@ -6,6 +6,7 @@ open Lwt.Syntax
 module Server = Keystile_server.Server
 module Store = Keystile_store.Store
 module Crypto = Keystile_crypto.Crypto
+module Client_tls = Keystile_http_client.Client_tls
 
 type status = Pass | Warn | Fail | Skip
 
@@ -176,7 +177,7 @@ let tls_through_proxy ~proxy ~token ~authenticator host port =
           let* head = read_head fd in
           match String.split_on_char ' ' head with
           | _ :: "200" :: _ -> (
-              match Tls.Config.client ~authenticator () with
+              match Client_tls.config ~authenticator () with
               | Error (`Msg m) -> Lwt.return (Error m)
               | Ok config ->
                   let host_name =
@@ -187,9 +188,7 @@ let tls_through_proxy ~proxy ~token ~authenticator host port =
                   in
                   Lwt.catch
                     (fun () ->
-                      let* t =
-                        Tls_lwt.Unix.client_of_fd config ?host:host_name fd
-                      in
+                      let* t = Client_tls.handshake config ?host:host_name fd in
                       let+ () = Tls_lwt.Unix.close t in
                       Ok ())
                     (function

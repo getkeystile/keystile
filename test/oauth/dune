@@ -5,6 +5,8 @@
   keystile.ca
   keystile.oauth
   fake_token_endpoint
+  tls_peers
+  logs
   tls
   x509
   base64

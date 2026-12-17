@@ -4,6 +4,7 @@ module Store = Keystile_store.Store
 module Crypto = Keystile_crypto.Crypto
 module Ca = Keystile_ca.Ca
 module Http_client = Keystile_http_client.Http_client
+module Client_tls = Keystile_http_client.Client_tls
 module Ic = Cohttp_lwt_unix.Private.Input_channel
 module Req = Cohttp_lwt_unix.Request
 module Resp = Cohttp_lwt_unix.Response
@@ -416,14 +417,14 @@ let connect_upstream cfg ~scheme (target : Target.t) =
               Lwt.return (upstream_conn (ic, oc) ~close:close_fd)
           | `Https -> (
               match
-                Tls.Config.client ~authenticator:cfg.upstream_authenticator
+                Client_tls.config ~authenticator:cfg.upstream_authenticator
                   ?peer_name:host ?ip:literal ~alpn_protocols:[ "http/1.1" ] ()
               with
               | Error (`Msg m) -> Lwt.fail (Upstream (Error.Upstream_error, m))
               | Ok config ->
                   let* t =
                     Lwt_unix.with_timeout connect_timeout (fun () ->
-                        Tls_lwt.Unix.client_of_fd config ?host ?ip:literal fd)
+                        Client_tls.handshake config ?host ?ip:literal fd)
                   in
                   let ic, oc = Tls_lwt.of_t t in
                   let close () =
@@ -433,15 +434,14 @@ let connect_upstream cfg ~scheme (target : Target.t) =
                   Lwt.return (upstream_conn (ic, oc) ~close)))
         (fun e ->
           let* () = close_fd () in
-          match e with
-          | Upstream _ -> Lwt.fail e
-          | Tls_lwt.Tls_failure f ->
+          match (e, Client_tls.failure e) with
+          | Upstream _, _ -> Lwt.fail e
+          | _, Some m ->
               Lwt.fail
                 (Upstream
                    ( Error.Upstream_error,
-                     Fmt.str "TLS with %s failed: %a" target.host
-                       Tls.Engine.pp_failure f ))
-          | e ->
+                     Printf.sprintf "TLS with %s failed: %s" target.host m ))
+          | _, None ->
               Lwt.fail
                 (Upstream
                    ( Error.Upstream_error,
