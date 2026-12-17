@@ -4034,7 +4034,7 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
              ]);
       ]
   in
-  let oauth_slot_body i ~exists (sl : Store.slot) (o : Store.slot_oauth) =
+  let oauth_slot_body i (sl : Store.slot) (o : Store.slot_oauth) =
     let url u =
       div []
         [
@@ -4046,10 +4046,14 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
     let fact label_text node =
       [ dt [] [ txt "%s" label_text ]; dd [] [ node ] ]
     in
+    (* Once it is approved, the key is the connected credential's own. *)
+    let replaces_static =
+      approvable && List.assoc_opt sl.key view.vault_keys = Some false
+    in
     let warnings =
       List.filter_map Fun.id
         [
-          (if exists then Some m.slot_oauth_replaces else None);
+          (if replaces_static then Some m.slot_oauth_replaces else None);
           (if new_authorize_url view o then
              Some (m.warn_new_authorize_url (url_host o.authorize_url))
            else None);
@@ -4143,7 +4147,7 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
                     (password_input ~id:i ("value-" ^ sl.key)
                     +@ string_attr "form" "approve")
                 else null []
-            | Some o -> oauth_slot_body i ~exists sl o);
+            | Some o -> oauth_slot_body i sl o);
           ];
       ]
   in
@@ -6114,10 +6118,7 @@ let post_proposal_connected (t : t) =
       | Ok (Stale view) ->
           proposal_page t req ~error:m.proposal_changed_at_provider v view
       | Error `No_flow -> proposal_page t req ~error:m.approval_no_flow v view
-      | Error `No_refresh_token ->
-          proposal_page t req ~error:m.approval_no_refresh_token v view
-      | Error e ->
-          let _, message = connect_error_message m e in
+      | Error e -> (
           Dream.warning (fun log ->
               log "OAuth: approving proposal %s failed: %s" view.proposal.id
                 (match e with
@@ -6125,7 +6126,13 @@ let post_proposal_connected (t : t) =
                 | `No_refresh_token -> "no refresh token"
                 | `Store e -> Store.error_message e
                 | _ -> "refused"));
-          proposal_page t req ~error:message ~notice:m.approval_not_saved v view)
+          match e with
+          | `No_refresh_token ->
+              proposal_page t req ~error:m.approval_no_refresh_token v view
+          | _ ->
+              let _, message = connect_error_message m e in
+              proposal_page t req ~error:message ~notice:m.approval_not_saved v
+                view))
 
 (* Routes *)
 
