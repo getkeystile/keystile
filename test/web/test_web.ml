@@ -1508,6 +1508,24 @@ let contains text sub =
   in
   go 0
 
+let count_of text sub =
+  let n = String.length sub in
+  let rec go i acc =
+    if i + n > String.length text then acc
+    else if String.sub text i n = sub then go (i + n) (acc + 1)
+    else go (i + 1) acc
+  in
+  go 0 0
+
+(* A page that shows a new token once: only in its copy field, and the
+   commands read it with read -rs, alone in its block, so that it stays out
+   of the shell's history. Pasted with the next line, read would take that
+   line as the token, and the token would then run as a command. *)
+let check_token_read_alone p ~prefix ~var =
+  Alcotest.(check int) "the token is shown once" 1 (count_of p prefix);
+  let line = Printf.sprintf "<pre id=\"read\">read -rs %s</pre>" var in
+  if not (contains p line) then Alcotest.failf "no %s in the page" line
+
 (* Where [sub] starts in [text], from [i]. *)
 let find_from text i sub =
   let n = String.length sub in
@@ -1841,8 +1859,8 @@ let ui_tests =
           post "/agents/claude/sessions" [ ("vault", "prod"); ("hours", "1") ]
         in
         Alcotest.(check int) "session" 200 p.status;
-        check_contains "proxy" p.text "@127.0.0.1:14322";
-        check_contains "token" p.text "ks_sess_";
+        check_token_read_alone p.text ~prefix:"ks_sess_" ~var:"SESSION_TOKEN";
+        check_contains "proxy" p.text "${SESSION_TOKEN}:prod@127.0.0.1:14322";
         (* The same variables as keystile run --print-env. *)
         List.iter
           (fun line -> check_contains line p.text line)
@@ -1891,12 +1909,8 @@ let ui_tests =
             [ ("name", "laptop"); ("vault", "prod") ]
         in
         Alcotest.(check int) "created" 200 p.status;
-        check_contains "token" p.text "ks_run_";
-        (* The command reads the token, so that it stays out of the shell's
-           history. *)
-        check_contains "command" p.text "read -rs RUN_TOKEN";
-        if contains p.text "KEYSTILE_TOKEN=ks_run_" then
-          Alcotest.fail "the token is in the command";
+        check_token_read_alone p.text ~prefix:"ks_run_" ~var:"RUN_TOKEN";
+        check_contains "command" p.text "KEYSTILE_TOKEN=$RUN_TOKEN keystile run";
         let* p = ui env ~session `GET "/agents/claude" () in
         if contains p.text "ks_run_" then
           Alcotest.fail "the token is shown again";
