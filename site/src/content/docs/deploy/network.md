@@ -16,7 +16,9 @@ to let the proxy reach services on your own network.
 ## Put the Web UI behind a reverse proxy
 
 The Web UI and the Web API serve plain HTTP, so other machines reach them
-through a reverse proxy.
+through a reverse proxy. Do this also when agents run on keystile's
+machine: see
+[Keep agents apart](/keystile/deploy/keep-agents-apart/#when-agents-run-on-the-servers-machine).
 
 1. Start keystile with `--secure-cookies`, so that browsers send the Web
    UI's cookie over HTTPS only.
@@ -59,8 +61,9 @@ The socket's directory must be writable by keystile and root only. Otherwise
 keystile does not start, and says
 `its group or others can write to it`.
 
-`keystile run` and the other commands still reach the Web API on
-`--listen`, not on the socket.
+`keystile run` and the other commands do not connect to the socket. They
+reach the Web API on `--listen`, or through the reverse proxy with
+`--endpoint https://keystile.example.com`.
 
 ## Keep the proxy on a trusted network
 

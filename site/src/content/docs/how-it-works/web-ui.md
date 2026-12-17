@@ -30,6 +30,11 @@ Every response has `X-Frame-Options: DENY` and
 even one on another port of the same host, can frame the Web UI and have a
 person click in it.
 
+Browsers keep cookies apart by host, not by port, so the session's cookie
+also goes to other ports of the host. When agents run on keystile's
+machine, serve the Web UI over HTTPS at a host name, as in
+[Keep agents apart](/keystile/deploy/keep-agents-apart/#when-agents-run-on-the-servers-machine).
+
 ## Navigation
 
 The side bar has two groups. Pages that the user's role does not allow are
