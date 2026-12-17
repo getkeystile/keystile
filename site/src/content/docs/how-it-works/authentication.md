@@ -316,8 +316,10 @@ access to their own vault, as for sessions.
 Only an owner creates, sees and revokes agent tokens: on the agent's page of
 the Web UI, or with `/api/v1/agents/{agent}/tokens`. Creating one in the Web
 UI asks for the password again. A token is shown once, and has no expiry
-unless one is given. To rotate it, create a new one, put it in place, and
-revoke the old one: an agent may hold several.
+unless one is given. As for API tokens and run tokens, an expiry of 0 or
+less, or after the year 9999, is refused, not taken as no expiry. To rotate
+the token, create a new one, put it in place, and revoke the old one: an
+agent may hold several.
 
 The proxy checks the token, and the agent's access to the vault, on every
 request, in one query. A token without a vault, an unknown vault, a vault

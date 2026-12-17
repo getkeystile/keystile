@@ -297,6 +297,7 @@ type t = {
   no_run_tokens : string;
   create_run_token : string;
   token_needs_name : string;
+  token_expiry_invalid : string;
   run_token_created : string -> string;
   run_token_lede : string;
   run_agent : string;
@@ -807,6 +808,9 @@ let en =
     no_run_tokens = "No run tokens.";
     create_run_token = "Create run token";
     token_needs_name = "A token needs a name.";
+    token_expiry_invalid =
+      "The expiry must be a whole number of days, 1 or more, and end before \
+       the year 10000. Leave it empty for no expiry.";
     run_token_created = Printf.sprintf "Run token “%s” was created";
     run_token_lede = "Copy this token for keystile run.";
     run_agent = "Run the agent";
@@ -1381,6 +1385,7 @@ let ja =
     no_run_tokens = "run トークンはありません。";
     create_run_token = "run トークンを作成";
     token_needs_name = "トークンには名前が要ります。";
+    token_expiry_invalid = "期限は 1 以上の整数の日数で、西暦 9999 年までにしてください。期限なしにするには空にします。";
     run_token_created = Printf.sprintf "run トークン「%s」を作りました";
     run_token_lede = "keystile run に渡すトークンです。";
     run_agent = "Agent を動かす";

@@ -392,7 +392,13 @@ paths:
                 name:
                   type: string
                 expires_in_seconds:
-                  type: integer
+                  type: [integer, "null"]
+                  minimum: 1
+                  description: |
+                    Seconds from now. Left out or null, the token does not
+                    expire. 0, a negative number, or an expiry after
+                    9999-12-31T23:59:59Z, the last time that keystile can
+                    store, gets 422.
       responses:
         "201":
           description: The token, with its value in `token`.
@@ -1030,6 +1036,12 @@ paths:
                   type: string
                 expires_in_seconds:
                   type: [integer, "null"]
+                  minimum: 1
+                  description: |
+                    Seconds from now. Left out or null, the token does not
+                    expire. 0, a negative number, or an expiry after
+                    9999-12-31T23:59:59Z, the last time that keystile can
+                    store, gets 422.
       responses:
         "201":
           description: The agent token, with its value in `token`.
@@ -1207,7 +1219,13 @@ paths:
                 vault:
                   type: string
                 expires_in_seconds:
-                  type: integer
+                  type: [integer, "null"]
+                  minimum: 1
+                  description: |
+                    Seconds from now. Left out or null, the token does not
+                    expire. 0, a negative number, or an expiry after
+                    9999-12-31T23:59:59Z, the last time that keystile can
+                    store, gets 422.
       responses:
         "201":
           description: The run token, with its value in `token`.

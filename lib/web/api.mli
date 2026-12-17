@@ -288,6 +288,13 @@ type auth =
 val route_auth : (string * string * auth) list
 (** The routes of {!routes}, with who may call them. *)
 
+(** {1 Expiries} *)
+
+val expires_after : t -> int -> Ptime.t option
+(** The time this many seconds from now. [None] if they are not 1 or more, or
+    end after the year 9999, the last that a time can have: the caller refuses
+    them, and does not take [None] for "no expiry". *)
+
 (** {1 Sessions} *)
 
 val min_ttl : int
