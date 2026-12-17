@@ -2842,6 +2842,49 @@ let stored_rows =
             ("main", "service upper");
           ]
           found);
+    test "a stored path prefix with ..; still loads" (fun db ->
+        (* Older versions took /a/..;/ as a prefix; this one refuses it when
+           written, but a vault that has one must still load. *)
+        let* v, _ = maker_vault db in
+        let create s = ok "create" (Store.create_service db ~vault_id:v.id s) in
+        let* _ = create (service "root" none ~path_prefix:"/") in
+        let* _ = create (service "params" none ~path_prefix:"/a/x/") in
+        let* () =
+          raw db
+            "UPDATE services SET path_prefix = '/a/..;/' WHERE name = 'params'"
+        in
+        let* l = ok "list" (Store.list_services db ~vault_id:v.id) in
+        Alcotest.(check (list (pair string string)))
+          "read as stored"
+          [ ("params", "/a/..;/"); ("root", "/") ]
+          (List.map
+             (fun (s : Store.service) -> (s.service.name, prefix_of s))
+             l);
+        let* proxy = ok "proxy" (Store.proxy_services db ~vault_id:v.id) in
+        let d path =
+          match
+            Decision.decide Deny proxy
+              {
+                Service.scheme = Https;
+                host = "api.example.com";
+                port = 443;
+                path = Path.normalize path;
+              }
+          with
+          | Use s -> "use " ^ s.name
+          | Service_disabled s -> "disabled " ^ s.name
+          | Invalid_path _ -> "400"
+          | _ -> "other"
+        in
+        Alcotest.(check (list (pair string string)))
+          "decisions"
+          [ ("/a/..;/x", "400"); ("/a/x", "use root"); ("/b", "use root") ]
+          (List.map (fun p -> (p, d p)) [ "/a/..;/x"; "/a/x"; "/b" ]);
+        let+ found = problems db in
+        Alcotest.(check (list (pair string string)))
+          "doctor"
+          [ ("main", "service params") ]
+          found);
     test "a service row that does not decode is left out" (fun db ->
         let* v, _ = maker_vault db in
         let create s = ok "create" (Store.create_service db ~vault_id:v.id s) in

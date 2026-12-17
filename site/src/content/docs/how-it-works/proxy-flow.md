@@ -49,6 +49,14 @@ is there, it must name that vault.
    5. forwards the request, and streams the response back.
    6. writes a row in the [request log](/keystile/how-it-works/request-log/).
 
+keystile refuses with 400, before step 1, a request with control characters
+where it would forward them as they came: a method that is not a token, a
+target (path and query) with a control character, a space or DEL, and a
+header whose name is not a token or whose value has a control character other
+than a tab. It also refuses a path with a backslash (see
+[Hosts and paths](/keystile/how-it-works/services/#hosts-and-paths)). Nothing
+reaches the upstream.
+
 A request has a body only when it has `Transfer-Encoding: chunked`, or a
 `Content-Length` above 0, whatever its method. Any other
 `Transfer-Encoding`, or a `Content-Length` that is not a plain number, gets

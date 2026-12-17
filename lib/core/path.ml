@@ -52,6 +52,13 @@ let decode s =
    and normalizing again would change the path. *)
 let normalize s = if well_formed s then decode s else s
 
+(* A segment before its path parameters: servers such as Tomcat remove
+   [;...] from each segment before they resolve . and .. *)
+let without_parameters seg =
+  match String.index_opt seg ';' with
+  | Some i -> String.sub seg 0 i
+  | None -> seg
+
 let check s =
   if not (String.starts_with ~prefix:"/" s) then Error "must start with /"
   else if not (well_formed s) then
@@ -62,8 +69,10 @@ let check s =
     let rec go = function
       | [] | [ "" ] -> Ok ()
       | "" :: _ -> Error "must not contain an empty segment (//)"
-      | ("." | "..") :: _ -> Error "must not contain . or .. segments"
-      | _ :: rest -> go rest
+      | seg :: rest -> (
+          match without_parameters seg with
+          | "." | ".." -> Error "must not contain . or .. segments"
+          | _ -> go rest)
     in
     go (List.tl (String.split_on_char '/' s))
 

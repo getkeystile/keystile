@@ -475,8 +475,13 @@ let rec forward cfg session ~client ~scheme ~(target : Target.t)
   let vault = session.usable.vault in
   let meth = Cohttp.Code.string_of_method req.meth in
   let scheme_name = match scheme with `Http -> "http" | `Https -> "https" in
+  (* Control characters in the method and the path, which are refused below,
+     are logged as %XX. *)
   let log =
-    write_log cfg session ~started ~meth ~scheme:scheme_name ~target ~path
+    write_log cfg session ~started
+      ~meth:(Request_syntax.escape meth)
+      ~scheme:scheme_name ~target
+      ~path:(Request_syntax.escape path)
   in
   let refuse ?service_name ?(keys = []) ?proposals_url ~decision err message =
     let* () =
@@ -495,8 +500,18 @@ let rec forward cfg session ~client ~scheme ~(target : Target.t)
     in
     Lwt.return `Close
   in
+  (* The method, the target and the headers are written upstream as they
+     came, so they must not hold control characters: an upstream may read a
+     bare LF as the end of a line. *)
+  let checked =
+    Result.bind
+      (Request_syntax.check ~meth
+         ~target:(path ^ match query with None -> "" | Some q -> "?" ^ q)
+         ~headers:(Header.to_list req.headers))
+      (fun () -> request_body req.headers)
+  in
   let* services = services cfg ~vault_id:vault.id in
-  match (request_body req.headers, services) with
+  match (checked, services) with
   | Error m, _ -> refuse ~decision:"denied" Error.Bad_request m
   | _, Error m -> refuse ~decision:"error" Error.Internal_error m
   | Ok has_body, Ok services -> (
