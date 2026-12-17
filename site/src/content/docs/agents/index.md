@@ -44,9 +44,9 @@ does three things:
    `keystile run` also sets `NODE_USE_ENV_PROXY=1`.
 2. It trusts keystile's CA through one of the variables that `keystile run`
    sets. See [The agent's environment](/keystile/how-it-works/proxy-flow/#the-agents-environment).
-3. It sends its credential in a header, or with a placeholder that a
-   service replaces. See [How the credential is added](/keystile/how-it-works/services/#how-the-credential-is-added).
-   Give the tool a dummy value, as above.
+3. If it needs a credential, it sends it in a header, or as a placeholder
+   that a service replaces. Give it a dummy value for a header, or the
+   placeholder that the service names. See [How the credential is added](/keystile/how-it-works/services/#how-the-credential-is-added).
 
 A tool that ignores the proxy, or pins its own certificates, does not work
 through keystile.
