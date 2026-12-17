@@ -259,6 +259,17 @@ let log_json (l : Store.log_entry) =
 
 (* Request bodies *)
 
+(* Yojson's message quotes the body from where it breaks, which can be a
+   credential's value: only its position, "Line 1, bytes 20-23", is kept. *)
+let invalid_json m =
+  let first = List.hd (String.split_on_char '\n' m) in
+  match
+    Scanf.sscanf first "Line %d, bytes %d-%d:%!" (fun l a b -> (l, a, b))
+  with
+  | l, a, b ->
+      Printf.sprintf "the body is not valid JSON (line %d, bytes %d-%d)" l a b
+  | exception _ -> "the body is not valid JSON"
+
 (* [fields] are the keys the route reads; any other key is refused, so that a
    misspelled or newer field is not dropped without a word. *)
 let body_json req fields f =
@@ -267,7 +278,7 @@ let body_json req fields f =
   | `Assoc _ as j -> (
       match Json.only fields j with Ok () -> f j | Error m -> unprocessable m)
   | _ -> bad_request "the body must be a JSON object"
-  | exception Yojson.Json_error m -> bad_request ("invalid JSON: " ^ m)
+  | exception Yojson.Json_error m -> bad_request (invalid_json m)
 
 let member k j = Yojson.Safe.Util.member k j
 
