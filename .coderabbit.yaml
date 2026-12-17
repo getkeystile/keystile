@@ -11,6 +11,9 @@ reviews:
   # counts each push's review too.
   auto_review:
     auto_incremental_review: false
+    # Dependabot's pull requests only raise versions: little to review.
+    ignore_usernames:
+      - "dependabot[bot]"
   # Generated: keystile.opam from dune-project, the provider's docs by
   # scripts/docs.sh (CI checks both), and the license files of a build.
   path_filters:
