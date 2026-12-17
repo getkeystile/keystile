@@ -512,7 +512,8 @@ let all_addresses =
 
 let with_env ?(allow_private = all_addresses)
     ?(resolve = fun _ -> Lwt.return [ localhost ])
-    ?(max_body = Proxy.default_max_body) ?(limits = Proxy.default_limits) f =
+    ?(max_body = Proxy.default_max_body) ?(limits = Proxy.default_limits)
+    ?(clock = now) f =
   Crypto.init_rng ();
   Test_db.with_store @@ fun store ->
   let dek, _ = Crypto.generate_key () in
@@ -611,7 +612,7 @@ let with_env ?(allow_private = all_addresses)
       oauth =
         Proxy.oauth_http ~authenticator:upstream_authenticator ~allow_private;
       max_body;
-      now;
+      now = clock;
       limits;
       api_url = Some "https://keystile.example";
     }
@@ -1174,6 +1175,44 @@ let agent_token_tests =
         let* () = send oc req in
         let+ r = read_response ic in
         Alcotest.(check int) "maker demoted" 407 r.status);
+    Alcotest_lwt.test_case "a request in a tunnel records the token's use"
+      `Quick (fun _ () ->
+        (* The proxy's clock, which the test moves on. *)
+        let offset = ref 0 in
+        let clock () =
+          Option.get (Ptime.add_span (now ()) (Ptime.Span.of_int_s !offset))
+        in
+        with_env ~clock (fun env ->
+            let* token, k, _, _ = new_agent_token env in
+            let last_used () =
+              let+ l = ok "list" (Store.list_agent_tokens env.store ()) in
+              Option.get
+                (List.find (fun (x : Store.agent_token) -> x.id = k.id) l)
+                  .last_used_at
+            in
+            let* t = tunnel env ~auth:(basic token (Some "main")) () in
+            let ic, oc =
+              match t with
+              | Ok c -> c
+              | Error c -> Alcotest.failf "CONNECT: %d" c
+            in
+            let* first = last_used () in
+            let req = "GET / HTTP/1.1\r\nHost: api.test\r\n\r\n" in
+            let* () = send oc req in
+            let* r = read_response ic in
+            Alcotest.(check int) "first" 200 r.status;
+            let* same = last_used () in
+            Alcotest.(check bool)
+              "not written again within 10 minutes" true
+              (Ptime.equal first same);
+            offset := 11 * 60;
+            let* () = send oc req in
+            let* r = read_response ic in
+            Alcotest.(check int) "second" 200 r.status;
+            let+ later = last_used () in
+            Alcotest.(check bool)
+              "moved on" true
+              (Ptime.Span.to_int_s (Ptime.diff later first) >= Some (10 * 60))));
     e2e "a refused host does not name proposals to an agent token" (fun env ->
         let* token, _, _, _ = new_agent_token env in
         let* ic, oc = connect_proxy env in

@@ -171,12 +171,15 @@ let authenticate cfg headers =
           find_agent_token ~touch:true cfg ~token_hash ~vault
       | _ -> Lwt.return_none)
 
-(* The session or agent token checked again, before each request. *)
+(* The session or agent token checked again, before each request. An agent
+   token records its use here too: a tunnel may carry requests for hours
+   after its CONNECT. *)
 let recheck cfg s =
   match s.via with
   | Session _ -> find_session cfg ~token_hash:s.token_hash
   | Agent_token _ ->
-      find_agent_token cfg ~token_hash:s.token_hash ~vault:s.vault.name
+      find_agent_token ~touch:true cfg ~token_hash:s.token_hash
+        ~vault:s.vault.name
 
 let services cfg ~vault_id =
   let+ r = Store.proxy_services cfg.store ~vault_id in
