@@ -914,10 +914,19 @@ let request_syntax_tests =
     Alcotest.test_case "targets" `Quick (fun () ->
         List.iter
           (fun t -> ok t (Request_syntax.check_target t))
-          [ "/"; "/a/b?c=d&e=%0A"; "/caf\xc3\xa9" ];
+          [ "/"; "/a/b?c=d&e=%0A"; "/caf\xc3\xa9"; "/a%5Cb"; "/a?b=\\" ];
         List.iter
           (fun t -> bad (String.escaped t) (Request_syntax.check_target t))
-          [ "/a b"; "/a\tb"; "/a\nb"; "/a\rb"; "/a\x00"; "/a?b=\x7f" ]);
+          [
+            "/a b";
+            "/a\tb";
+            "/a\nb";
+            "/a\rb";
+            "/a\x00";
+            "/a?b=\x7f";
+            "/a\\..\\b";
+            "/a\\b?c";
+          ]);
     Alcotest.test_case "headers" `Quick (fun () ->
         List.iter
           (fun h -> ok (snd h) (Request_syntax.check_header h))

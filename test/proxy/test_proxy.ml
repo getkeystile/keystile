@@ -2015,11 +2015,20 @@ let control_tests =
            Proxy-Authorization: %s\r\n\
            \r\n"
           env.plain_port (proxy_auth env));
+    (* Not a control character either: some servers read \ as /. *)
+    in_tunnel "a backslash in the path"
+      "GET /x\\..\\admin HTTP/1.1\r\nHost: api.test\r\n\r\n";
+    plain "plain HTTP: a backslash in the path" (fun env ->
+        Printf.sprintf
+          "GET http://plain.test:%d/x\\..\\admin HTTP/1.1\r\n\
+           Proxy-Authorization: %s\r\n\
+           \r\n"
+          env.plain_port (proxy_auth env));
     e2e "tabs and other bytes in header values are forwarded" (fun env ->
         let* ic, oc = open_tunnel env in
         let* () =
           send oc
-            "PATCH /x?a=1&b=%0A HTTP/1.1\r\n\
+            "PATCH /x%5C?a=1&b=%0A HTTP/1.1\r\n\
              Host: api.test\r\n\
              X-Tab: a\tb\r\n\
              X-Text: caf\xc3\xa9\r\n\
@@ -2029,7 +2038,7 @@ let control_tests =
         Alcotest.(check int) "status" 200 r.status;
         Alcotest.(check string) "method" "PATCH" (member "method" (json r));
         Alcotest.(check string)
-          "resource" "/x?a=1&b=%0A"
+          "resource" "/x%5C?a=1&b=%0A"
           (member "resource" (json r));
         Alcotest.(check (option string))
           "tab" (Some "a\tb")

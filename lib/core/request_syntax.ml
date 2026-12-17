@@ -13,8 +13,13 @@ let check_method m =
   if is_token m then Ok () else Error "the method is not a token"
 
 let check_target t =
+  let path =
+    match String.index_opt t '?' with Some i -> String.sub t 0 i | None -> t
+  in
   if String.exists is_ctl_or_space t then
     Error "the target has a control character or a space"
+  else if String.contains path '\\' then
+    Error "the path has a backslash; write it as %5C"
   else Ok ()
 
 let check_header (name, value) =

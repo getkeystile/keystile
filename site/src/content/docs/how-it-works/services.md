@@ -142,6 +142,9 @@ any other.
   ([ADR 042](https://github.com/getkeystile/keystile/blob/main/docs/adr/042-refuse-malformed-percent-encoding-and-keep-stored-prefixes.md)).
   A prefix that an older version stored without normalizing it, such as
   `/%61dmin`, matches as `/admin`, as before. One that keeps a stray `%` or
-  a `..` segment stays, and a request that it would match is refused with
+  a `..` or `..;` segment stays, and a request that it would match is refused with
   400. `keystile doctor` lists both kinds: change or delete the service, or
   reject the pending proposal.
+- The proxy also refuses with 400 a request whose path has a backslash
+  (`\`), which some servers read as `/`. Write it as `%5C`, which is
+  forwarded as it is.

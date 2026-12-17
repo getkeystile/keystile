@@ -15,13 +15,14 @@ tab or a bare LF in them reached an upstream that may end a line at a bare LF.
 Before matching a service, refuse with 400 a method that is not a token, a
 target with a control character, a space or DEL, and a header whose name is
 not a token or whose value has a control character other than a tab
-(`Request_syntax` in `lib/core/`). One check in the proxy's `forward` covers
+(`Request_syntax` in `lib/core/`). A backslash in the path is refused there
+too, since some servers read it as `/`; `%5C` is forwarded. One check in the proxy's `forward` covers
 requests in a tunnel and in absolute form.
 
 ## Alternatives
 
 - Percent-encode the bytes, or replace them with a space: the upstream would see a request other than the one the agent sent and keystile matched.
-- Check only the path in `Path.check`: the method and the header values stay open.
+- Check only the path in `Path.check`: the method and the header values stay open, and `Path.check` also checks stored path prefixes, which must keep loading.
 - Rely on the upstream to refuse a bare LF: RFC 9112 lets it accept one, and Go's `net/http` and Python's `http.server` do.
 
 ## Consequences
