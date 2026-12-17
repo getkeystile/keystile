@@ -28,11 +28,11 @@ in `~/.local/bin`. Two environment variables change that:
 - `KEYSTILE_VERSION` sets the version. By default, the script installs the
   latest release.
 
-For example, to install version 0.1.0:
+For example, to install version 0.2.0:
 
 ```sh
 curl -fsSL https://github.com/getkeystile/keystile/releases/latest/download/install.sh |
-  KEYSTILE_VERSION=0.1.0 sh
+  KEYSTILE_VERSION=0.2.0 sh
 ```
 
 ## Homebrew
@@ -50,7 +50,7 @@ mise use -g github:getkeystile/keystile
 ```
 
 mise downloads the same archive from the GitHub releases. To choose a
-version, add `@<version>`, such as `github:getkeystile/keystile@0.1.0`.
+version, add `@<version>`, such as `github:getkeystile/keystile@0.2.0`.
 
 ## Single binary
 
@@ -120,5 +120,5 @@ To run it, see [Run keystile in a container](/keystile/deploy/containers/).
 keystile --version
 ```
 
-It prints the version, such as `0.1.0`. Next, follow
+It prints the version, such as `0.2.0`. Next, follow
 [Getting started](/keystile/start/getting-started/).
