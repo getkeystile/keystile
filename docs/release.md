@@ -20,9 +20,10 @@ VERSION=0.2.0
    it.
 2. Wait for the Release run of the merge on main to pass. It fills
    [the Cachix cache](#the-cachix-cache).
-3. Tag the merge commit and push the tag:
+3. Tag the merge commit on main and push the tag:
 
    ```sh
+   git switch main && git pull --ff-only
    git tag -s "v$VERSION" -m "v$VERSION"
    git push origin "v$VERSION"
    ```
@@ -31,15 +32,20 @@ VERSION=0.2.0
    release with the archives, `install.sh` and `checksums.txt`, and pushes
    the image. [What the Release workflow does](#what-the-release-workflow-does)
    has the details.
-5. Write the release notes in the draft release on GitHub, check its files,
-   and publish it:
+
+   If the run fails, run the failed jobs again. If the code has to change,
+   do not move or delete the tag: a ruleset forbids it. Merge the fix and
+   release the next patch version.
+5. Write the release notes in `notes.md`. Check the files of the draft
+   release on GitHub, then publish it with the notes:
 
    ```sh
    gh release edit "v$VERSION" --notes-file notes.md --draft=false
    ```
 
-   Publishing it runs `.github/workflows/homebrew.yml`, which updates the
-   Homebrew formula. See [The Homebrew tap](#the-homebrew-tap).
+   Publishing makes the release immutable: its files and its tag cannot
+   change afterwards. Publishing also runs `.github/workflows/homebrew.yml`,
+   which updates the Homebrew formula. See [The Homebrew tap](#the-homebrew-tap).
 6. Check the image and a binary:
 
    ```sh
@@ -167,49 +173,6 @@ source.
   revision takes about 0.7 GB for both architectures.
 - See [ADR 036](adr/036-cache-the-linux-release-build-on-cachix.md).
 
-## aqua and mise
-
-After the first release, so that the registries can check a real one:
-
-1. Open a pull request to
-   [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry)
-   that adds `pkgs/getkeystile/keystile/registry.yaml`, following its
-   contributing guide (it scaffolds the file from the release). The entry
-   comes down to:
-
-   ```yaml
-   packages:
-     - type: github_release
-       repo_owner: getkeystile
-       repo_name: keystile
-       description: A credential-brokering proxy for AI agents
-       asset: keystile_{{trimV .Version}}_{{.OS}}_{{.Arch}}.tar.gz
-       format: tar.gz
-       supported_envs:
-         - darwin/arm64
-         - linux
-       checksum:
-         type: github_release
-         asset: checksums.txt
-         algorithm: sha256
-       github_artifact_attestations:
-         signer_workflow: getkeystile/keystile/.github/workflows/release.yml
-   ```
-
-2. Once it is merged, open a pull request to
-   [jdx/mise](https://github.com/jdx/mise) that adds
-   `registry/keystile.toml`:
-
-   ```toml
-   backends = ["aqua:getkeystile/keystile", "github:getkeystile/keystile"]
-   description = "A credential-brokering proxy for AI agents"
-   test = { cmd = "keystile --version", expected = "{{version}}" }
-   ```
-
-   mise may turn away a tool that few people use yet. Until it is in the
-   registry, `mise use github:getkeystile/keystile` installs it from the
-   releases.
-
 ## opam
 
 `keystile.opam` is generated from `dune-project`. Publishing to
@@ -217,8 +180,9 @@ opam-repository (`opam publish`) is left for later.
 
 ## One-time setup (done for v0.1.0)
 
-This is the record of what was set up before the first release. Do it again
-only for a new repository.
+This is the record of what was set up around the first release. Do it
+again only for a new repository. [aqua and mise](#aqua-and-mise) has one
+step left.
 
 ### The public repository
 
@@ -238,19 +202,27 @@ Before the first tag:
      points to;
    - Dependabot alerts (`.github/dependabot.yml` only sets up the version
      updates).
-2. Add the secrets `HOMEBREW_TAP_TOKEN` (see [the tap](#the-tap)) and
+2. Under Settings, "General", "Releases", enable release immutability. A
+   published release's files and tag cannot change.
+3. Under Settings, "Rules", add two rulesets:
+   - for main: pull requests required, signed commits, and no deletion or
+     force push;
+   - for tags `v*`: no deletion or update.
+
+   These and release immutability were added after v0.1.0.
+4. Add the secrets `HOMEBREW_TAP_TOKEN` (see [the tap](#the-tap)) and
    `CACHIX_AUTH_TOKEN` (see [the Cachix cache](#the-cachix-cache)).
-3. Under Settings, "General", enable Discussions, and keep only a Q&A
+5. Under Settings, "General", enable Discussions, and keep only a Q&A
    category in it. `.github/ISSUE_TEMPLATE/config.yml` sends questions
    there.
-4. Under Settings, "Pages", set the source to "GitHub Actions".
+6. Under Settings, "Pages", set the source to "GitHub Actions".
    `.github/workflows/site.yml` deploys the website from main.
-5. After the first push to main, wait for the other workflows to pass. Then
+7. After the first push to main, wait for the other workflows to pass. Then
    run Release by hand on main (Actions, "Release", "Run workflow"). It
    builds and tries the image and the binaries, and fills the Cachix cache,
    but publishes nothing. Tag only once both have passed. The tag's run is
    the first to publish.
-6. After the first tag's run, the image's package on ghcr.io is private.
+8. After the first tag's run, the image's package on ghcr.io is private.
    Make it public under the package's settings on GitHub.
 
 ### The tap
@@ -305,3 +277,42 @@ a published GitHub release.
    the issue forms "Submit new Provider Signing Key" and "Submit new
    Provider". Fill them in on the web. The registry closes pull requests and
    issues made with `gh` or the API.
+
+### aqua and mise
+
+aqua has keystile: `pkgs/getkeystile/keystile/registry.yaml` was added to
+[aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) on
+2026-12-16. mise does not have it yet. Its registry does not take pull
+requests for new tools from outside, so propose keystile in a
+[Discussion of jdx/mise](https://github.com/jdx/mise/discussions). As a rule
+of thumb, mise adds tools with 5,000 or more stars on GitHub. Until then,
+`mise use github:getkeystile/keystile` installs keystile from the releases.
+
+The aqua entry, for reference:
+
+```yaml
+packages:
+  - type: github_release
+    repo_owner: getkeystile
+    repo_name: keystile
+    description: A credential-brokering proxy for AI agents
+    asset: keystile_{{trimV .Version}}_{{.OS}}_{{.Arch}}.tar.gz
+    format: tar.gz
+    supported_envs:
+      - darwin/arm64
+      - linux
+    checksum:
+      type: github_release
+      asset: checksums.txt
+      algorithm: sha256
+    github_artifact_attestations:
+      signer_workflow: getkeystile/keystile/.github/workflows/release.yml
+```
+
+The mise entry to propose, `registry/keystile.toml`:
+
+```toml
+backends = ["aqua:getkeystile/keystile", "github:getkeystile/keystile"]
+description = "A credential-brokering proxy for AI agents"
+test = { cmd = "keystile --version", expected = "{{version}}" }
+```

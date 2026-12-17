@@ -21,8 +21,8 @@ keystile init --email you@example.com   # asks for a master password and your We
 keystile server                         # Web UI on http://127.0.0.1:14321, proxy on 127.0.0.1:14322
 ```
 
-Then add a credential, a service and an agent, and run the agent through
-keystile: [Getting started](https://getkeystile.github.io/keystile/start/getting-started/).
+Then create a vault with a credential, a service and an agent, and run the
+agent through keystile: [Getting started](https://getkeystile.github.io/keystile/start/getting-started/).
 
 ## How it works
 
