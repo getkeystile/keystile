@@ -4,6 +4,7 @@
 |---|---|---|
 | GitHub Actions | commit SHA in `.github/workflows/` | Dependabot, weekly, releases at least 7 days old |
 | Go modules of the Terraform provider | `terraform-provider-keystile/go.sum` | Dependabot, weekly, releases at least 7 days old |
+| Go that builds the provider's release | `terraform-provider-keystile/.go-version` | by hand, before each release: Dependabot does not raise it |
 | npm packages of the website | `site/package-lock.json`, with exact versions in `site/package.json` | Dependabot, weekly, releases at least 7 days old; by hand, [below](#the-websites-npm-packages) |
 | OCaml, the OCaml libraries, ocamlformat, Go, TLC, Node | `flake.lock` (nixpkgs) | by hand, below |
 | Lower bounds of the OCaml libraries | `dune-project` (generates `keystile.opam`) | by hand, when the code needs a newer version |

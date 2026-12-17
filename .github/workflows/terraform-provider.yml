@@ -67,7 +67,13 @@ jobs:
           git diff --exit-code -- docs
 
       # The release runs in the provider's own repository (docs/release.md);
-      # here the configuration is only checked and built once.
+      # here the configuration is only checked and built once, with the same Go.
+      - name: Set up the release's Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: terraform-provider-keystile/.go-version
+          cache: false
+
       - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -77,8 +83,10 @@ jobs:
 
       - name: Check the release configuration
         run: |
-          nix develop .#go -c goreleaser check
-          nix develop .#go -c goreleaser build --snapshot --clean --single-target
+          goreleaser check
+          goreleaser build --snapshot --clean --single-target
+          go version -m dist/*/terraform-provider-keystile_v*
+          test "$(go version dist/*/terraform-provider-keystile_v* | awk '{ print $NF }')" = "go$(cat .go-version)"
 
   acceptance:
     runs-on: ubuntu-latest
