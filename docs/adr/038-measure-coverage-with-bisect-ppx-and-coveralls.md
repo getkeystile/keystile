@@ -25,5 +25,5 @@ and `GITHUB_TOKEN`, on pull requests and on main.
 ## Consequences
 
 - Only an instrumented build (`--instrument-with bisect_ppx`) changes; `nix build`, the static binaries and the image do not.
-- The provider's Go coverage goes to its job's summary only: the provider and OCaml workflows run on different paths, so one Coveralls build would often lack half.
+- The provider's Go coverage went to its job's summary only, as the two workflows run on different paths; it goes to Coveralls too since [ADR 041](041-send-the-go-coverage-to-coveralls-with-carryforward.md).
 - The coverage is of the tests on SQLite; the PostgreSQL run is not measured.

@@ -49,8 +49,8 @@ jobs:
 
       - run: nix develop .#go -c go vet ./...
 
-      # The coverage goes to the job's summary only, not to Coveralls: see
-      # ADR 038.
+      # The coverage goes to the job's summary, and to Coveralls as one job of
+      # a parallel build that ci.yml closes: see ADR 041.
       - name: Test, with coverage
         run: |
           nix develop .#go -c go test -coverprofile="$RUNNER_TEMP/cover.out" ./...
@@ -59,6 +59,18 @@ jobs:
             nix develop .#go -c go tool cover -func="$RUNNER_TEMP/cover.out"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The reporter strips the module path's first three parts,
+      # github.com/getkeystile/keystile, so the paths start at the repository's
+      # root.
+      - name: Send the coverage to Coveralls
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          file: ${{ runner.temp }}/cover.out
+          format: golang
+          flag-name: go
+          parallel: true
+          coverage-reporter-version: v0.6.22
 
       - name: Check the registry docs are up to date
         run: |
