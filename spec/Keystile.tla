@@ -354,6 +354,7 @@ CredentialsResolve ==
 \* enabled service that matches.
 Allowed(e) ==
     /\ Usable(e.by)
+    /\ <<AgentOf(e.by), e.vault>> \in grants
     /\ e.by.kind = "session" => <<SessUser[e.by.id], SessVault[e.by.id]>> \in members
     /\ e.vault = VaultOf(e.by)
     /\ IF e.cred = NoCred

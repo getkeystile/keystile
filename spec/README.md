@@ -62,4 +62,5 @@ To check that the invariants are not vacuous, each of these changes to
 | `DeleteCredential` does not refuse a credential in use | `CredentialsResolve` |
 | `RemoveGrant` leaves the sessions of the pair active | `SessionsNeedGrant` |
 | `RemoveMember` leaves the user's sessions on the vault active | `SessionsNeedMember` |
+| `Usable` does not check an agent token's grant | `ForwardAllowed` |
 | (added invariant) no credential is ever forwarded | violated, so forwarding with a credential is reachable |
