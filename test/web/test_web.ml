@@ -5035,6 +5035,39 @@ let oauth_slot ?(key = "DRIVE_TOKEN") ?(token_auth = "post")
           ] );
     ]
 
+(* Runs [f], and gives what it logged too. *)
+let logged f =
+  let buf = Buffer.create 256 in
+  let reporter =
+    {
+      Logs.report =
+        (fun src level ~over k msgf ->
+          msgf (fun ?header:_ ?tags:_ fmt ->
+              Format.kasprintf
+                (fun line ->
+                  Buffer.add_string buf
+                    (Printf.sprintf "%s %s %s\n" (Logs.Src.name src)
+                       (Logs.level_to_string (Some level))
+                       line);
+                  over ();
+                  k ())
+                fmt));
+    }
+  in
+  (* Dream sets its reporter at its first log, unless it already has: set it
+     now, so that ours stays. *)
+  Dream.initialize_log ();
+  let old_reporter = Logs.reporter () and old_level = Logs.level () in
+  Logs.set_reporter reporter;
+  Logs.set_level (Some Logs.Info);
+  let+ x =
+    Lwt.finalize f (fun () ->
+        Logs.set_reporter old_reporter;
+        Logs.set_level old_level;
+        Lwt.return_unit)
+  in
+  (x, Buffer.contents buf)
+
 (* The steps of approving a proposal with an OAuth slot in the UI session
    [session]: the approve button (confirmed with the password), the provider,
    its callback and the page's button. *)
@@ -6803,32 +6836,8 @@ let oauth_tests =
           "only the connected one" [ "DRIVE_TOKEN" ]
           (List.map (fun (c : Store.credential) -> c.key) (Result.get_ok l)));
     test "the log has no codes or states of the callbacks" (fun env ->
-        let buf = Buffer.create 256 in
-        let reporter =
-          {
-            Logs.report =
-              (fun src level ~over k msgf ->
-                msgf (fun ?header:_ ?tags:_ fmt ->
-                    Format.kasprintf
-                      (fun line ->
-                        Buffer.add_string buf
-                          (Printf.sprintf "%s %s %s\n" (Logs.Src.name src)
-                             (Logs.level_to_string (Some level))
-                             line);
-                        over ();
-                        k ())
-                      fmt));
-          }
-        in
-        (* Dream sets its reporter at its first log, unless it already
-           has: set it now, so that ours stays. *)
-        Dream.initialize_log ();
-        let old_reporter = Logs.reporter () and old_level = Logs.level () in
-        Logs.set_reporter reporter;
-        Logs.set_level (Some Logs.Info);
-        let logged =
-          Lwt.finalize
-            (fun () ->
+        let+ (), log =
+          logged (fun () ->
               with_idp env (fun _ api ->
                   let api =
                     { api with connect_callback = env.api.connect_callback }
@@ -6872,13 +6881,7 @@ let oauth_tests =
                            ("client_id", "client-1");
                          ])
                     "/vaults/prod/credentials/connect"))
-            (fun () ->
-              Logs.set_reporter old_reporter;
-              Logs.set_level old_level;
-              Lwt.return_unit)
         in
-        let+ () = logged in
-        let log = Buffer.contents buf in
         check_contains "the OIDC callback is logged" log "GET /oidc/callback ";
         check_contains "the OAuth callback is logged" log "GET /oauth/callback ";
         check_contains "the connection is logged" log
@@ -8949,6 +8952,22 @@ let nothing_saved what env id =
     (let a, b, c, d = st in
      (a, (b, (c, d))))
 
+(* The page at [path], in en and ja, does not say that the slot replaces a
+   static credential. *)
+let says_no_replacing env ~session what path =
+  Lwt_list.iter_s
+    (fun (lang, notice) ->
+      let+ p = ui env ~session ~lang `GET path () in
+      Alcotest.(check int) (what ^ ", " ^ lang) 200 p.status;
+      check_contains (what ^ ", the slot, " ^ lang) p.text "DRIVE_TOKEN";
+      Alcotest.(check bool)
+        (what ^ ", says it replaces, " ^ lang)
+        false (contains p.text notice))
+    [
+      ("en", "A static credential with this key exists");
+      ("ja", "このキーの static の credential があります");
+    ]
+
 let oauth_proposal_tests =
   [
     test "an agent proposes an OAuth slot, without a secret" (fun env ->
@@ -9276,8 +9295,19 @@ let oauth_proposal_tests =
             ()
         in
         let _ = expect "static" 204 r in
-        let* id = propose_oauth env token in
         let* session, csrf = log_in env in
+        let* rejected = propose_oauth env token in
+        let* p =
+          ui env ~session ~csrf `POST
+            ("/vaults/main/proposals/" ^ rejected ^ "/reject")
+            ~form:[] ()
+        in
+        Alcotest.(check int) "rejected" 303 p.status;
+        let* () =
+          says_no_replacing env ~session "rejected"
+            ("/vaults/main/proposals/" ^ rejected)
+        in
+        let* id = propose_oauth env token in
         let* p = ui env ~session `GET ("/vaults/main/proposals/" ^ id) () in
         check_contains "replaced" p.text
           "A static credential with this key exists";
@@ -9291,6 +9321,10 @@ let oauth_proposal_tests =
             ~form:(("confirm-0", "on") :: the_form)
         in
         Alcotest.(check int) "approved" 303 (Option.get a.finish).status;
+        let* () =
+          says_no_replacing env ~session "approved"
+            ("/vaults/main/proposals/" ^ id)
+        in
         let+ r = call_json env `GET "/api/v1/vaults/main/credentials" () in
         let drive =
           List.find
@@ -9300,15 +9334,35 @@ let oauth_proposal_tests =
         Alcotest.(check string)
           "now OAuth" "oauth"
           (to_string (member "type" drive)));
+    test "an approved OAuth slot does not say that it replaced a credential"
+      (fun env ->
+        let* token = proposal_setup env in
+        let* id = propose_oauth env token in
+        let* session, csrf = log_in env in
+        let path = "/vaults/main/proposals/" ^ id in
+        let* () = says_no_replacing env ~session "before" path in
+        let* a = approve_oauth env ~session ~csrf id ~form:the_form in
+        let after = Option.get (Option.get a.finish).location in
+        Alcotest.(check string) "approved" (path ^ "?done=approved") after;
+        let* () = says_no_replacing env ~session "just approved" after in
+        says_no_replacing env ~session "opened again" path);
     test "no refresh token, or a callback too late, says what to do" (fun env ->
         let* token = proposal_setup env in
         let* id = propose_oauth env token in
         let* session, csrf = log_in env in
         env.endpoint.answer <-
           Raw (200, {|{"access_token":"a","token_type":"bearer"}|});
-        let* a = approve_oauth env ~session ~csrf id ~form:the_form in
+        let* a, log =
+          logged (fun () -> approve_oauth env ~session ~csrf id ~form:the_form)
+        in
         check_contains "no refresh token" (Option.get a.finish).text
           "Reject the proposal";
+        check_contains "logged" log
+          (Printf.sprintf "approving proposal %s failed: no refresh token" id);
+        List.iter
+          (fun s ->
+            Alcotest.(check bool) ("not logged: " ^ s) false (contains log s))
+          [ marker; "code-1"; "access_token" ];
         let* () = nothing_saved "no refresh token" env id in
         env.endpoint.answer <- Tokens;
         let* a =
