@@ -14,9 +14,9 @@ val normalize : string -> string
 val check : string -> (unit, string) result
 (** Refuses a normalized path that does not start with [/], that is not
     {!well_formed}, or that has an empty segment ([//]) or a [.] or [..]
-    segment, also when percent-encoded. Servers resolve such paths to other
-    paths, so a prefix could not tell what a request reaches. A trailing [/] is
-    allowed. *)
+    segment, also when percent-encoded or followed by path parameters ([..;],
+    [.;x]). Servers resolve such paths to other paths, so a prefix could not
+    tell what a request reaches. A trailing [/] is allowed. *)
 
 val validate_prefix : string -> (string, string) result
 (** A path prefix starts with [/], has no query or fragment and passes {!check}.

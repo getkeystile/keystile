@@ -126,7 +126,8 @@ any other.
 - A path prefix matches whole bytes of the path before the query, after
   decoding percent-encoded unreserved characters only.
 - The proxy refuses with 400 any path with a `.` or `..` segment, also when
-  percent-encoded, or with an empty segment (`//`). A path prefix cannot
+  percent-encoded or followed by path parameters (`..;`, `.;x`), or with an
+  empty segment (`//`). A path prefix cannot
   have them either. Servers resolve such segments, so `/api/../admin` would
   match `/api/` but reach `/admin`.
 - The proxy also refuses with 400 a path with a `%` that two hex digits do

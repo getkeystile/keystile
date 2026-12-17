@@ -154,6 +154,13 @@ let path_tests =
         ("/repos/myorg/%2E./other", false);
         ("/x/./admin", false);
         ("/x/..", false);
+        ("/repos/myorg/..;/other/s", false);
+        ("/repos/myorg/..;foo/other", false);
+        ("/x/.;x/admin", false);
+        ("/x/%2E%2E;/admin", false);
+        ("/x/..;", false);
+        ("/a;b/c..;/d;.", true);
+        ("/x/..%3B/admin", true);
         ("//admin/users", false);
         ("/x//admin", false);
         ("x/y", false);
@@ -660,12 +667,15 @@ let properties =
             (list_size (int_range 0 8) gen_service)
             (pair gen_request
                (list_size (int_range 0 5)
-                  (oneof_list [ "api"; "v1"; "x"; ""; "."; ".."; "%2e%2E" ]))))
+                  (oneof_list
+                     [ "api"; "v1"; "x"; ""; "."; ".."; "%2e%2E"; "..;"; ".;x" ]))))
         (fun (services, (r, segments)) ->
           let path = Path.normalize ("/" ^ String.concat "/" segments) in
           let r = { r with Service.path } in
           let segment_ok s =
-            match Path.normalize s with "." | ".." -> false | _ -> true
+            match List.hd (String.split_on_char ';' (Path.normalize s)) with
+            | "." | ".." -> false
+            | _ -> true
           in
           let inner = match List.rev segments with [] -> [] | _ :: l -> l in
           match Decision.decide Passthrough (saved services) r with

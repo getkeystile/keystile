@@ -2005,6 +2005,16 @@ let control_tests =
            X-C: b\r\n\
            \r\n"
           env.plain_port (proxy_auth env));
+    (* Not a control character, but refused before the upstream too: Tomcat
+       removes ;... from a segment before it resolves .. *)
+    in_tunnel "a .. segment with path parameters"
+      "GET /x/..;/admin HTTP/1.1\r\nHost: api.test\r\n\r\n";
+    plain "plain HTTP: a .. segment with path parameters" (fun env ->
+        Printf.sprintf
+          "GET http://plain.test:%d/x/..;foo/admin HTTP/1.1\r\n\
+           Proxy-Authorization: %s\r\n\
+           \r\n"
+          env.plain_port (proxy_auth env));
     e2e "tabs and other bytes in header values are forwarded" (fun env ->
         let* ic, oc = open_tunnel env in
         let* () =
