@@ -1298,7 +1298,8 @@ let create_oidc_user (t : t) req (o : Api.oidc) claim (id : Oidc.identity) =
   in
   if not (Oidc.has_claim claim id) then
     refuse `Forbidden
-      ("the ID token lacks " ^ Oidc.string_of_required_claim claim)
+      ("the ID token lacks "
+      ^ Request_syntax.escape (Oidc.string_of_required_claim claim))
       (m.no_claim o.name)
   else
     match id.email with

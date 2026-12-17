@@ -86,10 +86,22 @@ a user.
 - Each creation is in the [record of changes](/keystile/how-it-works/record-of-changes/)
   as `user.create`.
 - The claim is checked only when the user is created. When someone leaves
-  the team, delete their user.
+  the team, first take them out of the group at the provider, then delete
+  their user. Deleted first, the user is created again at their next login.
+- If users can change their own email at the provider, and its ID tokens
+  have no `email_verified`, someone on the team can take a teammate's email
+  first. Before you add a created user to a vault, check their linked
+  account (issuer and subject) on the **Users** page.
+
+The value may have spaces and letters other than ASCII, such as
+`"groups=開発チーム"`, but no control characters. It must match the claim
+byte for byte.
 
 Some providers leave groups out of the ID token unless they are asked for.
-Keycloak needs a group mapper with **Add to ID token** on, for example.
+Keycloak needs a group mapper with **Add to ID token** on, for example. The
+mapper gives the full path of each group, such as `/keystile-users`, by
+default. Turn **Full group path** off, or write
+`--oidc-create-users-claim groups=/keystile-users`.
 For how keystile compares the claim, see
 [OpenID Connect](/keystile/how-it-works/authentication/#creating-users-at-their-first-login).
 

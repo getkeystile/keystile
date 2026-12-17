@@ -8136,6 +8136,37 @@ let oidc_create_tests =
             Alcotest.(check int) "a string" 200 p.status;
             let+ n = user_count env in
             Alcotest.(check int) "a user" (before + 1) n));
+    test "a value with spaces and non-ASCII letters matches byte for byte"
+      (fun env ->
+        let claim = { Oidc.claim = "groups"; value = "開発 チーム" } in
+        with_idp ~create_users:claim env (fun idp api ->
+            let* before = user_count env in
+            let* () =
+              Lwt_list.iter_s
+                (fun groups ->
+                  let+ p =
+                    oidc_login env api idp ~subject:"hana"
+                      ~claims:[ ("groups", groups) ]
+                  in
+                  Alcotest.(check int)
+                    (Yojson.Safe.to_string groups)
+                    403 p.status)
+                [
+                  `String "開発チーム";
+                  `String "開発  チーム";
+                  `String "開発 チーム ";
+                  `List [ `String "開発" ];
+                ]
+            in
+            let* n = user_count env in
+            Alcotest.(check int) "no user" before n;
+            let* p =
+              oidc_login env api idp ~subject:"hana"
+                ~claims:[ ("groups", `List [ `String "開発 チーム" ]) ]
+            in
+            Alcotest.(check int) "the same bytes" 200 p.status;
+            let+ n = user_count env in
+            Alcotest.(check int) "a user" (before + 1) n));
     test "an email that is missing, unverified or unsafe creates no user"
       (fun env ->
         with_idp ~create_users:team env (fun idp api ->

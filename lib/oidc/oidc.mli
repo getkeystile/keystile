@@ -152,8 +152,9 @@ type required_claim = { claim : string; value : string }
 (** A claim that an ID token must carry for keystile to create its user. *)
 
 val required_claim_of_string : string -> (required_claim, string) result
-(** [NAME=VALUE], split at the first [=]: both non-empty, printable ASCII
-    without spaces, at most 255 bytes each. *)
+(** [NAME=VALUE], split at the first [=], each non-empty and at most 255 bytes:
+    [NAME] printable ASCII without spaces, [VALUE] UTF-8 without control
+    characters (C0, DEL, C1), spaces allowed, such as [groups=開発チーム]. *)
 
 val string_of_required_claim : required_claim -> string
 

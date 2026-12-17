@@ -797,7 +797,33 @@ let oidc_tests =
                     };
               }
               (Error "--oidc-create-users-claim:"))
-          [ "groups"; "=x"; "groups="; "gr oups=x"; "groups=a\tb" ];
+          [
+            "groups";
+            "=x";
+            "groups=";
+            "gr oups=x";
+            "groups=a\tb";
+            "groups=a\nb";
+            "groups=a\x7fb";
+            "groups=a\xc2\x85b";
+            "groups=\xff";
+            "groups=" ^ String.make 256 'a';
+          ];
+        List.iter
+          (fun c ->
+            check ("the claim " ^ c)
+              {
+                base with
+                oidc =
+                  Some
+                    {
+                      oidc_settings with
+                      create_users = true;
+                      create_users_claim = Some c;
+                    };
+              }
+              (Ok (Some "https://keystile.example/oidc/callback")))
+          [ "groups=keystile users"; "groups=開発チーム"; "groups=é" ];
         check "creating users with a claim"
           {
             base with

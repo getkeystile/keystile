@@ -206,9 +206,12 @@ the claim. For the reasons, see
 - The top-level claim `NAME` must be the string `VALUE`, or an array of
   strings with `VALUE` in it. Both compare byte for byte, with case. A
   missing, `null`, empty, number, boolean or object claim creates no user.
+  `NAME` is printable ASCII without spaces; `VALUE` is UTF-8 without control
+  characters, and may have spaces. Each is at most 255 bytes.
 - The ID token's `email` becomes the user's email. It must be ASCII, at
   most 254 bytes, of the form `local@domain.tld`, without spaces, quotes or
-  control characters, and `email_verified` must not be `false`.
+  control characters, and `email_verified` must not be `false`. An ID token
+  without `email_verified` creates a user too.
 - An email that another user has is refused. It is not linked to that user.
 - The user gets `no-access` and a random password that nobody knows. No
   claim gives a role.

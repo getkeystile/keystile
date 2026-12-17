@@ -401,12 +401,31 @@ let required_claim_of_string s =
         String.for_all (fun c -> c > ' ' && c < '\x7f') x
         && String.length x <= 255
       in
+      (* UTF-8 without control characters: C0, DEL and C1 (U+0080 to
+         U+009F, encoded as C2 80 to C2 9F). Spaces are allowed. *)
+      let value_ok x =
+        String.length x <= 255
+        && String.is_valid_utf_8 x
+        && String.for_all (fun c -> c >= ' ' && c <> '\x7f') x
+        &&
+        let rec no_c1 i =
+          i + 1 >= String.length x
+          || (not
+                (x.[i] = '\xc2' && x.[i + 1] >= '\x80' && x.[i + 1] <= '\x9f'))
+             && no_c1 (i + 1)
+        in
+        no_c1 0
+      in
       if claim = "" || value = "" then
         Error "the claim's name and value must not be empty"
-      else if not (printable claim && printable value) then
+      else if not (printable claim) then
         Error
-          "the claim's name and value must be printable ASCII without spaces, \
-           at most 255 bytes"
+          "the claim's name must be printable ASCII without spaces, at most \
+           255 bytes"
+      else if not (value_ok value) then
+        Error
+          "the claim's value must be UTF-8 without control characters, at most \
+           255 bytes"
       else Ok { claim; value }
 
 let string_of_required_claim r = r.claim ^ "=" ^ r.value

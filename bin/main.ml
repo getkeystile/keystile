@@ -341,7 +341,9 @@ let login_term =
     opt "oidc-issuer" ~env:"KEYSTILE_OIDC_ISSUER" ~docv:"URL"
       ~doc:
         "Let users log in to the Web UI with this OpenID Connect provider, \
-         found by discovery. Only identities linked to a user get in."
+         found by discovery. Only identities linked to a user get in, or, with \
+         $(b,--oidc-create-users), those whose ID token has the claim of \
+         $(b,--oidc-create-users-claim)."
   in
   let client_id =
     opt "oidc-client-id" ~env:"KEYSTILE_OIDC_CLIENT_ID" ~docv:"ID"
@@ -395,7 +397,9 @@ let login_term =
       ~doc:
         "The claim that an ID token must have for $(b,--oidc-create-users) to \
          create its user: the top-level claim $(i,NAME) is the string \
-         $(i,VALUE), or an array with it, such as $(b,groups=keystile-users)."
+         $(i,VALUE), or an array with it, compared byte for byte, such as \
+         $(b,groups=keystile-users). $(i,VALUE) may have spaces and non-ASCII \
+         letters, as in $(b,\"groups=開発チーム\"), but no control characters."
   in
   let make public_url issuer client_id secret_file name ca_file no_password
       create_users create_users_claim =
