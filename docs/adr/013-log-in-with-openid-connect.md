@@ -30,3 +30,4 @@ API tokens included; restarting without it is the way back in.
 - No new library, but keystile owns the checks of ID tokens and their tests.
 - Logging out ends only keystile's session, not the provider's.
 - The table of linked identities has an issuer column, so more providers can be added later.
+- [ADR 045](045-create-users-at-their-first-openid-connect-login.md) creates users at their first login, with a flag and a claim, still never by email.

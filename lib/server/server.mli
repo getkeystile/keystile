@@ -91,6 +91,10 @@ type oidc = {
   name : string;  (** The provider's name on the login page. *)
   ca_file : string option;
       (** Certificates to trust for the provider instead of the system's. *)
+  create_users : bool;
+      (** Create users at their first login; needs [create_users_claim]. *)
+  create_users_claim : string option;
+      (** [NAME=VALUE]: the claim that an ID token needs for that. *)
 }
 
 type web_socket = {

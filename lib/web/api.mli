@@ -32,6 +32,9 @@ type intent =
 type oidc = {
   client : intent Keystile_oidc.Oidc.t;
   name : string;  (** The provider's name on the login page. *)
+  create_users : Keystile_oidc.Oidc.required_claim option;
+      (** Create a [no-access] user at the first login of an identity linked to
+          no user, when its ID token has this claim. *)
 }
 
 val oidc_flows :

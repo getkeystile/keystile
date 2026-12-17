@@ -212,6 +212,8 @@ type oidc = {
   client_secret : string option;
   name : string;
   ca_file : string option;
+  create_users : bool;
+  create_users_claim : string option;
 }
 
 type web_socket = { path : string; group : string option }
@@ -438,6 +440,22 @@ let oidc_client ?http config =
       let* () =
         if o.client_id = "" then Error "--oidc-client-id is required" else Ok ()
       in
+      let* create_users =
+        match (o.create_users, o.create_users_claim) with
+        | false, None -> Ok None
+        | true, None ->
+            (* Anyone the provider lets log in would get a user. *)
+            Error
+              "--oidc-create-users needs --oidc-create-users-claim, such as \
+               groups=keystile-users"
+        | false, Some _ ->
+            Error "--oidc-create-users-claim needs --oidc-create-users"
+        | true, Some c ->
+            Result.map Option.some
+              (Result.map_error
+                 (fun e -> "--oidc-create-users-claim: " ^ e)
+                 (Oidc.required_claim_of_string c))
+      in
       let* redirect_uri = redirect_uri o.public_url in
       let* http =
         match http with
@@ -460,7 +478,7 @@ let oidc_client ?http config =
           }
           http
       in
-      Ok (Some { Api.client; name = o.name })
+      Ok (Some { Api.client; name = o.name; create_users })
 
 let serve config ~master_password ~on_ready =
   with_stop_signals @@ fun stop ->

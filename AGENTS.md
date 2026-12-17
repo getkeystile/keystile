@@ -73,6 +73,6 @@ Promises that a change must keep:
 - The session is checked on every request, and removing an agent's access revokes its sessions and run tokens there, as removing a user from a vault (or deleting the user) revokes those the user made there ([proxy flow](site/src/content/docs/how-it-works/proxy-flow.md), [data model](site/src/content/docs/how-it-works/data-model.md)).
 - A proposal never takes a credential value, only an agent's session token sends one, and it is approved only in the Web UI, with no approval token; approving checks the page's version and every service again in one transaction ([proposals](site/src/content/docs/how-it-works/proposals.md)).
 - A run token only creates and revokes its own agent's sessions on its own vault; `keystile run` refuses API tokens ([run tokens](site/src/content/docs/how-it-works/authentication.md#run-tokens)).
-- OpenID Connect never creates users or matches them by email, and codes and tokens are not logged ([OpenID Connect](site/src/content/docs/how-it-works/authentication.md#openid-connect)).
+- OpenID Connect never matches users by email, creates them only with `--oidc-create-users` and its claim, as `no-access`, and codes and tokens are not logged ([OpenID Connect](site/src/content/docs/how-it-works/authentication.md#openid-connect)).
 - Migrations in `lib/store/schema.ml` are only added, never edited ([storage](docs/architecture.md#storage)).
 - Every UI page works without JavaScript, and nothing is loaded from a CDN ([Web UI](site/src/content/docs/how-it-works/web-ui.md)).

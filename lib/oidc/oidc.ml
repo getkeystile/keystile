@@ -145,7 +145,12 @@ type token_error =
   | `Too_old
   | `Nonce ]
 
-type claims = { sub : string; email : string option; auth_time : float option }
+type claims = {
+  sub : string;
+  email : string option;
+  auth_time : float option;
+  payload : (string * Yojson.Safe.t) list;
+}
 
 let leeway = 60
 let max_age = 600
@@ -226,6 +231,7 @@ let check_claims ~issuer ~client_id ~nonce ~now j =
           sub;
           email = string_member "email" j;
           auth_time = number "auth_time" j;
+          payload = (match j with `Assoc l -> l | _ -> []);
         }
   | _ -> Error (`Malformed "no sub")
 
@@ -378,7 +384,99 @@ type identity = {
   subject : string;
   email : string option;
   auth_time : float option;
+  claims : (string * Yojson.Safe.t) list;
 }
+
+(* Creating users *)
+
+type required_claim = { claim : string; value : string }
+
+let required_claim_of_string s =
+  match String.index_opt s '=' with
+  | None -> Error "the claim must be NAME=VALUE, such as groups=keystile-users"
+  | Some i ->
+      let claim = String.sub s 0 i
+      and value = String.sub s (i + 1) (String.length s - i - 1) in
+      let printable x =
+        String.for_all (fun c -> c > ' ' && c < '\x7f') x
+        && String.length x <= 255
+      in
+      (* UTF-8 without control characters: C0, DEL and C1 (U+0080 to
+         U+009F, encoded as C2 80 to C2 9F). Spaces are allowed. *)
+      let value_ok x =
+        String.length x <= 255
+        && String.is_valid_utf_8 x
+        && String.for_all (fun c -> c >= ' ' && c <> '\x7f') x
+        &&
+        let rec no_c1 i =
+          i + 1 >= String.length x
+          || (not
+                (x.[i] = '\xc2' && x.[i + 1] >= '\x80' && x.[i + 1] <= '\x9f'))
+             && no_c1 (i + 1)
+        in
+        no_c1 0
+      in
+      if claim = "" || value = "" then
+        Error "the claim's name and value must not be empty"
+      else if not (printable claim) then
+        Error
+          "the claim's name must be printable ASCII without spaces, at most \
+           255 bytes"
+      else if not (value_ok value) then
+        Error
+          "the claim's value must be UTF-8 without control characters, at most \
+           255 bytes"
+      else Ok { claim; value }
+
+let string_of_required_claim r = r.claim ^ "=" ^ r.value
+
+let has_claim r (id : identity) =
+  match List.assoc_opt r.claim id.claims with
+  | Some (`String s) -> s = r.value
+  | Some (`List l) ->
+      List.exists (function `String s -> s = r.value | _ -> false) l
+  | _ -> false
+
+let email_verified (id : identity) =
+  match List.assoc_opt "email_verified" id.claims with
+  | Some (`Bool b) -> Some b
+  | Some (`String "true") -> Some true
+  | Some (`String "false") -> Some false
+  | _ -> None
+
+(* Letters, digits and the punctuation of RFC 5322's dot-atom, in ASCII: no
+   space, control character, quote, angle bracket or backslash, so the
+   address is safe in a log line and in the UI. *)
+let usable_email e =
+  let local_char c =
+    match c with
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
+    | c -> String.contains ".!#$%&'*+/=?^_`{|}~-" c
+  in
+  let domain_char c =
+    match c with
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '-' -> true
+    | _ -> false
+  in
+  let label_ok l =
+    l <> ""
+    && String.length l <= 63
+    && l.[0] <> '-'
+    && l.[String.length l - 1] <> '-'
+  in
+  String.length e <= 254
+  &&
+  match String.split_on_char '@' e with
+  | [ local; domain ] -> (
+      local <> ""
+      && String.length local <= 64
+      && String.for_all local_char local
+      && String.for_all domain_char domain
+      &&
+      match String.split_on_char '.' domain with
+      | _ :: _ :: _ as labels -> List.for_all label_ok labels
+      | _ -> false)
+  | _ -> false
 
 type error =
   [ `No_flow
@@ -609,6 +707,7 @@ let finish t ~now ~flow query =
                                 subject = c.sub;
                                 email = c.email;
                                 auth_time = c.auth_time;
+                                claims = c.payload;
                               },
                               f.data )))))
       | _ -> Lwt.return (Error `State))

@@ -59,6 +59,7 @@ type claims = {
   email : string option;
   auth_time : float option;
       (** When the user last authenticated at the provider, Unix time. *)
+  payload : (string * Yojson.Safe.t) list;  (** All the claims, as given. *)
 }
 
 val leeway : int
@@ -140,7 +141,38 @@ type identity = {
   subject : string;
   email : string option;
   auth_time : float option;  (** The ID token's [auth_time], if it has one. *)
+  claims : (string * Yojson.Safe.t) list;  (** All the ID token's claims. *)
 }
+
+(** {2 Creating users at their first login}
+
+    See [docs/adr/045-create-users-at-their-first-openid-connect-login.md]. *)
+
+type required_claim = { claim : string; value : string }
+(** A claim that an ID token must carry for keystile to create its user. *)
+
+val required_claim_of_string : string -> (required_claim, string) result
+(** [NAME=VALUE], split at the first [=], each non-empty and at most 255 bytes:
+    [NAME] printable ASCII without spaces, [VALUE] UTF-8 without control
+    characters (C0, DEL, C1), spaces allowed, such as [groups=開発チーム]. *)
+
+val string_of_required_claim : required_claim -> string
+
+val has_claim : required_claim -> identity -> bool
+(** The top-level claim [claim] is the string [value], or an array with the
+    string [value] in it; compared byte for byte, with case. A claim that is
+    missing, of another type ([null], a number, an object), or an empty string
+    or array does not match. *)
+
+val email_verified : identity -> bool option
+(** The ID token's [email_verified]: a boolean, or the strings [true] and
+    [false] that some providers send. *)
+
+val usable_email : string -> bool
+(** An ASCII address of at most 254 bytes, [local@domain]: the local part with
+    the characters of RFC 5322's dot-atom only, the domain with letters, digits,
+    dots and hyphens, in two labels or more. Without spaces, control characters,
+    quotes or angle brackets, so it is safe to log and show. *)
 
 type error =
   [ `No_flow  (** No flow for the cookie: missing, used, or expired. *)

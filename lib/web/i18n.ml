@@ -131,6 +131,9 @@ type t = {
   reauth_finish_lede : string -> string;
   reauth_do : string;
   not_linked : string -> string;
+  no_claim : string -> string;
+  no_email : string -> string;
+  email_taken : string -> string;
   continue : string;
   (* Vaults *)
   vault : string;
@@ -554,6 +557,18 @@ let en =
       Printf.sprintf
         "This %s account is not linked to a keystile user. Ask an owner to \
          link it.";
+    no_claim =
+      Printf.sprintf
+        "This %s account is not linked to a keystile user, and the provider \
+         does not say that it may have one. Ask an owner to add you.";
+    no_email =
+      Printf.sprintf
+        "keystile could not create your user: the %s account has no verified \
+         email that keystile can keep. Ask an owner to add you.";
+    email_taken =
+      Printf.sprintf
+        "keystile could not create your user: another user has the email of \
+         this %s account. Ask an owner to link the account to your user.";
     continue = "Continue";
     vault = "Vault";
     new_vault = "New vault";
@@ -1076,6 +1091,18 @@ let ja =
     reauth_do = "行う";
     not_linked =
       Printf.sprintf "この %s のアカウントは keystile のユーザーに結びついていません。オーナーに結びつけを頼んでください。";
+    no_claim =
+      Printf.sprintf
+        "この %s のアカウントは keystile \
+         のユーザーに結びついておらず、ユーザーを作ってよいことをプロバイダーが示していません。オーナーに追加を頼んでください。";
+    no_email =
+      Printf.sprintf
+        "ユーザーを作れませんでした。この %s のアカウントには、keystile が保存できる確認済みの email \
+         がありません。オーナーに追加を頼んでください。";
+    email_taken =
+      Printf.sprintf
+        "ユーザーを作れませんでした。この %s のアカウントの email \
+         は、ほかのユーザーが使っています。オーナーに、アカウントをあなたのユーザーに結びつけるよう頼んでください。";
     continue = "続ける";
     vault = "Vault";
     new_vault = "新しい vault";

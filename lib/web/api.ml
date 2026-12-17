@@ -23,7 +23,11 @@ type intent =
   | Link of { user_id : string; link_url : string option }
   | Reauth of reauth
 
-type oidc = { client : intent Keystile_oidc.Oidc.t; name : string }
+type oidc = {
+  client : intent Keystile_oidc.Oidc.t;
+  name : string;
+  create_users : Keystile_oidc.Oidc.required_claim option;
+}
 
 module Oidc = Keystile_oidc.Oidc
 

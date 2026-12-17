@@ -698,6 +698,8 @@ let oidc_settings : Server.oidc =
     client_secret = None;
     name = "IdP";
     ca_file = None;
+    create_users = false;
+    create_users_claim = None;
   }
 
 let no_http =
@@ -766,6 +768,74 @@ let oidc_tests =
         check "no client ID"
           { base with oidc = Some { oidc_settings with client_id = "" } }
           (Error "--oidc-client-id");
+        (* Without a claim, anyone the provider lets in would get a user. *)
+        check "creating users without a claim"
+          { base with oidc = Some { oidc_settings with create_users = true } }
+          (Error "--oidc-create-users needs --oidc-create-users-claim");
+        check "a claim without creating users"
+          {
+            base with
+            oidc =
+              Some
+                {
+                  oidc_settings with
+                  create_users_claim = Some "groups=keystile-users";
+                };
+          }
+          (Error "--oidc-create-users-claim needs --oidc-create-users");
+        List.iter
+          (fun c ->
+            check ("the claim " ^ c)
+              {
+                base with
+                oidc =
+                  Some
+                    {
+                      oidc_settings with
+                      create_users = true;
+                      create_users_claim = Some c;
+                    };
+              }
+              (Error "--oidc-create-users-claim:"))
+          [
+            "groups";
+            "=x";
+            "groups=";
+            "gr oups=x";
+            "groups=a\tb";
+            "groups=a\nb";
+            "groups=a\x7fb";
+            "groups=a\xc2\x85b";
+            "groups=\xff";
+            "groups=" ^ String.make 256 'a';
+          ];
+        List.iter
+          (fun c ->
+            check ("the claim " ^ c)
+              {
+                base with
+                oidc =
+                  Some
+                    {
+                      oidc_settings with
+                      create_users = true;
+                      create_users_claim = Some c;
+                    };
+              }
+              (Ok (Some "https://keystile.example/oidc/callback")))
+          [ "groups=keystile users"; "groups=開発チーム"; "groups=é" ];
+        check "creating users with a claim"
+          {
+            base with
+            oidc =
+              Some
+                {
+                  oidc_settings with
+                  create_users = true;
+                  create_users_claim = Some "groups=keystile=users";
+                };
+          }
+          (Ok (Some "https://keystile.example/oidc/callback"));
         check "a public URL that is not one"
           {
             base with
