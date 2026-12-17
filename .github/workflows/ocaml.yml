@@ -1,39 +1,12 @@
 name: OCaml
 
+# Called by ci.yml, which runs it when a change touches its files.
 on:
-  pull_request:
-    paths:
-      - bin/**
-      - lib/**
-      - test/**
-      - dune-project
-      - keystile.opam
-      - .ocamlformat
-      - flake.nix
-      - flake.lock
-      - docs/openapi.yaml
-      - llms.txt
-      - site/src/content/docs/**
-      - .github/workflows/ocaml.yml
-  push:
-    branches:
-      - main
-    paths:
-      - bin/**
-      - lib/**
-      - test/**
-      - dune-project
-      - keystile.opam
-      - .ocamlformat
-      - flake.nix
-      - flake.lock
-      - docs/openapi.yaml
-      - llms.txt
-      - site/src/content/docs/**
-      - .github/workflows/ocaml.yml
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Named here: in a called workflow, github.workflow is the caller's.
+  group: ocaml-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

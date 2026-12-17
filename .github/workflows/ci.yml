@@ -1,0 +1,141 @@
+name: CI
+
+# Runs the workflows whose files a change touches, and gives every pull
+# request one check, "Required", that fails when any of them fails. Main's
+# ruleset requires it. See docs/adr/037-one-required-check-for-every-pull-request.md.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ocaml: ${{ steps.match.outputs.ocaml }}
+      provider: ${{ steps.match.outputs.provider }}
+      release: ${{ steps.match.outputs.release }}
+      site: ${{ steps.match.outputs.site }}
+      tla: ${{ steps.match.outputs.tla }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A changed file (both paths of a rename) runs each workflow whose
+      # patterns it matches; in `case`, `*` matches `/` too. A change to this
+      # file, or a push whose base is unknown, runs them all.
+      - name: Match the changed files
+        id: match
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if git cat-file -e "$BASE^{commit}" 2> /dev/null; then
+            files=$(git diff --name-only --no-renames "$BASE...$HEAD")
+          else
+            files=.github/workflows/ci.yml
+          fi
+          ocaml=false provider=false release=false site=false tla=false
+          for f in $files; do
+            case $f in
+              .github/workflows/ci.yml | flake.nix | flake.lock)
+                ocaml=true provider=true release=true site=true tla=true ;;
+            esac
+            # The OCaml build and what its tests read (the deps in test/*/dune).
+            case $f in
+              bin/* | lib/* | test/* | catalog/* | skills/* | scripts/* | install.sh | \
+                dune-project | keystile.opam | .ocamlformat | docs/* | spec/* | llms.txt | \
+                README.md | CONTRIBUTING.md | AGENTS.md | terraform-provider-keystile/README.md | \
+                site/dune | site/src/content/docs/* | .github/workflows/ocaml.yml)
+                ocaml=true ;;
+            esac
+            case $f in
+              terraform-provider-keystile/* | lib/web/* | docs/openapi.yaml | \
+                .github/workflows/terraform-provider.yml)
+                provider=true ;;
+            esac
+            case $f in
+              lib/keystile.ml | .github/workflows/release.yml) release=true ;;
+            esac
+            case $f in
+              site/* | docs/images/* | .github/workflows/site.yml) site=true ;;
+            esac
+            case $f in
+              spec/* | .github/workflows/tla.yml) tla=true ;;
+            esac
+          done
+          {
+            echo "ocaml=$ocaml"
+            echo "provider=$provider"
+            echo "release=$release"
+            echo "site=$site"
+            echo "tla=$tla"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  ocaml:
+    needs: changes
+    if: needs.changes.outputs.ocaml == 'true'
+    uses: ./.github/workflows/ocaml.yml
+
+  provider:
+    needs: changes
+    if: needs.changes.outputs.provider == 'true'
+    uses: ./.github/workflows/terraform-provider.yml
+
+  # The release's jobs that need more than reading run only on tags, from
+  # Release's own trigger; a called workflow's permissions cannot exceed
+  # the caller's.
+  release:
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    secrets: inherit
+
+  site:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    uses: ./.github/workflows/site.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+  tla:
+    needs: changes
+    if: needs.changes.outputs.tla == 'true'
+    uses: ./.github/workflows/tla.yml
+
+  required:
+    name: Required
+    needs: [changes, ocaml, provider, release, site, tla]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only success and skipped pass: a job that never got a runner is
+      # "abandoned", not "failure".
+      - name: Check that every job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case $r in
+              success | skipped) ;;
+              *) exit 1 ;;
+            esac
+          done
