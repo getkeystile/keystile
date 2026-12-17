@@ -6,6 +6,9 @@
 exception Forbidden_address of string
 (** The host resolved only to addresses that [allow_address] refuses. *)
 
+exception Tls_failed of string
+(** The TLS handshake failed: the host, and why ({!Client_tls.failure}). *)
+
 val ca_authenticator : string -> (X509.Authenticator.t, string) result
 (** Trusts the certificates of a PEM file instead of the system's: for a
     provider with a private CA. *)
@@ -42,7 +45,8 @@ val request :
     body is sent as a form ({!form}). The host is connected to only at the
     addresses that [allow_address] (all by default) allows, else
     {!Forbidden_address}. HTTPS is checked with [authenticator] and the host's
-    name. It fails after [timeout] (10) seconds, and when the response body is
-    over [max_body] (1 MiB), or when the whole response is over
+    name, and keys that are too short are refused ({!Client_tls}), else
+    {!Tls_failed}. It fails after [timeout] (10) seconds, and when the response
+    body is over [max_body] (1 MiB), or when the whole response is over
     [max_body + max_head]. The URI's scheme is [http] or [https]: the caller
     decides which it allows. *)

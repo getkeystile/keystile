@@ -3,6 +3,10 @@ module Ic = Cohttp_lwt_unix.Private.Input_channel
 module Resp = Cohttp_lwt_unix.Response
 
 exception Forbidden_address of string
+exception Tls_failed of string
+
+let () =
+  Printexc.register_printer (function Tls_failed m -> Some m | _ -> None)
 
 let ca_authenticator path =
   match In_channel.with_open_bin path In_channel.input_all with
@@ -133,7 +137,7 @@ let connect ~authenticator ~allow_address uri =
               Lwt_io.of_fd ~mode:Lwt_io.Output fd )
         else
           match
-            Tls.Config.client ~authenticator ?peer_name ?ip
+            Client_tls.config ~authenticator ?peer_name ?ip
               ~alpn_protocols:[ "http/1.1" ] ()
           with
           | Error (`Msg m) -> Lwt.fail_with m
@@ -146,7 +150,11 @@ let connect ~authenticator ~allow_address uri =
         let* () =
           Lwt.catch (fun () -> Lwt_unix.close fd) (fun _ -> Lwt.return_unit)
         in
-        Lwt.fail e)
+        match Client_tls.failure e with
+        | Some m ->
+            Lwt.fail
+              (Tls_failed (Printf.sprintf "TLS with %s failed: %s" host m))
+        | None -> Lwt.fail e)
 
 let exchange ~authenticator ~allow_address ~max_body meth uri ~headers body =
   match Uri.scheme uri with

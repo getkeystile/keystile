@@ -842,74 +842,15 @@ let start_https_api ?ca_pem ?(host = "localhost") ca =
   in
   serve_https_api ?ca_pem ([ cert ], key)
 
-(* A chain like a public CA's: a root, an intermediate CA that it signs, and a
-   certificate for localhost from the intermediate. Returns the file with the
-   root alone, and the leaf and the intermediate with the leaf's key, as a
-   server sends them. *)
-let public_chain dir =
-  let open X509 in
-  let now = Ptime_clock.now () in
-  let span d = Ptime.Span.of_int_s (d * 86400) in
-  let from = Option.get (Ptime.sub_span now (span 1))
-  and until = Option.get (Ptime.add_span now (span 30)) in
-  let dn cn =
-    [
-      Distinguished_name.Relative_distinguished_name.singleton
-        (Distinguished_name.CN (Distinguished_name.Common_name.v cn));
-    ]
-  in
-  let sign ~issuer ~issuer_key ~subject key extensions =
-    let csr = Result.get_ok (Signing_request.create subject key) in
-    Result.get_ok
-      (Signing_request.sign csr ~valid_from:from ~valid_until:until ~extensions
-         issuer_key issuer)
-  in
-  let ids key extensions =
-    Extension.(
-      extensions
-      |> add Subject_key_id (false, Public_key.id (Private_key.public key)))
-  in
-  let ca_extensions key pathlen =
-    ids key
-      Extension.(
-        empty
-        |> add Basic_constraints (true, (true, pathlen))
-        |> add Key_usage (true, [ `Key_cert_sign; `CRL_sign ]))
-  in
-  let root_key = Private_key.generate `P256
-  and mid_key = Private_key.generate `P256
-  and leaf_key = Private_key.generate `P256 in
-  let root_dn = dn "Test Root" and mid_dn = dn "Test Intermediate" in
-  let root =
-    sign ~issuer:root_dn ~issuer_key:root_key ~subject:root_dn root_key
-      (ca_extensions root_key None)
-  in
-  let authority key =
-    Extension.add Authority_key_id
-      ( false,
-        (Some (Public_key.id (Private_key.public key)), General_name.empty, None)
-      )
-  in
-  let mid =
-    sign ~issuer:root_dn ~issuer_key:root_key ~subject:mid_dn mid_key
-      (authority root_key (ca_extensions mid_key (Some 0)))
-  in
-  let leaf =
-    sign ~issuer:mid_dn ~issuer_key:mid_key ~subject:(dn "localhost") leaf_key
-      (authority mid_key
-         (ids leaf_key
-            Extension.(
-              empty
-              |> add Basic_constraints (true, (false, None))
-              |> add Key_usage (true, [ `Digital_signature ])
-              |> add Ext_key_usage (false, [ `Server_auth ])
-              |> add Subject_alt_name
-                   (false, General_name.(singleton DNS [ "localhost" ])))))
-  in
+(* A chain like a public CA's, for localhost. Returns the file with the root
+   alone, and the leaf and the intermediate with the leaf's key, as a server
+   sends them. *)
+let public_chain ?leaf dir =
+  let c = Tls_peers.chain ?leaf "localhost" in
   let path = Filename.concat dir "root.pem" in
   Out_channel.with_open_bin path (fun oc ->
-      output_string oc (Certificate.encode_pem root));
-  (path, ([ leaf; mid ], leaf_key))
+      output_string oc (X509.Certificate.encode_pem c.root));
+  (path, (c.sent, c.leaf_key))
 
 (* keystile [args] (doctor --agent --json by default) with [env] added to
    this one, without the keystile and trust variables; returns its standard
@@ -1214,6 +1155,25 @@ let run_against_public_chain ~env =
 
 let public_ca_tests =
   [
+    Alcotest_lwt.test_case "a 1024-bit RSA key" `Quick (fun _ () ->
+        with_dir (fun dir ->
+            let root, chain = public_chain ~leaf:(`Rsa 1024) dir in
+            let* port = serve_https_api chain in
+            let+ stdout =
+              doctor_with
+                [
+                  "HTTPS_PROXY=http://ks_sess_x@127.0.0.1:9";
+                  Printf.sprintf "KEYSTILE_ENDPOINT=https://localhost:%d" port;
+                  "KEYSTILE_ENDPOINT_CA_FILE=" ^ root;
+                ]
+            in
+            Alcotest.(check (pair string string))
+              "session" ("session", "fail")
+              (List.nth (checks stdout) 2);
+            let message = check_field stdout "session" "message" in
+            Alcotest.(check bool)
+              message true
+              (Astring_contains.contains message "is 1024 bits")));
     Alcotest_lwt.test_case "a chain through an intermediate CA" `Quick
       (fun _ () ->
         (* keystile run creates the session with the root alone trusted, and

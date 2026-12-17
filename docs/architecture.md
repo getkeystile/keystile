@@ -225,7 +225,7 @@ Why each was chosen is in [the ADRs](adr/README.md).
 | Concurrency | Lwt ([ADR 004](adr/004-lwt.md)) |
 | Web API and UI | Dream, htmx ([ADR 005](adr/005-dream-dream-html-and-htmx.md)); the UI's HTML with `lib/web/html.ml` ([ADR 033](adr/033-write-the-ui-html-with-a-module-of-its-own.md)) |
 | HTTP in the proxy | cohttp, cohttp-lwt-unix, http ([ADR 006](adr/006-cohttp-lwt-in-the-proxy.md)) |
-| TLS | tls, tls-lwt, ca-certs ([ADR 007](adr/007-ocaml-tls.md), [ADR 019](adr/019-the-cli-calls-the-web-api-with-ocaml-tls.md)) |
+| TLS | tls, tls-lwt, ca-certs ([ADR 007](adr/007-ocaml-tls.md), [ADR 019](adr/019-the-cli-calls-the-web-api-with-ocaml-tls.md), [ADR 048](adr/048-refuse-tls-keys-under-2048-bits.md)) |
 | Certificates | x509, mirage-crypto-ec ([ADR 008](adr/008-x509-and-ecdsa-p256.md)) |
 | Database | caqti, caqti-lwt, caqti-driver-sqlite3, caqti-driver-postgresql ([ADR 009](adr/009-sqlite-through-caqti.md), [ADR 024](adr/024-support-postgresql-besides-sqlite.md)) |
 | Cryptography | mirage-crypto, mirage-crypto-rng, kdf (scrypt), digestif ([ADR 010](adr/010-scrypt-and-mirage-crypto.md)); mirage-crypto-pk and mirage-crypto-ec for ID tokens ([ADR 013](adr/013-log-in-with-openid-connect.md)) |

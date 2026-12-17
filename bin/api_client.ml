@@ -3,6 +3,7 @@
 module Ic = Cohttp_lwt_unix.Private.Input_channel
 module Req = Cohttp_lwt_unix.Request
 module Resp = Cohttp_lwt_unix.Response
+module Client_tls = Keystile_http_client.Client_tls
 
 (* A URL for messages: a user name or password in it may be a secret. *)
 let without_userinfo url =
@@ -47,6 +48,7 @@ let authentication_failure = function
   | `LeafInvalidName (_, None) | `LeafInvalidIP (_, None) ->
       "the certificate does not name the host"
   | `InvalidChain | `EmptyCertificateChain -> "invalid certificate chain"
+  | `Msg m -> m
   | _ -> "invalid certificate"
 
 let unreachable endpoint e =
@@ -58,7 +60,7 @@ let unreachable endpoint e =
        | Tls_lwt.Tls_failure (`Error (`AuthenticationFailure v)) ->
            "authentication failure: " ^ authentication_failure v
        | Tls_lwt.Tls_failure f -> Tls.Engine.string_of_failure f
-       | Tls_lwt.Tls_alert a -> Tls.Packet.alert_type_to_string a
+       | Tls_lwt.Tls_alert a -> Client_tls.alert_message a
        | Failure m -> m
        | e -> Printexc.to_string e))
 
@@ -148,7 +150,7 @@ let request ~authenticator ~endpoint ~token meth path body =
             | Error m -> failwith m
             | Ok authenticator -> (
                 match
-                  Tls.Config.client ~authenticator
+                  Client_tls.config ~authenticator
                     ~alpn_protocols:[ "http/1.1" ] ()
                 with
                 | Ok config -> Some (config, peer)

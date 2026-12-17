@@ -22,3 +22,4 @@ from mirage-crypto-ec, which every TLS client accepts.
 ## Consequences
 
 - The certificates are `X509` values, which ocaml-tls takes directly ([ADR 007](007-ocaml-tls.md)).
+- The keys of the servers that keystile connects to are checked in [ADR 048](048-refuse-tls-keys-under-2048-bits.md).

@@ -13,6 +13,8 @@
   cohttp-lwt-unix
   tls
   tls-lwt
+  mirage-crypto-pk
+  fmt
   x509
   domain-name
   ipaddr

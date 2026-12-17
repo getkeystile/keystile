@@ -93,6 +93,10 @@ addresses, through any host name that resolves to them.
 IPv4 and IPv6 need their own blocks: `0.0.0.0/0,::/0` allows everything.
 Write IPv4 addresses mapped into IPv6 as IPv4.
 
+An HTTPS server with an RSA key under 2048 bits in its certificate or its CA,
+or that takes only DHE over TLS 1.2, is refused. Give it a new certificate
+first. See [The upstream](/keystile/how-it-works/proxy-flow/#the-upstream).
+
 ## Make agents trust keystile's CA
 
 `keystile run` does this for the command it runs. For an agent that you

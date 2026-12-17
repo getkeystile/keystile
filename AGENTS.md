@@ -20,12 +20,12 @@ upstream. See [README.md](README.md) and
 | [`lib/store/`](lib/store/) | SQLite or PostgreSQL through caqti: migrations in `schema.ml`, queries in `store.ml`, the tables that `migrate-db` copies in `copy.ml`. |
 | [`lib/ca/`](lib/ca/) | The CA, and issuing and caching leaf certificates. |
 | [`lib/proxy/`](lib/proxy/) | The proxy listener and the forwarding of requests. |
-| [`lib/http_client/`](lib/http_client/) | keystile's own HTTP requests, with a check of the addresses it connects to. |
+| [`lib/http_client/`](lib/http_client/) | keystile's own HTTP requests, with a check of the addresses it connects to; `client_tls.ml` is the TLS of every connection that keystile opens. |
 | [`lib/oidc/`](lib/oidc/) | Logging in with an OpenID Connect provider. |
 | [`lib/oauth/`](lib/oauth/) | Refreshing OAuth credentials at their token endpoint. |
 | [`lib/web/`](lib/web/) | Web API (`api.ml`) and Web UI (`ui.ml`, `i18n.ml`, `assets/`) on Dream. |
 | [`lib/server/`](lib/server/) | `keystile server`: both listeners and the log trimming. |
-| [`test/`](test/) | Tests, one directory per library; `fake_idp/` is a fake OpenID Connect provider, `fake_token_endpoint/` a fake OAuth token endpoint, `test_db/` opens the database of a test, `cli/` tests `keystile run`. |
+| [`test/`](test/) | Tests, one directory per library; `fake_idp/` is a fake OpenID Connect provider, `fake_token_endpoint/` a fake OAuth token endpoint, `test_db/` opens the database of a test, `tls_peers/` makes TLS servers with short and long keys, `cli/` tests `keystile run`. |
 | [`spec/`](spec/README.md) | The TLA+ specification of the proxy's rules, checked with TLC. |
 | [`site/`](site/astro.config.mjs) | The website on GitHub Pages (Astro and Starlight): the documents for users and operators in `src/content/docs/`, How keystile works and the promises below in `how-it-works/`; `llms.txt` and `llms-full.txt` come from them. |
 | [`docs/architecture.md`](docs/architecture.md) | For contributors: the Web API's rules, storage, the Terraform provider, the libraries and the development environment. |
@@ -69,7 +69,7 @@ Promises that a change must keep:
 - Secrets at rest are encrypted with the data key, and tokens are stored only as SHA-256 hashes and shown once ([encryption](site/src/content/docs/how-it-works/encryption.md)).
 - Placeholders are replaced only in the headers and query parameters a service names, and in the body only when a substitution has `body` in `in`; anywhere else in the path, the query or the headers the request is refused ([services](site/src/content/docs/how-it-works/services.md)).
 - The most specific service wins, a disabled one answers 403 without falling back, and a service without a port matches HTTPS on 443 only ([services](site/src/content/docs/how-it-works/services.md)).
-- Upstream TLS is checked against the system trust store and the host name, and private, loopback and metadata addresses are refused ([proxy flow](site/src/content/docs/how-it-works/proxy-flow.md)).
+- Upstream TLS is checked against the system trust store and the host name, with no RSA or Diffie-Hellman key under 2048 bits, and private, loopback and metadata addresses are refused ([proxy flow](site/src/content/docs/how-it-works/proxy-flow.md)).
 - The session is checked on every request, and removing an agent's access revokes its sessions and run tokens there, as removing a user from a vault (or deleting the user) revokes those the user made there ([proxy flow](site/src/content/docs/how-it-works/proxy-flow.md), [data model](site/src/content/docs/how-it-works/data-model.md)).
 - A proposal never takes a credential value, only an agent's session token sends one, and it is approved only in the Web UI, with no approval token; approving checks the page's version and every service again in one transaction ([proposals](site/src/content/docs/how-it-works/proposals.md)).
 - A run token only creates and revokes its own agent's sessions on its own vault; `keystile run` refuses API tokens ([run tokens](site/src/content/docs/how-it-works/authentication.md#run-tokens)).

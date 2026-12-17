@@ -1,6 +1,10 @@
 open Lwt.Syntax
 module Http_client = Keystile_http_client.Http_client
 
+let src = Logs.Src.create "keystile.token" ~doc:"keystile token endpoints"
+
+module Log = (val Logs.src_log src : Logs.LOG)
+
 type token_auth = [ `None | `Basic | `Post ]
 
 let token_auth_of_string = function
@@ -177,6 +181,9 @@ let token_request (http : http) c params =
       | Http_client.Forbidden_address _ ->
           Lwt.return (Error (Rejected "forbidden_address"))
       | Lwt_unix.Timeout -> Lwt.return (Error (Unavailable "timeout"))
+      | Http_client.Tls_failed m ->
+          Log.warn (fun l -> l "token endpoint: %s" m);
+          Lwt.return (Error (Unavailable "request_failed"))
       | _ -> Lwt.return (Error (Unavailable "request_failed")))
 
 let refresh http c ~refresh_token =

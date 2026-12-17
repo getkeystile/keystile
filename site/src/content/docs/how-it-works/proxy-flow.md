@@ -86,6 +86,13 @@ The upstream certificate is checked against the system trust store and the
 host name. A host that TLS cannot check as a name or as an IP address, such
 as one whose last label is only digits, gets 502 without a connection.
 
+keystile needs TLS 1.3, or TLS 1.2 with ECDHE, and RSA keys of at least 2048
+bits in the upstream's certificate, its intermediates and its root. Any other
+upstream gets 502, with the reason in the message and the request log. No
+flag allows shorter keys. The same holds for OpenID Connect providers, token
+endpoints and an HTTPS Web API. See
+[ADR 048](https://github.com/getkeystile/keystile/blob/main/docs/adr/048-refuse-tls-keys-under-2048-bits.md).
+
 ## Plain HTTP
 
 For plain HTTP, the client sends an absolute-form request, such as

@@ -176,7 +176,9 @@ let tls_through_proxy ~proxy ~token ~authenticator host port =
           let* head = read_head fd in
           match String.split_on_char ' ' head with
           | _ :: "200" :: _ -> (
-              match Tls.Config.client ~authenticator () with
+              match
+                Keystile_http_client.Client_tls.config ~authenticator ()
+              with
               | Error (`Msg m) -> Lwt.return (Error m)
               | Ok config ->
                   let host_name =
