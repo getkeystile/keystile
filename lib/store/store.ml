@@ -3999,6 +3999,7 @@ type proposal_view = {
   vault_services : service list;
   vault_keys : (string * bool) list;
   vault_token_urls : string list;
+  vault_authorize_urls : string list;
   version : string;
 }
 
@@ -4045,6 +4046,15 @@ let proposal_context (module C : Caqti_lwt.CONNECTION) ~vault_id id ~now =
           c.kind = 'oauth' ORDER BY o.token_url")
       vault_id
   in
+  let*? authorize_urls =
+    C.collect_list
+      ((T.string ->* T.string)
+         "SELECT DISTINCT o.authorize_url FROM oauth_credentials o JOIN \
+          credentials c ON c.id = o.credential_id WHERE c.vault_id = ? AND \
+          c.kind = 'oauth' AND o.authorize_url IS NOT NULL ORDER BY \
+          o.authorize_url")
+      vault_id
+  in
   let p = as_of ~now p in
   let t = Ptime.to_rfc3339 ~frac_s:6 in
   let version =
@@ -4071,6 +4081,7 @@ let proposal_context (module C : Caqti_lwt.CONNECTION) ~vault_id id ~now =
          vault_services = services;
          vault_keys = List.map (fun (k, kind, _) -> (k, kind = "oauth")) creds;
          vault_token_urls = token_urls;
+         vault_authorize_urls = authorize_urls;
          version;
        })
 

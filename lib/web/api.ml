@@ -1317,7 +1317,7 @@ let connect_finish t ~flow query :
    another port of the same host could read leads to it. The callback keeps
    the code in a second flow, under a key that is only in the page it
    returns; the button of that page, with the UI session that approved,
-   exchanges the code and approves in one transaction. See ADR 045. *)
+   exchanges the code and approves in one transaction. See ADR 046. *)
 
 let approval_finish_lifetime = 300
 
@@ -1540,56 +1540,70 @@ let approval_connect_finish t ~(user : Store.user) ~session_hash
          || f.af_proposal_id <> proposal_id ->
       Lwt.return (Error `No_flow)
   | Ok (Some f) -> (
-      let redirect_uri = Option.get t.connect_callback in
-      let* r =
-        Oauth.exchange_code t.oauth f.af_client
-          ~code:(Option.value f.af_code ~default:"")
-          ~redirect_uri ~verifier:f.af_verifier
+      (* Read first, without writing: a proposal that changed, was decided or
+         expired is not approved, and its code is not exchanged, so the
+         provider keeps the grant for another try (some give a refresh token
+         only once). The transaction checks again. *)
+      let* view =
+        Store.view_proposal t.store ~vault_id:vault.id f.af_proposal_id
+          ~now:(t.now ())
       in
-      match r with
-      | Error e -> Lwt.return (Error (`Exchange (Oauth.failure_code e)))
-      | Ok { refresh_token = None; _ } -> Lwt.return (Error `No_refresh_token)
-      | Ok ({ refresh_token = Some refresh_token; _ } as tokens) -> (
-          let seal context v = Crypto.seal t.dek ~context v in
-          let vault_id = vault.id and key = f.af_key in
-          let now = t.now () in
-          let c = f.af_client in
-          let oauth =
-            {
-              Store.oauth_key = key;
-              oauth_ciphertext =
-                seal
-                  (Store.credential_context ~vault_id ~key)
-                  tokens.access_token;
-              oauth_client =
+      match view with
+      | Error e -> Lwt.return (Error (`Store e))
+      | Ok view when view.version <> f.af_version ->
+          Lwt.return (Ok (Store.Stale view))
+      | Ok _ -> (
+          let redirect_uri = Option.get t.connect_callback in
+          let* r =
+            Oauth.exchange_code t.oauth f.af_client
+              ~code:(Option.value f.af_code ~default:"")
+              ~redirect_uri ~verifier:f.af_verifier
+          in
+          match r with
+          | Error e -> Lwt.return (Error (`Exchange (Oauth.failure_code e)))
+          | Ok { refresh_token = None; _ } ->
+              Lwt.return (Error `No_refresh_token)
+          | Ok ({ refresh_token = Some refresh_token; _ } as tokens) -> (
+              let seal context v = Crypto.seal t.dek ~context v in
+              let vault_id = vault.id and key = f.af_key in
+              let now = t.now () in
+              let c = f.af_client in
+              let oauth =
                 {
-                  token_url = Uri.to_string c.token_url;
-                  client_id = c.client_id;
-                  token_auth = c.token_auth;
-                  scopes = c.scopes;
-                };
-              oauth_secrets =
-                {
-                  client_secret =
-                    Option.map
-                      (seal (Store.client_secret_context ~vault_id ~key))
-                      c.client_secret;
-                  refresh_token =
+                  Store.oauth_key = key;
+                  oauth_ciphertext =
                     seal
-                      (Store.refresh_token_context ~vault_id ~key)
-                      refresh_token;
-                };
-              oauth_expires_at =
-                Option.bind tokens.expires_in (fun s ->
-                    Ptime.add_span now (Ptime.Span.of_int_s s));
-              oauth_authorize_url = f.af_authorize_url;
-            }
-          in
-          let+ r =
-            Store.approve_proposal t.store ~oauth ~vault_id f.af_proposal_id
-              ~version:f.af_version ~values:f.af_values ~now
-          in
-          match r with Ok a -> Ok a | Error e -> Error (`Store e)))
+                      (Store.credential_context ~vault_id ~key)
+                      tokens.access_token;
+                  oauth_client =
+                    {
+                      token_url = Uri.to_string c.token_url;
+                      client_id = c.client_id;
+                      token_auth = c.token_auth;
+                      scopes = c.scopes;
+                    };
+                  oauth_secrets =
+                    {
+                      client_secret =
+                        Option.map
+                          (seal (Store.client_secret_context ~vault_id ~key))
+                          c.client_secret;
+                      refresh_token =
+                        seal
+                          (Store.refresh_token_context ~vault_id ~key)
+                          refresh_token;
+                    };
+                  oauth_expires_at =
+                    Option.bind tokens.expires_in (fun s ->
+                        Ptime.add_span now (Ptime.Span.of_int_s s));
+                  oauth_authorize_url = f.af_authorize_url;
+                }
+              in
+              let+ r =
+                Store.approve_proposal t.store ~oauth ~vault_id f.af_proposal_id
+                  ~version:f.af_version ~values:f.af_values ~now
+              in
+              match r with Ok a -> Ok a | Error e -> Error (`Store e))))
 
 let oauth_input j =
   let ( let* ) = Result.bind in

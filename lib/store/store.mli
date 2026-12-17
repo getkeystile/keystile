@@ -901,6 +901,8 @@ type proposal_view = {
       (** The vault's credential keys, with [true] for an OAuth one. *)
   vault_token_urls : string list;
       (** The token URLs of the vault's OAuth credentials. *)
+  vault_authorize_urls : string list;
+      (** The authorization URLs of the vault's connected OAuth credentials. *)
   version : string;
       (** A hash of the proposal's status, the vault's policy and the times of
           its services and credentials. *)

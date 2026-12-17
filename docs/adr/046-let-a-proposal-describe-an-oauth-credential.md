@@ -1,4 +1,4 @@
-# ADR 045: Let a proposal describe an OAuth credential, connected on approval
+# ADR 046: Let a proposal describe an OAuth credential, connected on approval
 
 - Status: Accepted
 - Date: 2026-12-17
@@ -9,7 +9,7 @@ A team's members connect the same OAuth clients with the same URLs ([ADR 029](02
 
 ## Decision
 
-A proposal's slot may give an OAuth client (`authorize_url`, `token_url`, `client_id`, `token_auth`, `scopes`), never a secret or a token; at most one per proposal, and not over an OAuth credential of the vault. The approval page shows both hosts as a service's host (ASCII, registrable domain in bold), and asks for a checked box when no OAuth credential of the vault uses the token URL, as ADR 030 does for an existing credential sent to a new host. The person enters the client secret and approves, after confirming it is them ([ADR 044](044-confirm-sensitive-actions-each-time.md)), and goes to the provider. No cookie is set: the state finds the flow, once; the callback keeps the code under a key that is only in its page, and that page's button, from the same user and UI session within 5 minutes, exchanges the code and approves in one transaction.
+A proposal's slot may give an OAuth client (`authorize_url`, `token_url`, `client_id`, `token_auth`, `scopes`), never a secret or a token; at most one per proposal, and not over an OAuth credential of the vault. The approval page shows both hosts as a service's host (ASCII, registrable domain in bold), and asks for a checked box when no OAuth credential of the vault uses the token URL, or (decided on 2026-12-17) was connected through the authorization URL, as ADR 030 does for an existing credential sent to a new host. The page also says when the slot replaces a static credential of the same key. The person enters the client secret and approves, after confirming it is them ([ADR 044](044-confirm-sensitive-actions-each-time.md)), and goes to the provider. No cookie is set: the state finds the flow, once; the callback keeps the code under a key that is only in its page, and that page's button, from the same user and UI session within 5 minutes, reads the proposal again, exchanges the code only if it has not changed, and approves in one transaction.
 
 ## Alternatives
 

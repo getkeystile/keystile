@@ -75,12 +75,20 @@ at its provider. It gives the client, never a secret or a token:
 Both URLs are HTTPS, with a host in ASCII. `token_auth` is `none` (the
 default), `basic` or `post`. A proposal has at most one OAuth slot. A
 `client_secret`, `refresh_token` or `access_token` in it is refused with 422.
+An OAuth slot may take the key of a static credential of the vault: approving
+replaces it, and the page says so.
+
+keystile keeps the credential only if the provider gives a refresh token.
+Put the provider's parameters for that in the authorization URL. For Google,
+add `access_type=offline&prompt=consent`: Google gives a refresh token only
+when the user consents again.
 
 The token URL gets the code, the client secret and, at every refresh, the
 refresh token. So the approval page treats both URLs as it treats a
 service's host, and asks for a checked box when no OAuth credential of the
-vault uses that token URL yet. For the reasons, see
-[ADR 045](https://github.com/getkeystile/keystile/blob/main/docs/adr/045-let-a-proposal-describe-an-oauth-credential.md).
+vault uses that token URL yet, or was connected through that authorization
+URL. For the reasons, see
+[ADR 046](https://github.com/getkeystile/keystile/blob/main/docs/adr/046-let-a-proposal-describe-an-oauth-credential.md).
 
 ## Limits
 
@@ -123,7 +131,7 @@ before it can be approved when the service:
   header name, the prefix or a template.
 
 An OAuth slot needs its box checked when no OAuth credential of the vault
-uses its token URL.
+uses its token URL, or was connected through its authorization URL.
 
 The form carries a hash of the proposal's status, the vault's policy, and
 the times of its services and credentials. On approval, one transaction:
@@ -149,12 +157,16 @@ Approving needs `--public-url`, as connecting does.
 3. The provider sends the browser back. keystile takes the approval, once,
    and keeps the code under a new key for 5 minutes. The page that it shows
    holds that key, and asks nothing again.
-4. Its button, from the same user and UI session, exchanges the code and
-   runs the transaction above, with the OAuth credential.
+4. Its button, from the same user and UI session, reads the proposal again.
+   If it changed, the code is not exchanged, so the person can try again at
+   the provider. Otherwise keystile exchanges the code and runs the
+   transaction above, with the OAuth credential.
 
 Nothing is saved when the person stops at the provider, the exchange fails,
 the button comes from another session or too late, or the vault changed
-meanwhile. The proposal stays pending.
+meanwhile. The proposal stays pending, and is approved again from its page.
+A provider that gives no refresh token needs another authorization URL:
+reject the proposal, and the agent proposes it again.
 
 ## Rejecting
 

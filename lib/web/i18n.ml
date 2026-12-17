@@ -464,6 +464,10 @@ type t = {
   take_proposals_hint : string;
   slot_oauth_lede : string;
   warn_new_token_url : string -> string;
+  warn_new_authorize_url : string -> string;
+  slot_oauth_replaces : string;
+  approval_no_refresh_token : string;
+  connect_or_approval_gone : string;
   confirm_token_url : string;
   connect_and_approve : string;
   approve_needs_public_url : string;
@@ -1056,6 +1060,25 @@ let en =
         "No OAuth credential of this vault uses the token URL %s yet. keystile \
          sends the code, the client secret and the refresh token there, now \
          and at every refresh.";
+    warn_new_authorize_url =
+      Printf.sprintf
+        "No OAuth credential of this vault was connected through the \
+         authorization URL at %s yet. You will log in there, and the account \
+         you log in with is the one the credential acts as.";
+    slot_oauth_replaces =
+      "A static credential with this key exists. The connected OAuth \
+       credential replaces it, and the services that use the key send the new \
+       token.";
+    approval_no_refresh_token =
+      "The provider gave no refresh token, so the credential could not be \
+       kept. Nothing was saved. Reject the proposal, and ask the agent to \
+       propose it again with an authorization URL that asks for offline access \
+       (for Google, access_type=offline and prompt=consent).";
+    connect_or_approval_gone =
+      "This connection or approval expired, or was already used. Nothing was \
+       saved this time. To approve a proposal, open it again from the vault's \
+       Proposals tab; to connect a credential, start again from the \
+       credentials page.";
     confirm_token_url = "I have checked the hosts of both URLs.";
     connect_and_approve = "Connect and approve";
     approve_needs_public_url =
@@ -1563,6 +1586,20 @@ let ja =
       Printf.sprintf
         "この vault の OAuth の credential は、まだ token URL %s を使っていません。keystile \
          はここへ認可 code、client secret、refresh token を送ります（今と、更新のたび）。";
+    warn_new_authorize_url =
+      Printf.sprintf
+        "この vault の OAuth の credential は、まだ %s の authorization URL \
+         でつないだことがありません。そこでログインし、ログインしたアカウントとして credential が動きます。";
+    slot_oauth_replaces =
+      "このキーの static の credential があります。つないだ OAuth の credential で置き換え、このキーを使う \
+       service は新しい token を送ります。";
+    approval_no_refresh_token =
+      "provider が refresh token を返さなかったので、credential \
+       を保てません。何も保存していません。申請を却下し、offline のアクセスを求める authorization URL（Google なら \
+       access_type=offline と prompt=consent）で出し直すよう agent に頼んでください。";
+    connect_or_approval_gone =
+      "このつなぎ方か承認は期限が切れたか、もう使われました。今回は何も保存していません。申請を承認するなら vault \
+       の申請タブから開き直し、credential をつなぐなら credential の頁から始め直してください。";
     confirm_token_url = "2 つの URL のホストを確かめました。";
     connect_and_approve = "つないで承認する";
     approve_needs_public_url =

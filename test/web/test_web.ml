@@ -9016,8 +9016,10 @@ let oauth_proposal_tests =
         Alcotest.(check string)
           "by the user" "owner@example.com" approve_event.actor.actor_label;
         Lwt.return_unit);
-    test "a token URL that the vault already uses needs no box" (fun env ->
+    test "URLs that the vault already uses need no box" (fun env ->
         let* token = proposal_setup env in
+        (* A pasted OAuth credential: its token URL is known, but no
+           authorization URL. *)
         let* r =
           call_json env `PUT "/api/v1/vaults/main/credentials/OTHER_TOKEN"
             ~body:
@@ -9037,13 +9039,136 @@ let oauth_proposal_tests =
         let* id = propose_oauth env token in
         let* session, csrf = log_in env in
         let* p = ui env ~session `GET ("/vaults/main/proposals/" ^ id) () in
-        Alcotest.(check bool) "no box" false (contains p.text "confirm-slot-");
+        Alcotest.(check bool)
+          "the token URL is known" false
+          (contains p.text "uses the token URL");
+        check_contains "the authorization URL is not" p.text
+          "was connected through the authorization URL at idp.example";
+        check_contains "so a box" p.text {|name="confirm-slot-DRIVE_TOKEN"|};
         let* a =
           approve_oauth env ~session ~csrf id
             ~form:(List.remove_assoc "confirm-slot-DRIVE_TOKEN" the_form)
         in
+        check_contains "checked on the server" a.to_provider.text
+          "Check the box";
+        let* a = approve_oauth env ~session ~csrf id ~form:the_form in
         Alcotest.(check int) "approved" 303 (Option.get a.finish).status;
-        Lwt.return_unit);
+        (* Both URLs are now the vault's. *)
+        let propose_one slot =
+          let+ r =
+            propose env token (`Assoc [ ("credentials", `List [ slot ]) ])
+          in
+          proposal_id r
+        in
+        let* id = propose_one (oauth_slot env ~key:"SHEETS_TOKEN") in
+        let* p = ui env ~session `GET ("/vaults/main/proposals/" ^ id) () in
+        Alcotest.(check bool) "no box" false (contains p.text "confirm-slot-");
+        let* a =
+          approve_oauth env ~session ~csrf id
+            ~form:[ ("secret-SHEETS_TOKEN", "s") ]
+        in
+        Alcotest.(check int) "approved" 303 (Option.get a.finish).status;
+        (* Another authorization URL, with the same token URL. *)
+        let* id =
+          propose_one
+            (oauth_slot env ~key:"MAIL_TOKEN"
+               ~authorize_url:"https://login.other.example/authorize")
+        in
+        let* p = ui env ~session `GET ("/vaults/main/proposals/" ^ id) () in
+        check_contains "a new authorization URL" p.text
+          "authorization URL at login.other.example";
+        Alcotest.(check bool)
+          "the token URL is known" false
+          (contains p.text "uses the token URL");
+        let* a =
+          approve_oauth env ~session ~csrf id
+            ~form:[ ("secret-MAIL_TOKEN", "s") ]
+        in
+        check_contains "a box is needed" a.to_provider.text "Check the box";
+        let+ a =
+          approve_oauth env ~session ~csrf id
+            ~form:
+              [ ("secret-MAIL_TOKEN", "s"); ("confirm-slot-MAIL_TOKEN", "on") ]
+        in
+        Alcotest.(check int) "approved" 303 (Option.get a.finish).status);
+    test "an OAuth slot over a static credential says that it replaces it"
+      (fun env ->
+        let* token = proposal_setup env in
+        let* r =
+          call_json env `PUT "/api/v1/vaults/main/credentials/DRIVE_TOKEN"
+            ~body:(`Assoc [ ("value", `String "a static token") ])
+            ()
+        in
+        let _ = expect "static" 204 r in
+        let* id = propose_oauth env token in
+        let* session, csrf = log_in env in
+        let* p = ui env ~session `GET ("/vaults/main/proposals/" ^ id) () in
+        check_contains "replaced" p.text
+          "A static credential with this key exists";
+        let* p =
+          ui env ~session ~lang:"ja" `GET ("/vaults/main/proposals/" ^ id) ()
+        in
+        check_contains "in Japanese" p.text "このキーの static の credential があります";
+        (* The drive service now sends an existing key to a new host. *)
+        let* a =
+          approve_oauth env ~session ~csrf id
+            ~form:(("confirm-0", "on") :: the_form)
+        in
+        Alcotest.(check int) "approved" 303 (Option.get a.finish).status;
+        let+ r = call_json env `GET "/api/v1/vaults/main/credentials" () in
+        let drive =
+          List.find
+            (fun j -> to_string (member "key" j) = "DRIVE_TOKEN")
+            (items (expect "credentials" 200 r))
+        in
+        Alcotest.(check string)
+          "now OAuth" "oauth"
+          (to_string (member "type" drive)));
+    test "no refresh token, or a callback too late, says what to do" (fun env ->
+        let* token = proposal_setup env in
+        let* id = propose_oauth env token in
+        let* session, csrf = log_in env in
+        env.endpoint.answer <-
+          Raw (200, {|{"access_token":"a","token_type":"bearer"}|});
+        let* a = approve_oauth env ~session ~csrf id ~form:the_form in
+        check_contains "no refresh token" (Option.get a.finish).text
+          "Reject the proposal";
+        let* () = nothing_saved "no refresh token" env id in
+        env.endpoint.answer <- Tokens;
+        let* a =
+          approve_oauth env ~session ~csrf id ~form:the_form ~finish:false
+        in
+        let u = Option.get a.location in
+        let state = Option.get (Uri.get_query_param u "state") in
+        let* p =
+          ui env `GET
+            ("/oauth/callback?"
+            ^ Uri.encoded_of_query
+                [ ("code", [ "code-1" ]); ("state", [ state ]) ])
+            ()
+        in
+        Alcotest.(check int) "again" 403 p.status;
+        check_contains "where to start again" p.text
+          "open it again from the vault's Proposals tab";
+        let* a =
+          approve_oauth env ~session ~csrf id ~form:the_form ~finish:false
+        in
+        let state =
+          Option.get (Uri.get_query_param (Option.get a.location) "state")
+        in
+        let* p =
+          ui
+            ~api_of:(later_by (Api.connect_lifetime + 1))
+            env `GET
+            ("/oauth/callback?"
+            ^ Uri.encoded_of_query
+                [ ("code", [ "code-1" ]); ("state", [ state ]) ])
+            ()
+        in
+        Alcotest.(check int) "too late" 403 p.status;
+        check_contains "too late, where to start again" p.text
+          "open it again from the vault's Proposals tab";
+        nothing_saved "too late" env id);
     test "approving asks who you are once, before the provider" (fun env ->
         let* token = proposal_setup env in
         let* id = propose_oauth env token in
@@ -9210,6 +9335,7 @@ let oauth_proposal_tests =
         let* a =
           approve_oauth env ~session ~csrf id ~form:the_form ~finish:false
         in
+        let requests = List.length env.endpoint.requests in
         let* r =
           call_json env `PUT "/api/v1/vaults/main/credentials/GITHUB_TOKEN"
             ~body:(`Assoc [ ("value", `String "changed") ])
@@ -9227,6 +9353,9 @@ let oauth_proposal_tests =
             ()
         in
         check_contains "changed" p.text "changed while you were at the provider";
+        Alcotest.(check int)
+          "the code is not exchanged" requests
+          (List.length env.endpoint.requests);
         nothing_saved "changed" env id);
     test "without --public-url an OAuth slot cannot be approved" (fun env ->
         let* token = proposal_setup env in

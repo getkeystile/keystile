@@ -3011,6 +3011,11 @@ let get_oauth_callback (t : t) req =
             | Error e ->
                 let status, message =
                   match e with
+                  (* No cookie, and no approval waits for the state: the
+                     browser may come back from an approval too late, or
+                     again. *)
+                  | `No_flow when flow = None ->
+                      (`Forbidden, m.connect_or_approval_gone)
                   | `No_flow -> (`Forbidden, m.connect_no_flow)
                   | `State -> (`Forbidden, m.connect_state)
                   | `Provider code -> (`Bad_Request, m.connect_refused code)
@@ -3042,7 +3047,11 @@ let get_oauth_callback (t : t) req =
                          [
                            a
                              [ class_ "btn"; href "%s" back ]
-                             [ txt "%s" m.back_to_credentials ];
+                             [
+                               txt "%s"
+                                 (if vault = None then m.continue
+                                  else m.back_to_credentials);
+                             ];
                          ];
                      ])
           in
@@ -3912,6 +3921,14 @@ let oauth_slot (p : Store.proposal) =
 let new_token_url (view : Store.proposal_view) (o : Store.slot_oauth) =
   not (List.mem o.token_url view.vault_token_urls)
 
+(* Whether no OAuth credential of the vault was connected through the slot's
+   authorization URL: the person would log in at a host the vault does not
+   know. *)
+let new_authorize_url (view : Store.proposal_view) (o : Store.slot_oauth) =
+  not (List.mem o.authorize_url view.vault_authorize_urls)
+
+(* Whether approving needs the slot's box checked. *)
+let slot_needs_box view o = new_token_url view o || new_authorize_url view o
 let url_host u = Option.value (Uri.host (Uri.of_string u)) ~default:u
 
 let proposal_page (t : t) req ?error ?notice (v : Store.vault)
@@ -3992,7 +4009,7 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
              ]);
       ]
   in
-  let oauth_slot_body i (sl : Store.slot) (o : Store.slot_oauth) =
+  let oauth_slot_body i ~exists (sl : Store.slot) (o : Store.slot_oauth) =
     let url u =
       div []
         [
@@ -4004,7 +4021,19 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
     let fact label_text node =
       [ dt [] [ txt "%s" label_text ]; dd [] [ node ] ]
     in
-    let warn = new_token_url view o in
+    let warnings =
+      List.filter_map Fun.id
+        [
+          (if exists then Some m.slot_oauth_replaces else None);
+          (if new_authorize_url view o then
+             Some (m.warn_new_authorize_url (url_host o.authorize_url))
+           else None);
+          (if new_token_url view o then
+             Some (m.warn_new_token_url (url_host o.token_url))
+           else None);
+        ]
+    in
+    let warn = slot_needs_box view o in
     div
       [ class_ "oauth-slot" ]
       [
@@ -4033,13 +4062,11 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
                      (copy_field m ~id:(i ^ "-redirect") (Uri.to_string u))
                | None -> []);
              ]);
-        (if warn then
+        (if warnings = [] then null []
+         else
            ul
              [ class_ "warnings" ]
-             [
-               li [] [ txt "%s" (m.warn_new_token_url (url_host o.token_url)) ];
-             ]
-         else null []);
+             (List.map (fun w -> li [] [ txt "%s" w ]) warnings));
         (if approvable && warn then
            label
              [ class_ "ack" ]
@@ -4091,7 +4118,7 @@ let proposal_page (t : t) req ?error ?notice (v : Store.vault)
                     (password_input ~id:i ("value-" ^ sl.key)
                     +@ string_attr "form" "approve")
                 else null []
-            | Some o -> oauth_slot_body i sl o);
+            | Some o -> oauth_slot_body i ~exists sl o);
           ];
       ]
   in
@@ -4207,7 +4234,7 @@ let get_proposal (t : t) req =
 (* Approving a proposal with an OAuth slot, once the user confirmed it was
    them: what the store would refuse is said now, before the provider, and the
    browser goes there. No cookie is set: the provider's state finds the
-   approval. See [Api.approval_connect_start] and ADR 045. *)
+   approval. See [Api.approval_connect_start] and ADR 046. *)
 let approve_with_connect (t : t) req v (view : Store.proposal_view) ~version
     ~values (sl : Store.slot) (o : Store.slot_oauth) ~client_secret =
   let m = msgs req in
@@ -4265,7 +4292,7 @@ let post_approve_proposal (t : t) req =
       let unconfirmed_url =
         match oauth_slot view.proposal with
         | Some (sl, o) ->
-            new_token_url view o
+            slot_needs_box view o
             && field_value fields ("confirm-slot-" ^ sl.key) <> Some "on"
         | None -> false
       in
@@ -6070,6 +6097,8 @@ let post_proposal_connected (t : t) =
       | Ok (Stale view) ->
           proposal_page t req ~error:m.proposal_changed_at_provider v view
       | Error `No_flow -> proposal_page t req ~error:m.approval_no_flow v view
+      | Error `No_refresh_token ->
+          proposal_page t req ~error:m.approval_no_refresh_token v view
       | Error e ->
           let _, message = connect_error_message m e in
           Dream.warning (fun log ->

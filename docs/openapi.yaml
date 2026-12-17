@@ -1584,8 +1584,10 @@ components:
         (422): the person enters the client secret, and the provider gives
         the tokens. A proposal has at most one OAuth slot, and its key is not
         that of an OAuth credential of the vault. The approval page shows both
-        hosts, and asks for a checked box when no OAuth credential of the
-        vault uses the token URL yet.
+        hosts, and says when the slot replaces a static credential of the
+        same key. It asks for a checked box when no OAuth credential of the
+        vault uses the token URL yet, or was connected through the
+        authorization URL.
       type: object
       additionalProperties: false
       required: [authorize_url, token_url, client_id]
