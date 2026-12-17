@@ -69,7 +69,7 @@ own agent on its own vault (see [Run tokens](#run-tokens)).
 | Agent | `Proxy-Authorization` with a session token | Proxy, and `GET /api/v1/session` |
 
 The UI session's cookie is `HttpOnly` and `SameSite=Strict`, and `Secure`
-when keystile is served over HTTPS. A UI session ends after 12 hours without
+with `--secure-cookies`, for a TLS reverse proxy. A UI session ends after 12 hours without
 use, and after 30 days in any case.
 
 ### CSRF
