@@ -83,7 +83,7 @@ flowchart TB
 curl -fsSL https://github.com/getkeystile/keystile/releases/latest/download/install.sh | sh
 ```
 
-Homebrew, mise, single binaries, the container image and Nix are in
+Homebrew, mise, aqua, single binaries, the container image and Nix are in
 [Install keystile](https://getkeystile.github.io/keystile/start/install/).
 
 ## Documentation

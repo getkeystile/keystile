@@ -52,6 +52,23 @@ mise use -g github:getkeystile/keystile
 mise downloads the same archive from the GitHub releases. To choose a
 version, add `@<version>`, such as `github:getkeystile/keystile@0.2.0`.
 
+## aqua
+
+```sh
+aqua g -i getkeystile/keystile
+aqua i
+```
+
+`aqua g -i` adds keystile to your `aqua.yaml` with the latest version, such
+as `getkeystile/keystile@v0.2.0`, and `aqua i` installs it. aqua downloads
+the same archive from the GitHub releases, and checks it against
+`checksums.txt` and its attestation.
+
+keystile is in the aqua registry from
+[v4.606.0](https://github.com/aquaproj/aqua-registry/releases/tag/v4.606.0).
+If the `ref` of the standard registry in your `aqua.yaml` is older, update
+it with `aqua update -r`.
+
 ## Single binary
 
 1. Download `keystile_<version>_<os>_<arch>.tar.gz` from the
