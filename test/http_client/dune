@@ -6,6 +6,8 @@
   fake_token_endpoint
   tls_peers
   x509
+  tls
+  tls-lwt
   uri
   alcotest
   alcotest-lwt

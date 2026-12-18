@@ -3,6 +3,7 @@
 open Lwt.Syntax
 module Http_client = Keystile_http_client.Http_client
 module Fake = Fake_token_endpoint
+module Client_tls = Keystile_http_client.Client_tls
 
 let contains ~sub s =
   let n = String.length s and m = String.length sub in
@@ -84,7 +85,42 @@ let closed_tests =
             Lwt.return_unit));
   ]
 
+(* Which of the two the test above takes depends on which comes first, the
+   server's alert or its close. These take the alert without a connection. *)
+let alert_tests =
+  let message a =
+    match Client_tls.failure (Tls_lwt.Tls_alert a) with
+    | Some m -> m
+    | None -> Alcotest.fail "no message"
+  in
+  [
+    Alcotest_lwt.test_case_sync
+      "a handshake_failure alert names the cipher suites" `Quick (fun () ->
+        let m = message Tls.Packet.HANDSHAKE_FAILURE in
+        List.iter
+          (fun sub ->
+            if not (contains ~sub m) then
+              Alcotest.failf "%S does not say %S" m sub)
+          [
+            Tls.Packet.alert_type_to_string Tls.Packet.HANDSHAKE_FAILURE;
+            "no cipher suite in common";
+            "TLS 1.3";
+            "ECDHE";
+          ]);
+    Alcotest_lwt.test_case_sync "another alert does not" `Quick (fun () ->
+        let m = message Tls.Packet.BAD_CERTIFICATE in
+        if
+          not
+            (contains
+               ~sub:(Tls.Packet.alert_type_to_string Tls.Packet.BAD_CERTIFICATE)
+               m)
+        then Alcotest.failf "%S does not name the alert" m;
+        if contains ~sub:"cipher suite" m then
+          Alcotest.failf "%S speaks of cipher suites" m);
+  ]
+
 let () =
   Keystile_crypto.Crypto.init_rng ();
   Lwt_main.run
-    (Alcotest_lwt.run "http client" [ ("TLS", tls_tests @ closed_tests) ])
+    (Alcotest_lwt.run "http client"
+       [ ("TLS", tls_tests @ closed_tests); ("alerts", alert_tests) ])
