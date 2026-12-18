@@ -15,6 +15,7 @@
   <a href="https://coveralls.io/github/getkeystile/keystile?branch=main"><img src="https://coveralls.io/repos/github/getkeystile/keystile/badge.svg?branch=main" alt="Coverage"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/getkeystile/keystile"><img src="https://api.scorecard.dev/projects/github.com/getkeystile/keystile/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://www.bestpractices.dev/projects/18294"><img src="https://www.bestpractices.dev/projects/18294/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://www.bestpractices.dev/projects/18294/baseline-1"><img src="https://www.bestpractices.dev/projects/18294/baseline" alt="OpenSSF Baseline"></a>
 </p>
 
 keystile keeps API keys out of your AI agents. An agent that holds a key can
