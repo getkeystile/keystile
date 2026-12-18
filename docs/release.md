@@ -107,6 +107,8 @@ VERSION=0.2.0
 
 `.github/workflows/release.yml` checks that the tag is the version. Then it
 does the following. `0.2.0` stands for the version.
+Harden-Runner records where each job connects
+([ADR 049](adr/049-monitor-the-runners-network-with-harden-runner.md)).
 
 - It builds the static binaries (`nix build .#archive`) on macOS arm64 and
   Linux amd64 and arm64. It tries each without Nix (`--version`, `init`,
