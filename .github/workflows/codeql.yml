@@ -41,10 +41,18 @@ jobs:
           - language: actions
             build-mode: none
     steps:
+      # Go's module proxy, checksum database and the storage it sends
+      # downloads to, for go only (ADR 049).
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            release-assets.githubusercontent.com:443
+            uploads.github.com:443
+            ${{ matrix.language == 'go' && 'proxy.golang.org:443 storage.googleapis.com:443 sum.golang.org:443' || '' }}
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

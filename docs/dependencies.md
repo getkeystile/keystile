@@ -2,7 +2,7 @@
 
 | What | Pinned by | Updated by |
 |---|---|---|
-| GitHub Actions | commit SHA in `.github/workflows/` | Dependabot, weekly, releases at least 7 days old |
+| GitHub Actions | commit SHA in `.github/workflows/` and `terraform-provider-keystile/.github/workflows/` | Dependabot, weekly, releases at least 7 days old |
 | Go modules of the Terraform provider | `terraform-provider-keystile/go.sum` | Dependabot, weekly, releases at least 7 days old |
 | Go that builds the provider's release | `terraform-provider-keystile/.go-version` | by hand, before each release: Dependabot does not raise it |
 | npm packages of the website | `site/package-lock.json`, with exact versions in `site/package.json` | Dependabot, weekly, releases at least 7 days old; by hand, [below](#the-websites-npm-packages) |
