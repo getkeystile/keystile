@@ -308,25 +308,31 @@ requests for new tools from outside, so propose keystile in a
 of thumb, mise adds tools with 5,000 or more stars on GitHub. Until then,
 `mise use github:getkeystile/keystile` installs keystile from the releases.
 
-The aqua entry, for reference:
+The aqua entry as of
+[c73cf46](https://github.com/aquaproj/aqua-registry/commit/c73cf46), copied
+from
+[`pkgs/getkeystile/keystile/registry.yaml`](https://github.com/aquaproj/aqua-registry/blob/main/pkgs/getkeystile/keystile/registry.yaml):
 
 ```yaml
 packages:
   - type: github_release
     repo_owner: getkeystile
     repo_name: keystile
-    description: A credential-brokering proxy for AI agents
-    asset: keystile_{{trimV .Version}}_{{.OS}}_{{.Arch}}.tar.gz
-    format: tar.gz
-    supported_envs:
-      - darwin/arm64
-      - linux
-    checksum:
-      type: github_release
-      asset: checksums.txt
-      algorithm: sha256
-    github_artifact_attestations:
-      signer_workflow: getkeystile/keystile/.github/workflows/release.yml
+    description: Credential-brokering proxy for AI agents, written in OCaml
+    version_constraint: "false"
+    version_overrides:
+      - version_constraint: "true"
+        asset: keystile_{{trimV .Version}}_{{.OS}}_{{.Arch}}.{{.Format}}
+        format: tar.gz
+        checksum:
+          type: github_release
+          asset: checksums.txt
+          algorithm: sha256
+        github_artifact_attestations:
+          signer_workflow: getkeystile/keystile/.github/workflows/release.yml
+        supported_envs:
+          - linux
+          - darwin/arm64
 ```
 
 The mise entry to propose, `registry/keystile.toml`:
