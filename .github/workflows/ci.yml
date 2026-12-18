@@ -164,7 +164,8 @@ jobs:
     timeout-minutes: 5
     steps:
       # Needs no network: GitHub's own endpoints are allowed by the agent
-      # (ADR 049).
+      # (ADR 049). The step warns that no endpoints are listed; the agent
+      # still blocks the rest.
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
