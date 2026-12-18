@@ -41,10 +41,19 @@ jobs:
       contents: read
       packages: write
     steps:
+      # Block on pull requests only: runs on main push to Cachix, and runs on
+      # tags push the release, with destinations not yet seen (ADR 049).
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: ${{ github.event_name == 'pull_request' && 'block' || 'audit' }}
+          allowed-endpoints: >
+            cache.nixos.org:443
+            cachix.org:443
+            getkeystile.cachix.org:443
+            github.com:443
+            release-assets.githubusercontent.com:443
+            releases.nixos.org:443
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,10 +186,20 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Block on pull requests only: runs on main push to Cachix, and runs on
+      # tags push the release, with destinations not yet seen; macOS has no
+      # block (ADR 049).
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: ${{ github.event_name == 'pull_request' && runner.os == 'Linux' && 'block' || 'audit' }}
+          allowed-endpoints: >
+            cache.nixos.org:443
+            cachix.org:443
+            getkeystile.cachix.org:443
+            github.com:443
+            release-assets.githubusercontent.com:443
+            releases.nixos.org:443
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

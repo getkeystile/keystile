@@ -27,7 +27,9 @@ jobs:
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,7 +143,11 @@ jobs:
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            coveralls.io:443
+            github.com:443
+            release-assets.githubusercontent.com:443
 
       - name: Close the Coveralls build
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
@@ -157,10 +163,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Needs no network: GitHub's own endpoints are allowed by the agent
+      # (ADR 049). The step warns that no endpoints are listed; the agent
+      # still blocks the rest.
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
 
       # Only success and skipped pass: a job that never got a runner is
       # "abandoned", not "failure".

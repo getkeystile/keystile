@@ -70,6 +70,11 @@ VERSION=0.2.0
    brew audit --strict --online getkeystile/tap/keystile
    ```
 
+8. Read the Harden-Runner insights of the release's jobs, and those of the
+   provider's release, linked from each job's summary, and decide whether
+   they move to `block`
+   ([ADR 049](adr/049-monitor-the-runners-network-with-harden-runner.md)).
+
 ## Each release of the Terraform provider
 
 The registries take the provider from its own repository,

@@ -13,6 +13,9 @@ The first step of every job that has a runner is [StepSecurity's Harden-Runner](
 
 What StepSecurity gets, in the United States ([its documentation](https://docs.stepsecurity.io/github-actions/harden-runner)): the domains, addresses and ports contacted, the program behind each, and the repository, workflow, job, commit and runner; process arguments and the names of written files are listed too, for the paid tier. It says that it does not collect file contents, secret values or the values of environment variables. This repository and its logs are public, and so is the page of each run, which the job's summary links to: anyone can read it without signing in. How long it is kept is not documented.
 
+Since 2026-12-18, the Linux jobs of `ci.yml` (with the workflows it calls), CodeQL and Scorecard use `block`, each with only the destinations its runs reached, and Go's module proxy where Go modules are downloaded; GitHub's own endpoints are allowed by the agent. The site's build turns off Astro's telemetry instead of allowing it. Release's Linux `image` and `binary` jobs block on pull requests only: no run has yet pushed to Cachix (main) or to ghcr.io (tags).
+These stay in `audit`: those jobs on main and on tags, Release's `manifest` and `release`, Homebrew, the macOS binary, and the provider's release. Each moves to `block` once the insights of its runs of every kind, read after a release ([release](../release.md)), show all its destinations.
+
 ## Alternatives
 
 - `block` from the start: the release jobs run in full only on a tag, so a guessed list would break a release.
