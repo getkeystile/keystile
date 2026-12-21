@@ -5,6 +5,15 @@ import starlightLlmsTxt from 'starlight-llms-txt';
 
 const repo = 'https://github.com/getkeystile/keystile';
 const raw = 'https://raw.githubusercontent.com/getkeystile/keystile/main';
+const registry = 'https://registry.terraform.io/providers/getkeystile/keystile/latest';
+
+// A sidebar link to another site. It opens in the same tab, as Starlight's own
+// links do; custom.css draws the icon, and the name says it to screen readers.
+const external = (label, link) => ({
+  label,
+  link,
+  attrs: { 'aria-label': `${label} (external site)` },
+});
 
 export default defineConfig({
   site: 'https://getkeystile.github.io',
@@ -47,7 +56,7 @@ export default defineConfig({
           optionalLinks: [
             { label: 'Web API', url: `${raw}/docs/openapi.yaml`, description: 'OpenAPI 3.1, written by hand' },
             { label: 'Decisions', url: `${raw}/docs/adr/README.md`, description: 'the architecture decision records, with why keystile is built this way' },
-            { label: 'Terraform provider', url: `${raw}/terraform-provider-keystile/README.md`, description: 'managing vaults, credentials, services and agents with Terraform or OpenTofu' },
+            { label: 'Terraform provider', url: `${raw}/terraform-provider-keystile/docs/index.md`, description: "the provider's page on the registries, with an example and its settings, for managing vaults, credentials, services and agents with Terraform or OpenTofu" },
             { label: 'Architecture for contributors', url: `${raw}/docs/architecture.md`, description: 'the Web API, storage, the provider, the libraries and the development environment' },
             { label: 'Formal specification', url: `${raw}/spec/README.md`, description: "the TLA+ specification of the proxy's rules" },
             { label: 'Contributing', url: `${raw}/CONTRIBUTING.md`, description: 'for changes to keystile' },
@@ -115,13 +124,10 @@ export default defineConfig({
           label: 'Reference',
           items: [
             'reference/cli',
-            { label: 'Web API', link: `${repo}/blob/main/docs/openapi.yaml` },
-            {
-              label: 'Terraform provider',
-              link: `${repo}/blob/main/terraform-provider-keystile/README.md`,
-            },
-            { label: 'Decisions', link: `${repo}/blob/main/docs/adr/README.md` },
-            { label: 'Architecture for contributors', link: `${repo}/blob/main/docs/architecture.md` },
+            external('Web API', `${repo}/blob/main/docs/openapi.yaml`),
+            external('Terraform provider', `${registry}/docs`),
+            external('Decisions', `${repo}/blob/main/docs/adr/README.md`),
+            external('Architecture for contributors', `${repo}/blob/main/docs/architecture.md`),
           ],
         },
       ],
