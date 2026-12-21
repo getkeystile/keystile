@@ -15,7 +15,8 @@ const alt =
 </figure>
 
 <style>
-  .how { margin: 0; }
+  /* On a phone the diagram keeps a readable size and scrolls sideways. */
+  .how { margin: 0; overflow-x: auto; }
   /* No display on the links: it would win over sl-hidden. */
-  .how img { width: 100%; max-width: 940px; height: auto; }
+  .how img { width: 100%; min-width: 640px; max-width: 940px; height: auto; }
 </style>

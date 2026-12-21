@@ -31,6 +31,7 @@
     <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M0 0L10 5L0 10z" class="acc"/></marker>
     <marker id="as" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" class="head"/></marker>
   </defs>
+  <rect width="100%" height="100%" rx="6" fill="#0d1117"/>
   <path class="life" d="M70 66V690"/>
   <path class="life" d="M360 66V690"/>
   <path class="life" d="M660 66V690"/>
