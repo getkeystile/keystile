@@ -34,17 +34,10 @@ agent through keystile: [Getting started](https://getkeystile.github.io/keystile
 
 ## How it works
 
-```mermaid
-flowchart TB
-  agent["Agent<br/>session token only"]
-  ks["keystile<br/>TLS with its own CA"]
-  api["api.github.com"]
-  refused["403, logged"]
-  agent -- "HTTPS_PROXY" --> ks
-  ks -- "adds credential" --> api
-  ks -. "no service,<br/>deny vault" .-> refused
-  refused ~~~ api
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.svg">
+  <img src="docs/images/how-it-works-light.svg" alt="The agent sends HTTPS through keystile's proxy with only a session token. keystile checks the session, matches a service of the vault, adds the decrypted credential and forwards the request to api.github.com. A host that no service names in a deny vault gets 403 and is logged. People add credentials and approve proposals in the Web UI.">
+</picture>
 
 - Credential values never reach the agent, the request log, the logs or
   Web API responses. They are encrypted at rest under a master password.

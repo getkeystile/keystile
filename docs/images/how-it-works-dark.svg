@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 350" role="img" aria-labelledby="t">
+  <title id="t">The agent sends HTTPS through keystile's proxy with a session token. keystile checks the session, matches a service of the vault, adds the credential and forwards the request to api.github.com. A host that no service names, in a deny vault, gets 403 and is logged. People add credentials and approve proposals in the Web UI.</title>
+  <style>
+    :root { --ink: #1f2328; --muted: #59636e; --line: #818b98; --box: #ffffff; --edge: #d1d9e0; --zone: #f6f8fa; --accent: #5a43db; --accent-soft: #eeeaff; }
+    
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--ink); font-size: 14px; }
+    .name { font-weight: 600; font-size: 16px; }
+    .note { fill: var(--muted); font-size: 14px; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; }
+    .zone { fill: var(--zone); stroke: var(--edge); }
+    .box { fill: var(--box); stroke: var(--edge); }
+    .key { fill: var(--accent-soft); stroke: var(--accent); }
+    .edge { fill: none; stroke: var(--line); stroke-width: 1.75; }
+    .cred { fill: none; stroke: var(--accent); stroke-width: 2.25; }
+    .acc { fill: var(--accent); }
+    .strong { fill: var(--box); stroke: var(--ink); stroke-width: 1.5; }
+    .chip { fill: var(--zone); stroke: none; }
+    .head { fill: var(--line); }
+   :root { --ink: #e6edf3; --muted: #9198a1; --line: #7d8590; --box: #1c2129; --edge: #3d444d; --zone: #151b23; --accent: #a594ff; --accent-soft: #241e4a; } 
+</style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="head"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="acc"/></marker>
+  </defs>
+  <rect width="100%" height="100%" rx="6" fill="#0d1117"/>
+
+  <!-- agent and person -->
+  <rect class="chip" x="10" y="54" width="150" height="100" rx="4"/>
+  <text class="name" x="26" y="84">Agent</text>
+  <text class="note" x="26" y="110">holds a short-lived</text>
+  <text class="note" x="26" y="130">session token only</text>
+
+  <rect class="chip" x="10" y="194" width="150" height="92" rx="4"/>
+  <text class="name" x="26" y="220">Person</text>
+  <text class="note" x="26" y="246">browser, CLI</text>
+  <text class="note" x="26" y="266">or Terraform</text>
+
+  <g transform="translate(60 0)">
+  <!-- keystile server -->
+  <rect class="zone" x="220" y="10" width="420" height="296" rx="4"/>
+  <text class="name" x="236" y="36">keystile server</text>
+
+  <rect class="strong" x="244" y="54" width="372" height="100" rx="4"/>
+  <text class="name" x="260" y="80">Proxy</text>
+  <text class="note" x="260" y="108">1  check the session</text>
+  <text class="note" x="436" y="108">2  match a service</text>
+  <text class="note" x="260" y="134">3  add its credential</text>
+  <text class="note" x="436" y="134">4  log the request</text>
+
+  <rect class="box" x="244" y="194" width="180" height="92" rx="4"/>
+  <text class="name" x="260" y="220">Web UI, Web API</text>
+  <text class="note" x="260" y="246">add credentials;</text>
+  <text class="note" x="260" y="266">approve proposals (UI)</text>
+
+  <rect class="key" x="448" y="194" width="168" height="92" rx="4"/>
+  <text class="name" x="464" y="220">Vault</text>
+  <text class="note" x="464" y="246">services and</text>
+  <text class="note" x="464" y="266">credentials, encrypted</text>
+  <path class="cred" d="M424 240H446" marker-end="url(#b)"/>
+  <path class="cred" d="M500 194V158" marker-end="url(#b)"/>
+  <text class="note" x="510" y="180">decrypted</text>
+
+  <!-- upstream -->
+  <rect class="chip" x="700" y="54" width="170" height="100" rx="4"/>
+  <text class="code" x="716" y="96" style="font-size:15px;font-weight:600">api.github.com</text>
+  <text class="note" x="716" y="120">the upstream API</text>
+  <path class="cred" d="M616 104H698" marker-end="url(#b)"/>
+
+  <!-- refused -->
+  <path class="edge" d="M616 134H660V240H698" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <rect class="chip" x="700" y="194" width="170" height="92" rx="4"/>
+  <text class="name" x="716" y="220">403, logged</text>
+  <text class="note" x="716" y="246">no service names</text>
+  <text class="note" x="716" y="266">the host, deny vault</text>
+  </g>
+
+  <path class="edge" d="M160 104H302" marker-end="url(#a)"/>
+  <text class="code" x="168" y="94">HTTPS_PROXY</text>
+  <text class="note" x="168" y="124">session token</text>
+  <path class="cred" d="M160 240H302" marker-end="url(#b)"/>
+  <!-- legend -->
+  <path class="cred" d="M280 334H310"/>
+  <text class="note" x="318" y="339">a credential value, which never reaches the agent</text>
+</svg>
