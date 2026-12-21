@@ -5,6 +5,15 @@ import starlightLlmsTxt from 'starlight-llms-txt';
 
 const repo = 'https://github.com/getkeystile/keystile';
 const raw = 'https://raw.githubusercontent.com/getkeystile/keystile/main';
+const registry = 'https://registry.terraform.io/providers/getkeystile/keystile/latest';
+
+// A sidebar link to another site. It opens in the same tab, as Starlight's own
+// links do; custom.css draws the icon, and the name says it to screen readers.
+const external = (label, link) => ({
+  label,
+  link,
+  attrs: { 'aria-label': `${label} (external site)` },
+});
 
 export default defineConfig({
   site: 'https://getkeystile.github.io',
@@ -115,13 +124,10 @@ export default defineConfig({
           label: 'Reference',
           items: [
             'reference/cli',
-            { label: 'Web API', link: `${repo}/blob/main/docs/openapi.yaml` },
-            {
-              label: 'Terraform provider',
-              link: `${repo}/blob/main/terraform-provider-keystile/README.md`,
-            },
-            { label: 'Decisions', link: `${repo}/blob/main/docs/adr/README.md` },
-            { label: 'Architecture for contributors', link: `${repo}/blob/main/docs/architecture.md` },
+            external('Web API', `${repo}/blob/main/docs/openapi.yaml`),
+            external('Terraform provider', `${registry}/docs`),
+            external('Decisions', `${repo}/blob/main/docs/adr/README.md`),
+            external('Architecture for contributors', `${repo}/blob/main/docs/architecture.md`),
           ],
         },
       ],
