@@ -25,7 +25,7 @@ The documents are pages of the website, https://getkeystile.github.io/keystile/,
 ## Optional
 
 - [Decisions](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/adr/README.md): the architecture decision records, with why keystile is built this way
-- [Terraform provider](https://raw.githubusercontent.com/getkeystile/keystile/main/terraform-provider-keystile/README.md): managing vaults, credentials, services and agents with Terraform or OpenTofu
+- [Terraform provider](https://raw.githubusercontent.com/getkeystile/keystile/main/terraform-provider-keystile/docs/index.md): the provider's page on the registries, with an example and its settings, for managing vaults, credentials, services and agents with Terraform or OpenTofu
 - [Architecture for contributors](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/architecture.md): the Web API's rules, storage, the provider, the libraries and the development environment
 - [Formal specification](https://raw.githubusercontent.com/getkeystile/keystile/main/spec/README.md): the TLA+ specification of the proxy's rules
 - [Releasing](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/release.md) and [dependencies](https://raw.githubusercontent.com/getkeystile/keystile/main/docs/dependencies.md): for maintainers

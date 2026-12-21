@@ -56,7 +56,7 @@ export default defineConfig({
           optionalLinks: [
             { label: 'Web API', url: `${raw}/docs/openapi.yaml`, description: 'OpenAPI 3.1, written by hand' },
             { label: 'Decisions', url: `${raw}/docs/adr/README.md`, description: 'the architecture decision records, with why keystile is built this way' },
-            { label: 'Terraform provider', url: `${raw}/terraform-provider-keystile/README.md`, description: 'managing vaults, credentials, services and agents with Terraform or OpenTofu' },
+            { label: 'Terraform provider', url: `${raw}/terraform-provider-keystile/docs/index.md`, description: "the provider's page on the registries, with an example and its settings, for managing vaults, credentials, services and agents with Terraform or OpenTofu" },
             { label: 'Architecture for contributors', url: `${raw}/docs/architecture.md`, description: 'the Web API, storage, the provider, the libraries and the development environment' },
             { label: 'Formal specification', url: `${raw}/spec/README.md`, description: "the TLA+ specification of the proxy's rules" },
             { label: 'Contributing', url: `${raw}/CONTRIBUTING.md`, description: 'for changes to keystile' },
