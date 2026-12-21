@@ -2,9 +2,13 @@
 title: Proxy flow
 ---
 
-An agent's request goes through four steps in keystile: the proxy checks
-the session, matches a service, adds the credential, and connects to the
-upstream. This page follows one HTTPS request, then a plain HTTP one.
+This page follows one HTTPS request through keystile, then a plain HTTP one.
+The credential is added only on the way from keystile to the upstream.
+
+<figure>
+  <a class="dark:sl-hidden" href="/keystile/images/request-flow-light.svg"><img src="/keystile/images/request-flow-light.svg" width="740" height="744" alt="One HTTPS request through keystile. The agent sends CONNECT api.github.com:443 with its session token; keystile checks the session (else 407), and in a deny vault with no enabled service for the host and port answers 403 and logs it. keystile answers 200 Connection established and does TLS with a certificate from its own CA. The agent sends GET /user without a credential. keystile matches a service by host, port and path and adds its credential, connects to the upstream with TLS checked against the system trust store and the host name, and sends the request. The response is streamed back, and keystile writes a row in the request log."></a>
+  <a class="light:sl-hidden" href="/keystile/images/request-flow-dark.svg"><img src="/keystile/images/request-flow-dark.svg" width="740" height="744" alt="One HTTPS request through keystile. The agent sends CONNECT api.github.com:443 with its session token; keystile checks the session (else 407), and in a deny vault with no enabled service for the host and port answers 403 and logs it. keystile answers 200 Connection established and does TLS with a certificate from its own CA. The agent sends GET /user without a credential. keystile matches a service by host, port and path and adds its credential, connects to the upstream with TLS checked against the system trust store and the host name, and sends the request. The response is streamed back, and keystile writes a row in the request log."></a>
+</figure>
 
 ## Authenticating to the proxy
 

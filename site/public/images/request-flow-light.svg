@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 744" role="img" aria-labelledby="t">
+  <title id="t">One HTTPS request through keystile. 1: the agent sends CONNECT api.github.com:443 with its session token; keystile checks the session (else 407) and, in a deny vault with no enabled service for the host and port, answers 403 and logs it. 2: keystile answers 200 Connection established. 3: TLS with a certificate from keystile's CA. 4: the agent sends GET /user without a credential. 5: keystile matches a service by host, port and path, and adds its credential. 6: TLS to the upstream, checked against the system trust store and the host name; private and metadata addresses are refused. 7: the request goes to api.github.com with the credential. 8 and 9: the response is streamed back. 10: keystile writes a row in the request log.</title>
+  <style>
+    :root { --ink: #1f2328; --muted: #59636e; --line: #818b98; --box: #ffffff; --edge: #afb8c1; --zone: #f6f8fa; --accent: #5a43db; --accent-soft: #eeeaff; }
+    
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--ink); font-size: 14px; }
+    .name { font-weight: 600; font-size: 16px; }
+    .note { fill: var(--muted); font-size: 14px; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; }
+    .zone { fill: var(--zone); stroke: var(--edge); }
+    .box { fill: var(--box); stroke: var(--edge); }
+    .key { fill: var(--accent-soft); stroke: var(--accent); }
+    .edge { fill: none; stroke: var(--line); stroke-width: 1.75; }
+    .cred { fill: none; stroke: var(--accent); stroke-width: 2.25; }
+    .acc { fill: var(--accent); }
+    .strong { fill: var(--box); stroke: var(--ink); stroke-width: 1.5; }
+    .chip { fill: var(--zone); stroke: none; }
+    .life { stroke: var(--edge); stroke-width: 1.5; }
+    .bar { fill: var(--zone); stroke: var(--edge); }
+    .badge { fill: var(--box); stroke: var(--muted); }
+    .bn { font-size: 11px; font-weight: 700; fill: var(--muted); }
+    .step { font-size: 14px; }
+    .hub { fill: var(--ink); }
+    .hubt { fill: var(--box); }
+    .hubs { fill: var(--box); opacity: .75; font-size: 12px; }
+    .head { fill: var(--line); }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="head"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M0 0L10 5L0 10z" class="acc"/></marker>
+    <marker id="as" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" class="head"/></marker>
+  </defs>
+  <path class="life" d="M70 66V690"/>
+  <path class="life" d="M360 66V690"/>
+  <path class="life" d="M660 66V690"/>
+  <rect class="box" x="0" y="10" width="140" height="56" rx="4"/>
+  <text class="name" x="70" y="34" text-anchor="middle">Agent</text>
+  <text class="note" x="70" y="54" text-anchor="middle" style="font-size:12px">holds a session token</text>
+  <rect class="box" x="590" y="10" width="140" height="56" rx="4"/>
+  <text class="name" x="660" y="34" text-anchor="middle">api.github.com</text>
+  <text class="note" x="660" y="54" text-anchor="middle" style="font-size:12px">the upstream API</text>
+  <rect class="bar" x="355" y="90" width="10" height="590"/>
+  <rect class="hub" x="290" y="10" width="140" height="56" rx="4"/>
+  <text class="name hubt" x="360" y="34" text-anchor="middle">keystile</text>
+  <text class="hubs" x="360" y="54" text-anchor="middle">holds the credentials</text>
+  <circle class="badge" cx="91" cy="97" r="9"/>
+  <text class="bn" x="91" y="101" text-anchor="middle">1</text>
+  <text class="code" x="108" y="102">CONNECT api.github.com:443</text>
+  <path class="edge" d="M76 112H349" marker-end="url(#a)"/>
+  <text class="note" x="108" y="132">Proxy-Authorization: session token</text>
+  <text class="note" x="378" y="150">checks the session, else 407</text>
+  <text class="note" x="378" y="172">a deny vault with no enabled</text>
+  <text class="note" x="378" y="192">service for the host and port:</text>
+  <text class="note" x="378" y="212">403, logged</text>
+  <circle class="badge" cx="91" cy="233" r="9"/>
+  <text class="bn" x="91" y="237" text-anchor="middle">2</text>
+  <text class="code" x="108" y="238">200 Connection established</text>
+  <path class="edge" d="M349 248H76" marker-end="url(#a)"/>
+  <circle class="badge" cx="91" cy="289" r="9"/>
+  <text class="bn" x="91" y="293" text-anchor="middle">3</text>
+  <text class="step" x="108" y="294">TLS, keystile's CA certificate</text>
+  <path class="edge" d="M76 304H349" marker-start="url(#as)" marker-end="url(#a)"/>
+  <circle class="badge" cx="91" cy="345" r="9"/>
+  <text class="bn" x="91" y="349" text-anchor="middle">4</text>
+  <text class="code" x="108" y="350">GET /user</text>
+  <path class="edge" d="M76 360H349" marker-end="url(#a)"/>
+  <text class="note" x="108" y="380">no credential in it</text>
+  <rect class="key" x="372" y="390" width="282" height="56" rx="4"/>
+  <circle class="badge" cx="391" cy="409" r="9"/>
+  <text class="bn" x="391" y="413" text-anchor="middle">5</text>
+  <text class="step" x="408" y="414" style="fill:var(--accent)">matches a service by host,</text>
+  <text class="step" x="408" y="436" style="fill:var(--accent)">port and path; adds its credential</text>
+  <circle class="badge" cx="386" cy="473" r="9"/>
+  <text class="bn" x="386" y="477" text-anchor="middle">6</text>
+  <text class="step" x="403" y="478">TLS, trust store, host name</text>
+  <path class="edge" d="M371 488H654" marker-start="url(#as)" marker-end="url(#a)"/>
+  <text class="note" x="403" y="508">no private or metadata address</text>
+  <circle class="badge" cx="386" cy="537" r="9"/>
+  <text class="bn" x="386" y="541" text-anchor="middle">7</text>
+  <text class="code" x="403" y="542">GET /user, Authorization</text>
+  <path class="cred" d="M371 552H654" marker-end="url(#b)"/>
+  <circle class="badge" cx="386" cy="593" r="9"/>
+  <text class="bn" x="386" y="597" text-anchor="middle">8</text>
+  <text class="code" x="403" y="598">200 OK</text>
+  <path class="edge" d="M654 608H371" marker-end="url(#a)"/>
+  <circle class="badge" cx="91" cy="637" r="9"/>
+  <text class="bn" x="91" y="641" text-anchor="middle">9</text>
+  <text class="code" x="108" y="642">200 OK, streamed back</text>
+  <path class="edge" d="M349 652H76" marker-end="url(#a)"/>
+  <circle class="badge" cx="391" cy="677" r="9"/>
+  <text class="bn" x="391" y="681" text-anchor="middle">10</text>
+  <text class="note" x="408" y="682">writes a row in the request log</text>
+  <path class="cred" d="M70 722H100"/>
+  <text class="note" x="108" y="726">a credential value: only between keystile and the upstream</text>
+</svg>
