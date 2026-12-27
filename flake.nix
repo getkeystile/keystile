@@ -12,68 +12,7 @@
         "aarch64-linux"
         "x86_64-linux"
       ];
-      # nixpkgs has caqti 2.3 and Dream 1.0.0~alpha8; keystile needs caqti 3
-      # and Dream 1.0. Remove these overrides once nixpkgs has them.
-      overlay = final: prev: {
-        ocamlPackages = prev.ocamlPackages.overrideScope (
-          ofinal: oprev: {
-            caqti = oprev.caqti.overrideAttrs (old: {
-              version = "3.1.0";
-              src = final.fetchurl {
-                url = "https://github.com/paurkedal/ocaml-caqti/releases/download/v3.1.0/caqti-v3.1.0.tbz";
-                hash = "sha256-Q8/X1BYnviaUSdHxfElih20rOD0S/owFdODgeqPZUkM=";
-              };
-              propagatedBuildInputs = old.propagatedBuildInputs ++ [ ofinal.x509 ];
-            });
-            # nixpkgs has Dream 1.0.0~alpha8. dream-httpaf takes its version
-            # and source from dream-pure.
-            dream-pure = oprev.dream-pure.overrideAttrs (old: {
-              version = "1.0.0";
-              src = final.fetchurl {
-                url = "https://github.com/aantron/dream/releases/download/1.0.0/dream-1.0.0.tbz";
-                hash = "sha256-vrNn6aviUJfGxDxGbm7ZrDJJI9sKzczazoNl9SEPhW4=";
-              };
-              propagatedBuildInputs = old.propagatedBuildInputs ++ [ ofinal.bigstringaf ];
-            });
-            dream = oprev.dream.overrideAttrs (old: {
-              # The httpun patch of nixpkgs is part of 1.0.0.
-              patches = [ ];
-              # 1.0.0 uses mirage-ptime and mirage-crypto-rng.unix instead.
-              propagatedBuildInputs =
-                builtins.filter (
-                  p:
-                  !(builtins.elem (p.pname or "") [
-                    "mirage-crypto-rng-lwt"
-                    "mirage-clock"
-                  ])
-                ) old.propagatedBuildInputs
-                ++ (with ofinal; [
-                  fmt
-                  logs
-                  graphql_parser
-                  mirage-crypto
-                  mirage-ptime
-                  ptime
-                  gluten
-                  gluten-lwt-unix
-                  h2
-                  httpun
-                ]);
-            });
-          }
-        );
-      };
-      forAllSystems =
-        f:
-        nixpkgs.lib.genAttrs systems (
-          system:
-          f (
-            import nixpkgs {
-              inherit system;
-              overlays = [ overlay ];
-            }
-          )
-        );
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f (import nixpkgs { inherit system; }));
       # The version is the one in lib/keystile.ml, which keystile --version
       # prints.
       version = builtins.head (
@@ -285,6 +224,8 @@
             l:
             if l ? licenses then
               "(${lib.concatMapStringsSep " ${l.operator} " spdxOf l.licenses})"
+            else if l ? exception then
+              "${spdxOf l.license} WITH ${spdxOf l.exception}"
             else
               l.spdxId or "LicenseRef-${l.shortName or "unknown"}";
           licensesOf =
