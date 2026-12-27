@@ -33,6 +33,7 @@
   tls
   tls-lwt
   x509
+  uri
   ptime))
 
 (cram

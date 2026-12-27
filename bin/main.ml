@@ -178,7 +178,15 @@ let verbose = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:"Log more.")
 let setup_logs ?(level = Logs.Info) verbose =
   Fmt_tty.setup_std_outputs ();
   Logs.set_reporter (Logs_fmt.reporter ());
-  Logs.set_level (Some (if verbose then Logs.Debug else level));
+  (* Only keystile's own sources log at the debug level. The others stay at
+     [level], and so does one that a library adds later. *)
+  Logs.set_level (Some level);
+  if verbose then
+    List.iter
+      (fun s ->
+        if String.starts_with ~prefix:"keystile." (Logs.Src.name s) then
+          Logs.Src.set_level s (Some Logs.Debug))
+      (Logs.Src.list ());
   (* Reading the system trust store warns about every odd certificate in it,
      such as a root with a negative serial number. x509's sources are
      x509.decoding and x509.validation. *)

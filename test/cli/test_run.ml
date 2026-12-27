@@ -525,9 +525,10 @@ let run_keystile args =
   Lwt.return (show_status status)
 
 (* A running keystile server in [dir], initialized, on ports of its own. *)
-type server = { pid : int; api : int; log : Lwt_io.input_channel }
+type server = { pid : int; api : int; proxy : int; log : Lwt_io.input_channel }
 
-let start_server ?(args = []) dir =
+(* [trust] is certificates in PEM that the server trusts too. *)
+let start_server ?(args = []) ?(trust = "") dir =
   let file name contents =
     let path = Filename.concat dir name in
     Out_channel.with_open_bin path (fun oc -> output_string oc contents);
@@ -555,6 +556,8 @@ let start_server ?(args = []) dir =
   let ca = Filename.concat dir "ca.pem" in
   let* exported = run_keystile [ "ca"; "--data-dir"; data; "-o"; ca ] in
   Alcotest.(check string) "ca" "exited 0" exported;
+  Out_channel.with_open_gen [ Open_append ] 0o600 ca (fun oc ->
+      output_string oc trust);
   let env =
     Array.append
       (Array.of_list
@@ -596,7 +599,7 @@ let start_server ?(args = []) dir =
   in
   let rec ready ~api ~proxy seen =
     match (api, proxy) with
-    | Some api, true -> Lwt.return { pid; api; log }
+    | Some api, Some proxy -> Lwt.return { pid; api; proxy; log }
     | _ -> (
         let* line = Lwt_io.read_line_opt log in
         match line with
@@ -606,10 +609,10 @@ let start_server ?(args = []) dir =
         | Some line when Astring_contains.contains line "API listening" ->
             ready ~api:(port_of line) ~proxy (line :: seen)
         | Some line when Astring_contains.contains line "proxy listening" ->
-            ready ~api ~proxy:true (line :: seen)
+            ready ~api ~proxy:(port_of line) (line :: seen)
         | Some line -> ready ~api ~proxy (line :: seen))
   in
-  within 30. (ready ~api:None ~proxy:false [])
+  within 30. (ready ~api:None ~proxy:None [])
 
 let stop_server server signal =
   Unix.kill server.pid signal;
@@ -790,10 +793,9 @@ let other_ca dir =
       output_string oc (Keystile_ca.Ca.certificate_pem ca));
   (ca, path)
 
-(* A Web API over HTTPS that sends [certificates], the leaf first. It creates
-   sessions, serves [ca_pem] as keystile's CA, and answers anything else with
-   a session. *)
-let serve_https_api ?(ca_pem = "") (certificates, key) =
+(* An HTTPS server that sends [certificates], the leaf first, and runs
+   [answer] on each connection. *)
+let serve_https (certificates, key) answer =
   let config =
     Result.get_ok
       (Tls.Config.server ~certificates:(`Single (certificates, key)) ())
@@ -812,16 +814,7 @@ let serve_https_api ?(ca_pem = "") (certificates, key) =
       (fun () ->
         let* t = Tls_lwt.Unix.server_of_fd config client in
         let ic, oc = Tls_lwt.of_t t in
-        let* request = read_request ic in
-        let* () =
-          respond oc "200 OK"
-            (match request with
-            | "POST /api/v1/sessions" ->
-                {|{"id":"s1","proxy_url":"http://ks_sess_x@127.0.0.1:1"}|}
-            | "GET /api/v1/ca.pem" -> ca_pem
-            | _ ->
-                {|{"vault":"main","agent":"bot","unmatched_host_policy":"deny","expires_at":"2030-01-01T00:00:00Z","services":[{"name":"example","host":"api.example.com","port":null}]}|})
-        in
+        let* () = answer ic oc in
         Lwt_io.close oc)
       (fun _ ->
         Lwt.catch (fun () -> Lwt_unix.close client) (fun _ -> Lwt.return_unit))
@@ -833,6 +826,19 @@ let serve_https_api ?(ca_pem = "") (certificates, key) =
   in
   Lwt.async loop;
   Lwt.return port
+
+(* A Web API over HTTPS. It creates sessions, serves [ca_pem] as keystile's
+   CA, and answers anything else with a session. *)
+let serve_https_api ?(ca_pem = "") chain =
+  serve_https chain (fun ic oc ->
+      let* request = read_request ic in
+      respond oc "200 OK"
+        (match request with
+        | "POST /api/v1/sessions" ->
+            {|{"id":"s1","proxy_url":"http://ks_sess_x@127.0.0.1:1"}|}
+        | "GET /api/v1/ca.pem" -> ca_pem
+        | _ ->
+            {|{"vault":"main","agent":"bot","unmatched_host_policy":"deny","expires_at":"2030-01-01T00:00:00Z","services":[{"name":"example","host":"api.example.com","port":null}]}|}))
 
 (* The same, with a certificate from [ca] for [host], a name or an IP
    address. *)
@@ -1407,8 +1413,238 @@ let ipv6_tests =
               !hosts);
   ]
 
+let connect port f =
+  let fd = Lwt_unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  let* () =
+    Lwt_unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port))
+  in
+  Lwt.finalize
+    (fun () -> f fd)
+    (fun () ->
+      Lwt.catch (fun () -> Lwt_unix.close fd) (fun _ -> Lwt.return_unit))
+
+let send fd s = Lwt.map ignore (Lwt_unix.write_string fd s 0 (String.length s))
+
+(* A request that Dream refuses itself, with a warning in the log. *)
+let bad_request server =
+  connect server.api (fun fd ->
+      let* () = send fd "GET /login HTTP/1.1\r\nContent-Length: -1\r\n\r\n" in
+      Lwt.map ignore (Lwt_unix.read fd (Bytes.create 1) 0 1))
+
+(* A connection to the proxy that is reset, which keystile logs at the debug
+   level. *)
+let reset_connection server =
+  connect server.proxy (fun fd ->
+      Lwt_unix.setsockopt_optint fd Unix.SO_LINGER (Some 0);
+      send fd "CONNECT")
+
+(* Collects the log of [server]; the function given waits for a line with
+   [sub] in what came since the last call, and returns those lines. *)
+let follow_log server =
+  let seen = ref [] and more = Lwt_condition.create () in
+  let rec drain () =
+    let* line = Lwt_io.read_line_opt server.log in
+    match line with
+    | None -> Lwt.return_unit
+    | Some l ->
+        seen := l :: !seen;
+        Lwt_condition.broadcast more ();
+        drain ()
+  in
+  Lwt.async (fun () -> Lwt.catch drain (fun _ -> Lwt.return_unit));
+  fun sub ->
+    let rec wait () =
+      if List.exists (fun l -> Astring_contains.contains l sub) !seen then (
+        let lines = List.rev !seen in
+        seen := [];
+        Lwt.return lines)
+      else
+        let* () = Lwt_condition.wait more in
+        wait ()
+    in
+    Lwt.catch
+      (fun () -> within 10. (wait ()))
+      (fun _ ->
+        Alcotest.failf "no %S in the log:\n%s" sub
+          (String.concat "\n" (List.rev !seen)))
+
+(* --verbose turns on the debug level of keystile's own sources, not of its
+   libraries. *)
+let verbose_test =
+  Alcotest_lwt.test_case "--verbose is for keystile's sources" `Quick
+    (fun _ () ->
+      with_dir (fun dir ->
+          let ca =
+            Result.get_ok (Keystile_ca.Ca.create ~now:(Ptime_clock.now ()))
+          in
+          let cert, key =
+            Result.get_ok
+              (Keystile_ca.Ca.leaf ca ~now:(Ptime_clock.now ()) "localhost")
+          in
+          let received = ref "" in
+          let* upstream =
+            serve_https ([ cert ], key) (fun ic oc ->
+                let rec headers () =
+                  let* h = Lwt_io.read_line ic in
+                  received := !received ^ h ^ "\n";
+                  if String.trim h = "" then Lwt.return_unit else headers ()
+                in
+                let* () = headers () in
+                let* body = Lwt_io.read ~count:12 ic in
+                received := !received ^ body;
+                Lwt_io.write oc
+                  "HTTP/1.1 200 OK\r\n\
+                   Set-Cookie: sid=cookie-value\r\n\
+                   Content-Length: 13\r\n\
+                   Connection: close\r\n\
+                   \r\n\
+                   response-body")
+          in
+          let* server =
+            start_server
+              ~args:[ "--verbose"; "--allow-private-upstream"; "127.0.0.1/32" ]
+              ~trust:(Keystile_ca.Ca.certificate_pem ca)
+              dir
+          in
+          let log_until = follow_log server in
+          let call ~auth meth path body =
+            let+ status, body =
+              http ~port:server.api
+                ~headers:[ ("Authorization", auth) ]
+                meth path body
+            in
+            if status >= 300 then
+              Alcotest.failf "%s %s: %d %s" meth path status body;
+            body
+          in
+          let basic =
+            Base64.encode_string "owner@example.com:owner password 1"
+          in
+          let* token =
+            Lwt.map (json_field "token")
+              (call ~auth:("Basic " ^ basic) "POST" "/api/v1/tokens"
+                 {|{"name": "test"}|})
+          in
+          let call = call ~auth:("Bearer " ^ token) in
+          let* () =
+            Lwt_list.iter_s
+              (fun (meth, path, body) -> Lwt.map ignore (call meth path body))
+              [
+                ("POST", "/api/v1/vaults", {|{"name": "main"}|});
+                ( "PUT",
+                  "/api/v1/vaults/main/credentials/KEY",
+                  {|{"value": "credential-value"}|} );
+                ( "POST",
+                  "/api/v1/vaults/main/services",
+                  Printf.sprintf
+                    {|{"name": "upstream", "host": "localhost", "port": %d, "auth": {"type": "bearer", "token": "KEY"}}|}
+                    upstream );
+                ("POST", "/api/v1/agents", {|{"name": "bot"}|});
+                ("PUT", "/api/v1/agents/bot/vaults/main", "");
+              ]
+          in
+          let* session =
+            call "POST" "/api/v1/sessions" {|{"agent": "bot", "vault": "main"}|}
+          in
+          let session =
+            Option.get
+              (Uri.user (Uri.of_string (json_field "proxy_url" session)))
+          in
+          let proxy_auth = Base64.encode_string (session ^ ":") in
+          let proxied () =
+            received := "";
+            connect server.proxy (fun fd ->
+                let* () =
+                  send fd
+                    (Printf.sprintf
+                       "CONNECT localhost:%d HTTP/1.1\r\n\
+                        Host: localhost:%d\r\n\
+                        Proxy-Authorization: Basic %s\r\n\
+                        \r\n"
+                       upstream upstream proxy_auth)
+                in
+                let buf = Bytes.create 1024 in
+                let* n = Lwt_unix.read fd buf 0 1024 in
+                Alcotest.(check bool)
+                  "connected" true
+                  (String.starts_with ~prefix:"HTTP/1.1 200"
+                     (Bytes.sub_string buf 0 n));
+                let config =
+                  Result.get_ok
+                    (Tls.Config.client
+                       ~authenticator:(fun ?ip:_ ~host:_ _ -> Ok None)
+                       ())
+                in
+                let* t = Tls_lwt.Unix.client_of_fd config fd in
+                let ic, oc = Tls_lwt.of_t t in
+                let* () =
+                  Lwt_io.write oc
+                    (Printf.sprintf
+                       "POST /v1/x HTTP/1.1\r\n\
+                        Host: localhost:%d\r\n\
+                        Content-Length: 12\r\n\
+                        Connection: close\r\n\
+                        \r\n\
+                        request-body"
+                       upstream)
+                in
+                let+ answer = Lwt_io.read ic in
+                List.iter
+                  (fun (what, s, sub) ->
+                    Alcotest.(check bool)
+                      what true
+                      (Astring_contains.contains s sub))
+                  [
+                    ("credential sent", !received, "credential-value");
+                    ("body sent", !received, "request-body");
+                    ("cookie received", answer, "cookie-value");
+                    ("body received", answer, "response-body");
+                  ])
+          in
+          let values =
+            [
+              "master password 1";
+              "owner password 1";
+              basic;
+              token;
+              session;
+              proxy_auth;
+              "credential-value";
+              "request-body";
+              "response-body";
+              "cookie-value";
+            ]
+          in
+          let check_log lines =
+            List.iter
+              (fun l ->
+                if Astring_contains.contains l "[DEBUG]" then
+                  Alcotest.(check bool)
+                    ("keystile's own: " ^ l) true
+                    (Astring_contains.contains l "[DEBUG] connection: "))
+              lines;
+            let text = String.concat "\n" lines in
+            List.iter
+              (fun v ->
+                Alcotest.(check bool) v false (Astring_contains.contains text v))
+              values
+          in
+          let* () = within 20. (proxied ()) in
+          let* () = reset_connection server in
+          let* lines = log_until "[DEBUG] connection: " in
+          check_log lines;
+          let* () = bad_request server in
+          let* _ = log_until "Bad request" in
+          let* () = within 20. (proxied ()) in
+          let* _ = http ~port:server.api "GET" "/after" "" in
+          let* lines = log_until "GET /after" in
+          check_log lines;
+          let+ status = stop_server server Sys.sigterm in
+          Alcotest.(check string) "server" "exited 0" status))
+
 let server_tests =
   [
+    verbose_test;
     server_signal_test "SIGTERM stops the server cleanly" Sys.sigterm;
     server_signal_test "SIGINT stops the server cleanly" Sys.sigint;
   ]
