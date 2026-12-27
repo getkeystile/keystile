@@ -169,18 +169,21 @@ Running the jobs again does not take a fixed list: a re-run uses the workflow
 of the tag. Add the destination to the job's list on main, then:
 
 - **The Release run failed**, before the release was published: release the
-  next patch version. Leave the tag and any image already on ghcr.io, and
-  delete the draft release if there is one.
+  next patch version. Leave the tag, and delete the draft release if there is
+  one. If the image's `X.Y.Z` tag is already on ghcr.io, it may have no
+  attestation: delete that version of the package.
 - **The Homebrew run failed**, after the release was published: the release is
   complete, and only the formula is old. The workflow cannot be started by
   hand, so push the formula yourself, from a checkout of this repository next
-  to one of `getkeystile/homebrew-tap`:
+  to an up-to-date one of `getkeystile/homebrew-tap`. Do nothing if a newer
+  version is already released: the formula must not go back.
 
   ```sh
-  gh release download "v$VERSION" --repo getkeystile/keystile --pattern checksums.txt --dir release
-  sh scripts/homebrew-formula.sh "$VERSION" release/checksums.txt > ../homebrew-tap/Formula/keystile.rb
-  git -C ../homebrew-tap commit -m "keystile $VERSION" Formula/keystile.rb
-  git -C ../homebrew-tap push origin HEAD
+  gh release download "v$VERSION" --repo getkeystile/keystile --pattern checksums.txt --dir release &&
+    sh scripts/homebrew-formula.sh "$VERSION" release/checksums.txt > keystile.rb &&
+    mv keystile.rb ../homebrew-tap/Formula/keystile.rb &&
+    git -C ../homebrew-tap commit -m "keystile $VERSION" Formula/keystile.rb &&
+    git -C ../homebrew-tap push origin HEAD
   ```
 
 ## The Homebrew tap
