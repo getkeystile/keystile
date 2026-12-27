@@ -1415,11 +1415,12 @@ let ipv6_tests =
 
 let connect port f =
   let fd = Lwt_unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  let* () =
-    Lwt_unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port))
-  in
   Lwt.finalize
-    (fun () -> f fd)
+    (fun () ->
+      let* () =
+        Lwt_unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port))
+      in
+      f fd)
     (fun () ->
       Lwt.catch (fun () -> Lwt_unix.close fd) (fun _ -> Lwt.return_unit))
 
@@ -1563,12 +1564,19 @@ let verbose_test =
                         \r\n"
                        upstream upstream proxy_auth)
                 in
-                let buf = Bytes.create 1024 in
-                let* n = Lwt_unix.read fd buf 0 1024 in
+                (* Byte by byte: what follows the reply is TLS. *)
+                let buf = Bytes.create 1 in
+                let rec reply got =
+                  if String.ends_with ~suffix:"\r\n\r\n" got then Lwt.return got
+                  else
+                    let* n = Lwt_unix.read fd buf 0 1 in
+                    if n = 0 then Lwt.return got
+                    else reply (got ^ Bytes.to_string buf)
+                in
+                let* got = reply "" in
                 Alcotest.(check bool)
                   "connected" true
-                  (String.starts_with ~prefix:"HTTP/1.1 200"
-                     (Bytes.sub_string buf 0 n));
+                  (String.starts_with ~prefix:"HTTP/1.1 200" got);
                 let config =
                   Result.get_ok
                     (Tls.Config.client
@@ -1634,7 +1642,8 @@ let verbose_test =
           let* lines = log_until "[DEBUG] connection: " in
           check_log lines;
           let* () = bad_request server in
-          let* _ = log_until "Bad request" in
+          let* lines = log_until "Bad request" in
+          check_log lines;
           let* () = within 20. (proxied ()) in
           let* _ = http ~port:server.api "GET" "/after" "" in
           let* lines = log_until "GET /after" in
@@ -1642,9 +1651,24 @@ let verbose_test =
           let+ status = stop_server server Sys.sigterm in
           Alcotest.(check string) "server" "exited 0" status))
 
+(* Dream sets up its own log at its first message, unless it already has. *)
+let dream_log_test =
+  Alcotest_lwt.test_case "the log settings stay when Dream logs" `Quick
+    (fun _ () ->
+      with_dir (fun dir ->
+          let* server = start_server ~args:[ "--verbose" ] dir in
+          let log_until = follow_log server in
+          let* () = bad_request server in
+          let* _ = log_until "[WARNING] HTTP (127.0.0.1:" in
+          let* () = reset_connection server in
+          let* _ = log_until "[DEBUG] connection: " in
+          let+ status = stop_server server Sys.sigterm in
+          Alcotest.(check string) "server" "exited 0" status))
+
 let server_tests =
   [
     verbose_test;
+    dream_log_test;
     server_signal_test "SIGTERM stops the server cleanly" Sys.sigterm;
     server_signal_test "SIGINT stops the server cleanly" Sys.sigint;
   ]

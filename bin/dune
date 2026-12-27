@@ -11,6 +11,7 @@
   keystile.http_client
   cohttp
   cohttp-lwt-unix
+  dream
   uri
   yojson
   cmdliner
