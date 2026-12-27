@@ -240,11 +240,6 @@ OpenTofu (the `tfacc` dev shell), and CI runs the same flake (see
 [ADR 002](adr/002-nix-flake-development-environment.md)). The opam file is
 generated from `dune-project`, for publishing to opam.
 
-nixpkgs lags behind opam for two of the libraries: it has Dream
-1.0.0~alpha8 and caqti 2.3, and keystile needs Dream 1.0.0 and caqti 3
-(Dream 1.0.0 needs caqti 3). An overlay in the flake builds these versions;
-it goes once nixpkgs catches up (see [dependencies.md](dependencies.md)).
-
 ## Formal specification
 
 The rules of the proxy are written in TLA+ in [`spec/`](../spec/README.md)

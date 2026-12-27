@@ -102,6 +102,6 @@ so that the generated file follows. CI fails when `keystile.opam` and
 
 ## Overlays
 
-When nixpkgs lags behind a library that keystile needs (see
-"Development environment" in [architecture.md](architecture.md#development-environment)), the flake builds the
+When nixpkgs lags behind a library that keystile needs, the flake builds the
 newer version in an overlay. Remove the overlay once nixpkgs catches up.
+There is none now.
