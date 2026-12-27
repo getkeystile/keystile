@@ -37,7 +37,8 @@ VERSION=0.2.1
 
    If the run fails, run the failed jobs again. If the code has to change,
    do not move or delete the tag: a ruleset forbids it. Merge the fix and
-   release the next patch version.
+   release the next patch version. If a job could not connect somewhere, see
+   [When Harden-Runner blocks a release](#when-harden-runner-blocks-a-release).
 5. Write the release notes in `notes.md`. Check the files of the draft
    release on GitHub, then publish it with the notes:
 
@@ -71,9 +72,8 @@ VERSION=0.2.1
    brew audit --strict --online getkeystile/tap/keystile
    ```
 
-8. Read the Harden-Runner insights of the release's jobs, and those of the
-   provider's release, linked from each job's summary, and decide whether
-   they move to `block`
+8. After a release of the provider, read the Harden-Runner insights of its
+   job, linked from the job's summary, and decide whether it moves to `block`
    ([ADR 049](adr/049-monitor-the-runners-network-with-harden-runner.md)).
 
 ## Each release of the Terraform provider
@@ -113,7 +113,8 @@ VERSION=0.2.0
 
 `.github/workflows/release.yml` checks that the tag is the version. Then it
 does the following. `0.2.1` stands for the version.
-Harden-Runner records where each job connects
+Harden-Runner lets the Linux jobs connect only to the destinations they list,
+and records those of the macOS job
 ([ADR 049](adr/049-monitor-the-runners-network-with-harden-runner.md)).
 
 - It builds the static binaries (`nix build .#archive`) on macOS arm64 and
@@ -155,6 +156,35 @@ published on ghcr.io only
 macOS binary for Intel, because nixpkgs no longer builds for
 `x86_64-darwin`. A fix to OpenSSL in nixpkgs reaches the binaries only with
 a new release.
+
+## When Harden-Runner blocks a release
+
+A job that connects somewhere outside its `allowed-endpoints` gets an
+annotation on the run, "DNS resolution for domain ... was blocked", and the
+insights linked from its summary show the step and the program. Find out what
+needs the destination first. If nothing explains it, an action or a package
+may be compromised: do not allow it, and do not release.
+
+Running the jobs again does not take a fixed list: a re-run uses the workflow
+of the tag. Add the destination to the job's list on main, then:
+
+- **The Release run failed**, before the release was published: release the
+  next patch version. Leave the tag, and delete the draft release if there is
+  one. If the image's `X.Y.Z` tag is already on ghcr.io, it may have no
+  attestation: delete that version of the package.
+- **The Homebrew run failed**, after the release was published: the release is
+  complete, and only the formula is old. The workflow cannot be started by
+  hand, so push the formula yourself, from a checkout of this repository next
+  to an up-to-date one of `getkeystile/homebrew-tap`. Do nothing if a newer
+  version is already released: the formula must not go back.
+
+  ```sh
+  gh release download "v$VERSION" --repo getkeystile/keystile --pattern checksums.txt --dir release &&
+    sh scripts/homebrew-formula.sh "$VERSION" release/checksums.txt > keystile.rb &&
+    mv keystile.rb ../homebrew-tap/Formula/keystile.rb &&
+    git -C ../homebrew-tap commit -m "keystile $VERSION" Formula/keystile.rb &&
+    git -C ../homebrew-tap push origin HEAD
+  ```
 
 ## The Homebrew tap
 
