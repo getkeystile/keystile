@@ -1642,9 +1642,24 @@ let verbose_test =
           let+ status = stop_server server Sys.sigterm in
           Alcotest.(check string) "server" "exited 0" status))
 
+(* Dream sets up its own log at its first message, unless it already has. *)
+let dream_log_test =
+  Alcotest_lwt.test_case "the log settings stay when Dream logs" `Quick
+    (fun _ () ->
+      with_dir (fun dir ->
+          let* server = start_server ~args:[ "--verbose" ] dir in
+          let log_until = follow_log server in
+          let* () = bad_request server in
+          let* _ = log_until "[WARNING] HTTP (127.0.0.1:" in
+          let* () = reset_connection server in
+          let* _ = log_until "[DEBUG] connection: " in
+          let+ status = stop_server server Sys.sigterm in
+          Alcotest.(check string) "server" "exited 0" status))
+
 let server_tests =
   [
     verbose_test;
+    dream_log_test;
     server_signal_test "SIGTERM stops the server cleanly" Sys.sigterm;
     server_signal_test "SIGINT stops the server cleanly" Sys.sigint;
   ]

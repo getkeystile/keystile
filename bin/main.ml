@@ -712,6 +712,9 @@ let server_cmd =
       (match config with
       | Error e -> Error e
       | Ok config -> (
+          (* Dream sets its own reporter and level at its first message, unless
+             it already has: let it now, so that keystile's stay. *)
+          Dream.initialize_log ~backtraces:false ();
           setup_logs verbose;
           match master_password ~mode source with
           | Error e -> Error e
