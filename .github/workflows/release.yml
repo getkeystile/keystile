@@ -41,17 +41,23 @@ jobs:
       contents: read
       packages: write
     steps:
-      # Block on pull requests only: runs on main push to Cachix, and runs on
-      # tags push the release, with destinations not yet seen (ADR 049).
+      # One list for pull requests, main and tags (ADR 049). The r2 host is
+      # where Cachix has uploads sent; a wildcard would allow every R2 account.
+      # channels.nixos.org (Nix's flake registry), ghcr.io and
+      # pkg-containers.githubusercontent.com are for the push on tags.
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: ${{ github.event_name == 'pull_request' && 'block' || 'audit' }}
+          egress-policy: block
           allowed-endpoints: >
+            6d63fbac34f30fbde4e3420ca14565c0.r2.cloudflarestorage.com:443
             cache.nixos.org:443
             cachix.org:443
+            channels.nixos.org:443
             getkeystile.cachix.org:443
+            ghcr.io:443
             github.com:443
+            pkg-containers.githubusercontent.com:443
             release-assets.githubusercontent.com:443
             releases.nixos.org:443
 
@@ -133,10 +139,22 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      # Runs only on tags, so no pull request tries this list: an update of
+      # an action or a tool used here has to be checked for new destinations.
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            cache.nixos.org:443
+            channels.nixos.org:443
+            fulcio.sigstore.dev:443
+            ghcr.io:443
+            github.com:443
+            pkg-containers.githubusercontent.com:443
+            rekor.sigstore.dev:443
+            releases.nixos.org:443
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -186,14 +204,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      # Block on pull requests only: runs on main push to Cachix, and runs on
-      # tags push the release, with destinations not yet seen; macOS has no
-      # block (ADR 049).
+      # One list for pull requests, main and tags; the r2 host is where Cachix
+      # has uploads sent. macOS has no block (ADR 049).
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: ${{ github.event_name == 'pull_request' && runner.os == 'Linux' && 'block' || 'audit' }}
+          egress-policy: ${{ runner.os == 'Linux' && 'block' || 'audit' }}
           allowed-endpoints: >
+            6d63fbac34f30fbde4e3420ca14565c0.r2.cloudflarestorage.com:443
             cache.nixos.org:443
             cachix.org:443
             getkeystile.cachix.org:443
@@ -272,10 +290,17 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      # Runs only on tags, as manifest does: check updates in the same way.
       - name: Monitor the runner's network (ADR 049)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            fulcio.sigstore.dev:443
+            github.com:443
+            rekor.sigstore.dev:443
+            uploads.github.com:443
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
