@@ -62,7 +62,7 @@ keystile refuses with 400, before step 1, a request with control characters
 where it would forward them as they came: a method that is not a token, a
 target (path and query) with a control character, a space or DEL, and a
 header whose name is not a token or whose value has a control character other
-than a tab. It also refuses a path with a backslash (see
+than a tab. It also refuses a path with a backslash or a `#` (see
 [Hosts and paths](/keystile/how-it-works/services/#hosts-and-paths)). Nothing
 reaches the upstream.
 

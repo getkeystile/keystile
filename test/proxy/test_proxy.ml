@@ -2274,6 +2274,15 @@ let control_tests =
            Proxy-Authorization: %s\r\n\
            \r\n"
           env.plain_port (proxy_auth env));
+    in_tunnel "a .. segment before an encoded slash"
+      "GET /x/..%2Fadmin HTTP/1.1\r\nHost: api.test\r\n\r\n";
+    plain "plain HTTP: a .. segment before an encoded slash" (fun env ->
+        Printf.sprintf
+          "GET http://plain.test:%d/x/..%%2Fadmin HTTP/1.1\r\n\
+           Proxy-Authorization: %s\r\n\
+           \r\n"
+          env.plain_port (proxy_auth env));
+    in_tunnel "a # in the path" "GET /x/..# HTTP/1.1\r\nHost: api.test\r\n\r\n";
     e2e "tabs and other bytes in header values are forwarded" (fun env ->
         let* ic, oc = open_tunnel env in
         let* () =

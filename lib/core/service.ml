@@ -158,3 +158,13 @@ let specificity t =
     Option.fold ~none:0 ~some:String.length t.rule.path_prefix )
 
 let compare_specificity a b = compare (specificity a) (specificity b)
+
+let map_prefix f t =
+  let path_prefix = Option.map f t.rule.path_prefix in
+  { t with rule = { t.rule with path_prefix } }
+
+let matches_decoded t r = matches (map_prefix Path.decoded t) r
+
+let compare_decoded a b =
+  let read = map_prefix (fun p -> Path.(with_slashes (decoded p))) in
+  compare_specificity (read a) (read b)

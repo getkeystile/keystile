@@ -11,8 +11,10 @@ val check_method : string -> (unit, string) result
 
 val check_target : string -> (unit, string) result
 (** A target (path and query) has no control character, space or DEL
-    ([0x00]-[0x20], [0x7F]), and its path has no backslash: some servers read
-    [\\] as [/]. A client writes it as [%5C], which stays as it is. *)
+    ([0x00]-[0x20], [0x7F]), and its path has no backslash and no [#]: some
+    servers read [\\] as [/], and end the path at [#], which starts a fragment
+    and is never sent (RFC 9112, section 3.2). A client writes them as [%5C] and
+    [%23], which stay as they are. *)
 
 val check_header : string * string -> (unit, string) result
 (** A header name is a token. A value has no control character except the
