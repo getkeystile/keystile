@@ -250,6 +250,10 @@ val password_user :
     attempts. At most two checks run at once, each in a thread. An unknown email
     takes as long as a wrong password. *)
 
+val record_failed_reauth : t -> user_id:string -> string -> unit Lwt.t
+(** {!Keystile_store.Store.record_failed_reauth} with the reason. An error of
+    the store is only logged. *)
+
 val new_link_url :
   t ->
   created_by:string option ->

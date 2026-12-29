@@ -342,6 +342,9 @@ paths:
   /api/v1/me/password:
     put:
       summary: Change one's own password. Ends the user's UI sessions.
+      description: |
+        A wrong current password counts as a failed login, with the limits of
+        `POST /api/v1/tokens`, and is recorded as `user.reauth_fail`.
       requestBody:
         required: true
         content:
@@ -355,6 +358,8 @@ paths:
           description: The current password is wrong.
         "422":
           $ref: "#/components/responses/Invalid"
+        "429":
+          description: Too many wrong passwords.
   /api/v1/tokens:
     get:
       summary: The caller's API tokens.
