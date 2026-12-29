@@ -1115,15 +1115,6 @@ let put_reauth (t : t) (p : Api.reauth) =
 let live_reauth (t : t) (p : Api.reauth) =
   p.created +. reauth_lifetime > now_s t
 
-(* A failure is recorded as the user it was for. *)
-let record_failed_reauth (t : t) ~user_id reason =
-  let+ r = Store.record_failed_reauth t.store ~user_id ~reason in
-  match r with
-  | Ok () -> ()
-  | Error e ->
-      Dream.error (fun log ->
-          log "recording a failed confirmation: %s" (Store.error_message e))
-
 (* After the provider, the browser has no UI session cookie yet: a page of
    its own, with the way back. *)
 let reauth_failed req ~status ~back message =
@@ -1258,7 +1249,7 @@ let oidc_reauth (t : t) req (o : Api.oidc) (id : Oidc.identity) (p : Api.reauth)
   let fail reason message =
     Dream.warning (fun log ->
         log "OIDC confirmation refused for user %s: %s" p.reauth_user reason);
-    let* () = record_failed_reauth t ~user_id:p.reauth_user reason in
+    let* () = Api.record_failed_reauth t ~user_id:p.reauth_user reason in
     reauth_failed req ~status:`Forbidden ~back:p.back message
   in
   let* u =
@@ -5592,11 +5583,11 @@ let post_account_password (t : t) req =
   in
   match current with
   | Error (`Too_many _) ->
-      let* () = record_failed_reauth t ~user_id:u.id "too_many_attempts" in
+      let* () = Api.record_failed_reauth t ~user_id:u.id "too_many_attempts" in
       account_page t ~error:m.too_many_attempts req
   | Error (`Store e) -> store_error req e
   | Error `Wrong ->
-      let* () = record_failed_reauth t ~user_id:u.id "wrong_password" in
+      let* () = Api.record_failed_reauth t ~user_id:u.id "wrong_password" in
       account_page t ~error:m.current_password_wrong req
   | Ok found when found.id <> u.id ->
       account_page t ~error:m.current_password_wrong req
@@ -5813,14 +5804,14 @@ let post_master_password (t : t) req =
   match password_error req next with
   | Some e -> settings_page t ~error:e req
   | None when not (Limiter.reserve t.limiter ~now:(t.now ()) keys) ->
-      let* () = record_failed_reauth t ~user_id:u.id "too_many_attempts" in
+      let* () = Api.record_failed_reauth t ~user_id:u.id "too_many_attempts" in
       settings_page t ~error:(msgs req).too_many_attempts req
   | None -> (
       let* unlocked = Master_key.unlock t.store ~master_password:current in
       match unlocked with
       | Error e ->
           let* () =
-            record_failed_reauth t ~user_id:u.id "wrong_master_password"
+            Api.record_failed_reauth t ~user_id:u.id "wrong_master_password"
           in
           settings_page t ~error:e req
       | Ok _ -> (
@@ -6048,7 +6039,7 @@ let post_reauth (t : t) =
       error_page req ~status:`Forbidden m.password_login_off
   | Some p -> (
       let again ~status error reason =
-        let* () = record_failed_reauth t ~user_id:p.reauth_user reason in
+        let* () = Api.record_failed_reauth t ~user_id:p.reauth_user reason in
         let* r = put_reauth t p in
         match r with
         | Ok key -> reauth_page t req ~status ~error ~back:p.back key p

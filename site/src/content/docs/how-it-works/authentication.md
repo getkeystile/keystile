@@ -85,8 +85,10 @@ keystile does not have.
 
 ### Limits on login attempts
 
-keystile limits failed logins within 15 minutes. The same limits apply to
-the passwords given to `POST /api/v1/tokens`.
+keystile limits failed logins within 15 minutes. The same limits, with
+the same counts, apply to the password given to `POST /api/v1/tokens` or
+`PUT /api/v1/me/password`, and to the user's own password when the Web UI
+asks for it again.
 
 | Counted per | Failures allowed in 15 minutes |
 |---|---|
@@ -101,8 +103,9 @@ succeeds, so attempts sent at the same time cannot all get through.
 Each server counts on its own, in memory. With several servers, an address
 gets these tries at each server, and a restart forgets them.
 
-At most two password checks (scrypt) run at once, in threads, so logins do
-not hold up the proxy.
+At most two of these password checks (scrypt) run at once, in threads. The
+threads take turns with the proxy on one CPU core, so the proxy keeps
+answering while they run, but more slowly.
 
 ### The client's address
 

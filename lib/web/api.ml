@@ -711,24 +711,6 @@ let delete_user t req =
   let*! () = Store.delete_user t.store (Dream.param req "id") in
   no_content ()
 
-let put_password t req =
-  body_json req [ "current"; "new" ] (fun j ->
-      let*? current = required "current" j in
-      let*? next = required "new" j in
-      let*? () = Master_key.check_password "new password" next in
-      let u = current_user req in
-      if not (Crypto.verify_password current ~hash:u.password_hash) then
-        error `Forbidden "forbidden" "the current password is wrong"
-      else
-        let*! () =
-          Store.set_password_hash t.store ~user_id:u.id
-            (Crypto.hash_password ~params:t.scrypt next)
-        in
-        let*! () =
-          Store.delete_other_ui_sessions t.store ~user_id:u.id ~keep_hash:""
-        in
-        no_content ())
-
 (* API tokens. POST also takes a user's email and password (HTTP Basic), so
    that the first token can be made without the Web UI. *)
 
@@ -761,13 +743,13 @@ let dummy_hash t =
       hash
 
 (* scrypt takes a fraction of a second and a lot of memory. Logins need no
-   token, so at most [scrypt_slots] of them run at once, each in a thread, so
-   that the proxy and the API keep answering meanwhile. *)
+   token, so at most [scrypt_slots] of them run at once, each in a thread. A
+   thread shares the domain's lock with the event loop, so the proxy and the
+   API keep answering meanwhile, but more slowly. *)
 let scrypt_slots = Lwt_pool.create 2 (fun () -> Lwt.return_unit)
 
-let verify_in_thread password ~hash =
-  Lwt_pool.use scrypt_slots (fun () ->
-      Lwt_preemptive.detach (fun () -> Crypto.verify_password password ~hash) ())
+let scrypt_in_thread f =
+  Lwt_pool.use scrypt_slots (fun () -> Lwt_preemptive.detach f ())
 
 let password_user t req ~email ~password =
   let keys = Limiter.keys ~client:(Dream.client req) ~email in
@@ -783,12 +765,50 @@ let password_user t req ~email ~password =
         let hash =
           match found with Some u -> u.password_hash | None -> dummy_hash t
         in
-        let* ok = verify_in_thread password ~hash in
+        let* ok =
+          scrypt_in_thread (fun () -> Crypto.verify_password password ~hash)
+        in
         match found with
         | Some u when ok ->
             Limiter.succeeded t.limiter keys;
             Lwt.return (Ok u)
         | _ -> Lwt.return (Error `Wrong))
+
+(* A failure is recorded as the user it was for. *)
+let record_failed_reauth t ~user_id reason =
+  let+ r = Store.record_failed_reauth t.store ~user_id ~reason in
+  match r with
+  | Ok () -> ()
+  | Error e ->
+      Dream.error (fun log ->
+          log "recording a failed confirmation: %s" (Store.error_message e))
+
+let put_password t req =
+  body_json req [ "current"; "new" ] (fun j ->
+      let*? current = required "current" j in
+      let*? next = required "new" j in
+      let*? () = Master_key.check_password "new password" next in
+      let u = current_user req in
+      (* As at the login, with its limit on failures. *)
+      let* r = password_user t req ~email:u.email ~password:current in
+      match r with
+      | Error (`Too_many m) ->
+          let* () = record_failed_reauth t ~user_id:u.id "too_many_attempts" in
+          error `Too_Many_Requests "too_many_attempts" m
+      | Error (`Store e) -> store_error e
+      | Ok found when found.id = u.id ->
+          let* hash =
+            scrypt_in_thread (fun () ->
+                Crypto.hash_password ~params:t.scrypt next)
+          in
+          let*! () = Store.set_password_hash t.store ~user_id:u.id hash in
+          let*! () =
+            Store.delete_other_ui_sessions t.store ~user_id:u.id ~keep_hash:""
+          in
+          no_content ()
+      | Ok _ | Error `Wrong ->
+          let* () = record_failed_reauth t ~user_id:u.id "wrong_password" in
+          error `Forbidden "forbidden" "the current password is wrong")
 
 let get_tokens t req =
   let u = current_user req in

@@ -8504,6 +8504,49 @@ let reauth_tests =
         in
         let+ r = Master_key.unlock env.store ~master_password:master in
         Alcotest.(check bool) "unchanged" true (Result.is_ok r));
+    test "one's own password in the API is limited, and a wrong one recorded"
+      (fun env ->
+        let change ?client ?(next = "a new password") current =
+          call_json env ?client `PUT "/api/v1/me/password"
+            ~body:
+              (`Assoc [ ("current", `String current); ("new", `String next) ])
+            ()
+        in
+        (* A new password that is refused is not an attempt. *)
+        let* r = change ~next:"short" "wrong password!" in
+        let _ = expect "new password too short" 422 r in
+        let* r = change "wrong password!" in
+        let _ = expect "wrong" 403 r in
+        let* () =
+          check_record "recorded" env ("user.reauth_fail", "wrong_password")
+        in
+        let* () =
+          Lwt_list.iter_s
+            (fun _ ->
+              let+ r = change "wrong password!" in
+              ignore (expect "wrong" 403 r))
+            [ 2; 3; 4; 5 ]
+        in
+        let* r = change owner_password in
+        let j = expect "limited" 429 r in
+        Alcotest.(check string)
+          "code" "too_many_attempts"
+          (to_string (member "error" j));
+        let* () =
+          check_record "limited" env ("user.reauth_fail", "too_many_attempts")
+        in
+        (* The login counts the same failures. *)
+        let* r =
+          call_json env
+            ~auth:(Basic ("owner@example.com", owner_password))
+            `POST "/api/v1/tokens"
+            ~body:(`Assoc [ ("name", `String "after") ])
+            ()
+        in
+        let _ = expect "login limited" 429 r in
+        let+ r = change ~client:"192.0.2.9:1234" owner_password in
+        let _ = expect "from another address" 204 r in
+        ());
     test "the provider must log in the same user, just now" (fun env ->
         with_idp env (fun idp api ->
             let* _ = link env idp "owner-sub" in
