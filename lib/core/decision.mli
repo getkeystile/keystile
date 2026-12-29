@@ -15,8 +15,11 @@ type outcome =
       (** The most specific match is disabled (403). It does not fall back to a
           less specific service. *)
   | Invalid_path of string
-      (** The path has an empty, [.] or [..] segment (400); see {!Path.check}.
-          No service is chosen for it. *)
+      (** {!Path.check} refuses the path, or decoding it would change the
+          service: read with {!Path.decoded}, with or without
+          {!Path.with_slashes}, the path is in a more specific service than the
+          one it matches as it is, or in one where it matches none and the
+          policy is passthrough (400). *)
   | Ambiguous of Service.t list
       (** Several services are equally specific. Saving services prevents this;
           the proxy refuses the request if it happens anyway. *)

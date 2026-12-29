@@ -80,3 +80,10 @@ val matches_host : t -> scheme:scheme -> host:string -> port:int -> bool
 val compare_specificity : t -> t -> int
 (** Positive when the first is more specific: an exact host before a wildcard, a
     set port before any port, then the longer path prefix. *)
+
+val matches_decoded : t -> request -> bool
+(** {!matches}, with the path prefix read by {!Path.decoded}. *)
+
+val compare_decoded : t -> t -> int
+(** {!compare_specificity}, with the path prefixes read by {!Path.decoded} and
+    {!Path.with_slashes}. *)

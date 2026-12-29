@@ -24,7 +24,7 @@ let well_formed s =
   in
   go 0
 
-let decode s =
+let decode ~keep s =
   let b = Buffer.create (String.length s) in
   let n = String.length s in
   let rec go i =
@@ -34,7 +34,7 @@ let decode s =
       let h = Option.get (hex_value s.[i + 1])
       and l = Option.get (hex_value s.[i + 2]) in
       let c = Char.chr ((h * 16) + l) in
-      if is_unreserved c then Buffer.add_char b c
+      if not (keep c) then Buffer.add_char b c
       else (
         Buffer.add_char b '%';
         Buffer.add_char b (Char.uppercase_ascii s.[i + 1]);
@@ -50,7 +50,14 @@ let decode s =
 (* A malformed path is left as it is, for check to refuse: decoding the
    percent-encodings around a stray % could make a new one (%7%41 gives %7A),
    and normalizing again would change the path. *)
-let normalize s = if well_formed s then decode s else s
+let normalize s =
+  if well_formed s then decode ~keep:(fun c -> not (is_unreserved c)) s else s
+
+(* %25 stays, so that what is decoded is not decoded again. *)
+let decoded s =
+  if well_formed s then
+    decode ~keep:(function '%' | '/' | '\\' -> true | _ -> false) s
+  else s
 
 (* A segment before its path parameters: servers such as Tomcat remove
    [;...] from each segment before they resolve . and .. *)
@@ -58,6 +65,37 @@ let without_parameters seg =
   match String.index_opt seg ';' with
   | Some i -> String.sub seg 0 i
   | None -> seg
+
+(* In a normalized path, the hex digits are in upper case. *)
+let with_slashes s =
+  let b = Buffer.create (String.length s) in
+  let slash () =
+    let n = Buffer.length b in
+    if n = 0 || Buffer.nth b (n - 1) <> '/' then Buffer.add_char b '/'
+  in
+  let n = String.length s in
+  let rec go i =
+    if i < n then
+      match s.[i] with
+      | '/' ->
+          slash ();
+          go (i + 1)
+      | '%'
+        when i + 2 < n
+             &&
+             let c = String.sub s (i + 1) 2 in
+             c = "2F" || c = "5C" ->
+          slash ();
+          go (i + 3)
+      | c ->
+          Buffer.add_char b c;
+          go (i + 1)
+  in
+  go 0;
+  Buffer.contents b
+
+let is_dots seg =
+  match without_parameters seg with "." | ".." -> true | _ -> false
 
 let check s =
   if not (String.starts_with ~prefix:"/" s) then Error "must start with /"
@@ -69,10 +107,12 @@ let check s =
     let rec go = function
       | [] | [ "" ] -> Ok ()
       | "" :: _ -> Error "must not contain an empty segment (//)"
-      | seg :: rest -> (
-          match without_parameters seg with
-          | "." | ".." -> Error "must not contain . or .. segments"
-          | _ -> go rest)
+      | seg :: _ when is_dots seg -> Error "must not contain . or .. segments"
+      | seg :: _
+        when List.exists is_dots (String.split_on_char '/' (with_slashes seg))
+        ->
+          Error "must not contain . or .. next to %2F or %5C"
+      | _ :: rest -> go rest
     in
     go (List.tl (String.split_on_char '/' s))
 

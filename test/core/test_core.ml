@@ -132,6 +132,11 @@ let path_tests =
         ("/%7%41", false);
         ("/x%zz", false);
         ("/%", false);
+        ("/api/v4/projects/group%2Fproject/", true);
+        ("/@scope%2F", true);
+        ("/a/..%2Fb/", false);
+        ("/a/b%2f%2e%2e/", false);
+        ("/a%5C../", false);
       ];
     Alcotest.test_case "prefixes are stored normalized" `Quick (fun () ->
         let v p = Result.get_ok (Path.validate_prefix p) in
@@ -168,7 +173,32 @@ let path_tests =
         ("/%6%31dmin/x", false);
         ("/a%", false);
         ("/a%2Fb", true);
+        ("/x/..%2Fadmin", false);
+        ("/x/..%2fadmin", false);
+        ("/x/%2e%2e%2Fadmin", false);
+        ("/x%2F..", false);
+        ("/x/a%2F..%2F..%2Fadmin", false);
+        ("/x/.%2Fadmin", false);
+        ("/x/..;a%2Fadmin", false);
+        ("/x/a%2F..;b%2Fadmin", false);
+        ("/x/..%5Cadmin", false);
+        ("/x/a%5c..", false);
+        ("/x/%2Fa%2F%2Fb%2F", true);
+        ("/x/a..%2F..b%2F.c%2Fd.", true);
       ];
+    Alcotest.test_case "with slashes" `Quick (fun () ->
+        List.iter
+          (fun (p, read) ->
+            Alcotest.(check string) p read (Path.with_slashes p))
+          [
+            ("/", "/");
+            ("/a/b/", "/a/b/");
+            ("/a%2Fb", "/a/b");
+            ("/a%5Cb", "/a/b");
+            ("/%2Fa", "/a");
+            ("/a%2F%2F/b%2F", "/a/b/");
+            ("/a%252Fb%2", "/a%252Fb%2");
+          ]);
   ]
 
 (* Templates and auth *)
@@ -495,6 +525,140 @@ let decision_tests =
         | o -> Alcotest.failf "stray %%: %a" (Alcotest.pp outcome) o);
         Alcotest.check outcome "reserved stays encoded" (Use root)
           (d "/a%2Fdmin/x"));
+    Alcotest.test_case "encoded slashes in names" `Quick (fun () ->
+        let s ?enabled name path_prefix =
+          service ?enabled name "api.example.com" ~path_prefix
+        in
+        let all = service "all" "api.example.com" and root = s "root" "/" in
+        let v4 = s "api-v4" "/api/v4/"
+        and project = s "project" "/api/v4/projects/group%2Fproject/" in
+        let scope = s "scope" "/@scope/"
+        and encoded = s "encoded" "/@scope%2F" in
+        let sites = s "sites" "/webmasters/v3/" in
+        List.iter
+          (fun (services, path, used) ->
+            Alcotest.check outcome path (Use used)
+              (Decision.decide Deny services
+                 (request ~path:(Path.normalize path) "api.example.com")))
+          [
+            (* GitLab: a project's path, and a file's. *)
+            ([ v4 ], "/api/v4/projects/group%2Fproject/issues", v4);
+            ([ v4; project ], "/api/v4/projects/group%2Fproject/issues", project);
+            ([ v4; project ], "/api/v4/projects/other%2Fproject/issues", v4);
+            ( [ v4; project ],
+              "/api/v4/projects/group%2fproject/repository/files/src%2Fmain.rb/raw",
+              project );
+            ( [ v4 ],
+              "/api/v4/projects/1/repository/files/.github%2Fworkflows%2Fci.yml",
+              v4 );
+            (* npm: a scoped package's metadata, and its tarball. *)
+            ([ all ], "/@scope%2Fpkg", all);
+            ([ root ], "/@scope%2fpkg", root);
+            ([ root; scope; encoded ], "/@scope%2Fpkg", encoded);
+            ([ root; scope; encoded ], "/@scope/pkg/-/pkg-1.0.0.tgz", scope);
+            (* Google Search Console: a URL as a segment. *)
+            ( [ root; sites ],
+              "/webmasters/v3/sites/https%3A%2F%2Fwww.example.com%2F/searchAnalytics/query",
+              sites );
+            ([ root; scope ], "/files/a%5Cb", root);
+          ]);
+    Alcotest.test_case "an encoded slash that changes the service" `Quick
+      (fun () ->
+        let s ?enabled name path_prefix =
+          service ?enabled name "api.example.com" ~path_prefix
+        in
+        let all = service "all" "api.example.com" and root = s "root" "/" in
+        let admin = s "admin" "/admin/"
+        and off = s ~enabled:false "admin" "/admin/" in
+        let d ?(policy = Decision.Deny) services path =
+          Decision.decide policy services
+            (request ~path:(Path.normalize path) "api.example.com")
+        in
+        let refused what = function
+          | Decision.Invalid_path _ -> ()
+          | o -> Alcotest.failf "%s: %a" what (Alcotest.pp outcome) o
+        in
+        List.iter
+          (fun path ->
+            refused path (d [ root; off ] path);
+            refused path (d [ all; off ] path);
+            refused path (d [ root; admin ] path);
+            refused path (d ~policy:Passthrough [ off ] path))
+          [
+            "/admin%2Fx";
+            "/admin%2fx";
+            "/%2Fadmin/x";
+            "/%2F%2Fadmin%2Fx";
+            "/admin%5Cx";
+          ];
+        (* The length of a prefix counts as it is read: /b%2F is /b/. *)
+        refused "/b%2Fx/y"
+          (d [ s "wide" "/b%2F"; s ~enabled:false "part" "/b/x/" ] "/b%2Fx/y");
+        (* The message says which service, and how to allow the path. *)
+        (match d [ root; s "scope" "/@scope/" ] "/@scope%2Fpkg" with
+        | Invalid_path m ->
+            Alcotest.(check string)
+              "message"
+              "decoded, it is in the path prefix /@scope/ of service scope; to \
+               allow it as it is, add a service whose path prefix is written \
+               as the path is, such as /a%2F for /a/"
+              m
+        | o -> Alcotest.failf "scope: %a" (Alcotest.pp outcome) o);
+        (match d [ root; off ] "/admin%2Fx" with
+        | Invalid_path m ->
+            Alcotest.(check string)
+              "message, disabled"
+              "decoded, it is in the path prefix /admin/ of service admin, \
+               which is disabled"
+              m
+        | o -> Alcotest.failf "disabled: %a" (Alcotest.pp outcome) o);
+        let closed = s ~enabled:false "closed" "/admin%2F" in
+        Alcotest.check outcome "a disabled one, read as another"
+          (Service_disabled closed)
+          (d [ closed; s "part" "/admin/x/" ] "/admin%2Fx/y");
+        (* Nothing else changes. *)
+        Alcotest.check outcome "no service, deny" Host_not_allowed
+          (d [ admin ] "/admin%2Fx");
+        Alcotest.check outcome "no service, passthrough" Forward_unmatched
+          (d ~policy:Passthrough [ admin ] "/other%2Fx");
+        Alcotest.check outcome "a disabled one" (Service_disabled off)
+          (d [ root; off ] "/admin/a%2Fb"));
+    Alcotest.test_case "an encoded character that changes the service" `Quick
+      (fun () ->
+        let s ?enabled name path_prefix =
+          service ?enabled name "api.example.com" ~path_prefix
+        in
+        let root = s "root" "/" in
+        let d services path =
+          Decision.decide Deny services
+            (request ~path:(Path.normalize path) "api.example.com")
+        in
+        List.iter
+          (fun (prefix, path) ->
+            match d [ root; s ~enabled:false "off" prefix ] path with
+            | Invalid_path _ -> ()
+            | o -> Alcotest.failf "%s: %a" path (Alcotest.pp outcome) o)
+          [
+            ("/@scope/", "/%40scope/pkg");
+            ("/@scope/", "/%40scope%2Fpkg");
+            ("/%40scope/", "/@scope/pkg");
+            (* %2F kept, as in the prefix. *)
+            ("/@scope%2F", "/%40scope%2Fpkg");
+            ("/v1/m:delete", "/v1/m%3Adelete");
+            ("/caf\xc3\xa9/", "/caf%C3%A9/x");
+          ];
+        let scope = s "scope" "/@scope/"
+        and encoded = s "encoded" "/%40scope/" in
+        List.iter
+          (fun (services, path, used) ->
+            Alcotest.check outcome path (Use used) (d services path))
+          [
+            ([ root; scope ], "/x/%40y", root);
+            ([ root; scope; encoded ], "/%40scope/pkg", encoded);
+            ([ root; scope; encoded ], "/@scope/pkg", scope);
+            (* Decoded once: %2540 is %40, not @. *)
+            ([ root; scope ], "/%2540scope/pkg", root);
+          ]);
     Alcotest.test_case "same rule is ambiguous" `Quick (fun () ->
         let other = service "other" "api.example.com" in
         Alcotest.(check bool) "same_rule" true (Service.same_rule exact other);
@@ -682,6 +846,36 @@ let properties =
           | Use _ | Forward_unmatched | Service_disabled _ ->
               List.for_all segment_ok segments && not (List.mem "" inner)
           | Invalid_path _ | Host_not_allowed | Ambiguous _ -> true);
+      QCheck2.Test.make
+        ~name:
+          "with slashes, no other service is more specific than the one used"
+        ~count:5000
+        QCheck2.Gen.(
+          triple
+            (list_size (int_range 0 8) gen_service)
+            gen_request
+            (list_size (int_range 1 4)
+               (pair
+                  (oneof_list [ "/"; "%2F"; "%5C"; "%2F%2F" ])
+                  (oneof_list [ "api"; "v1"; "apix"; "x" ]))))
+        (fun (services, r, segments) ->
+          let services = saved services in
+          let path =
+            "/" ^ String.concat "" (List.map (fun (sep, s) -> sep ^ s) segments)
+          in
+          QCheck2.assume (Result.is_ok (Path.check path));
+          let read = { r with Service.path = Path.with_slashes path } in
+          let r = { r with Service.path } in
+          let others = List.filter (fun s -> Service.matches s read) services in
+          match Decision.decide Passthrough services r with
+          | Use s ->
+              List.for_all
+                (fun t -> Service.compare_specificity t s <= 0)
+                others
+          | Forward_unmatched -> others = []
+          | Service_disabled s -> not s.enabled
+          | Invalid_path _ -> others <> [] && path <> read.path
+          | Host_not_allowed | Ambiguous _ -> false);
       QCheck2.Test.make ~name:"normalizing a path twice changes nothing"
         ~count:5000
         QCheck2.Gen.(
@@ -914,7 +1108,15 @@ let request_syntax_tests =
     Alcotest.test_case "targets" `Quick (fun () ->
         List.iter
           (fun t -> ok t (Request_syntax.check_target t))
-          [ "/"; "/a/b?c=d&e=%0A"; "/caf\xc3\xa9"; "/a%5Cb"; "/a?b=\\" ];
+          [
+            "/";
+            "/a/b?c=d&e=%0A";
+            "/caf\xc3\xa9";
+            "/a%5Cb";
+            "/a?b=\\";
+            "/a%23b";
+            "/a?b=#";
+          ];
         List.iter
           (fun t -> bad (String.escaped t) (Request_syntax.check_target t))
           [
@@ -926,6 +1128,8 @@ let request_syntax_tests =
             "/a?b=\x7f";
             "/a\\..\\b";
             "/a\\b?c";
+            "/a#b";
+            "/a/..#";
           ]);
     Alcotest.test_case "headers" `Quick (fun () ->
         List.iter
