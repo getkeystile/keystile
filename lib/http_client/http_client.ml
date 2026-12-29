@@ -53,7 +53,7 @@ let read_body ic resp ~max_body =
   in
   go ()
 
-type counter = { mutable read : int; mutable limit : int }
+type counter = { mutable read : int; mutable limit : int; mutable whole : bool }
 
 let limited counter ic =
   Lwt_io.make ~mode:Lwt_io.Input (fun dst off len ->
@@ -62,6 +62,7 @@ let limited counter ic =
       counter.read <- counter.read + n;
       if counter.read > counter.limit then
         Lwt.fail_with "the response is too large"
+      else if n = 0 && counter.whole then Lwt.fail End_of_file
       else (
         Lwt_bytes.blit_from_bytes b 0 dst off n;
         Lwt.return n))
@@ -199,7 +200,10 @@ let exchange ~authenticator ~allow_address ~max_body meth uri ~headers body =
           (* The status line and the headers have no limit of their own in
              cohttp: the whole response, head and body, is limited. *)
           let ic =
-            Ic.create (limited { read = 0; limit = max_body + max_head } ic)
+            Ic.create
+              (limited
+                 { read = 0; limit = max_body + max_head; whole = false }
+                 ic)
           in
           let* resp = Resp.read ic in
           match resp with

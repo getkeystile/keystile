@@ -20,10 +20,10 @@ Credential values are never in the log.
 | `method`, `scheme`, `host`, `port` | The request. |
 | `path` | The path as the agent sent it, without the query. |
 | `service_name` | The service that matched, or null. |
-| `decision` | `injected`, `passthrough`, `denied` or `error`. |
-| `credential_keys` | The names of the credentials used. |
+| `decision` | `injected` or `passthrough` when the upstream's response was passed on, `denied` when keystile refused the request and sent nothing upstream, or `error`. |
+| `credential_keys` | The names of the credentials used. When it is empty, none was sent upstream. In an `error` row, the ones named may have reached it. |
 | `status` | The status sent to the agent. |
-| `upstream_status`, `error` | What the upstream answered, or what went wrong. |
+| `upstream_status`, `error` | What the upstream answered, or what went wrong. Both, when a response [ended early](/keystile/how-it-works/proxy-flow/#messages-that-end-early) or the agent stopped reading it. |
 | `duration_ms`, `request_bytes`, `response_bytes` | How long, and how much. |
 
 The text that comes from the agent's request (`method`, `host`, `path`,

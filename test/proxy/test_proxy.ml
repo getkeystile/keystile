@@ -503,6 +503,8 @@ type env = {
   cfg : Proxy.config;
   upstream_connections : int ref;
       (** The connections that both upstreams accepted. *)
+  listeners : Lwt_unix.file_descr list ref;
+      (** Closed after the test, with the proxy's. *)
 }
 
 let all_addresses =
@@ -625,6 +627,7 @@ let with_env ?(allow_private = all_addresses)
     }
   in
   let* listener = Proxy.listen loopback in
+  let listeners = ref [ listener ] in
   Lwt.async (fun () -> Proxy.accept_loop cfg listener);
   Lwt.finalize
     (fun () ->
@@ -643,9 +646,13 @@ let with_env ?(allow_private = all_addresses)
           upstream_ca;
           cfg;
           upstream_connections;
+          listeners;
         })
     (fun () ->
-      Lwt.catch (fun () -> Lwt_unix.close listener) (fun _ -> Lwt.return_unit))
+      Lwt_list.iter_s
+        (fun fd ->
+          Lwt.catch (fun () -> Lwt_unix.close fd) (fun _ -> Lwt.return_unit))
+        !listeners)
 
 let proxy_auth env = "Basic " ^ Base64.encode_string (env.token ^ ":main")
 
@@ -670,8 +677,10 @@ let plain_get env token =
     env.plain_port
     (Base64.encode_string (token ^ ":main"))
 
-let connect_proxy env =
+(* With [reset], closing the connection resets it. *)
+let connect_proxy ?(reset = false) env =
   let fd = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  if reset then Lwt_unix.setsockopt_optint fd Unix.SO_LINGER (Some 0);
   let* () =
     Lwt_unix.connect fd
       (Unix.ADDR_INET (Unix.inet_addr_loopback, env.proxy_port))
@@ -711,8 +720,10 @@ let send oc s =
   Lwt_io.flush oc
 
 (* CONNECT, then TLS with the keystile CA. *)
-let tunnel env ?(host = "api.test") ?auth () =
-  let* ic, oc = connect_proxy env in
+let tunnel env ?(host = "api.test") ?(port = env.tls_port) ?auth ?conn () =
+  let* ic, oc =
+    match conn with Some c -> Lwt.return c | None -> connect_proxy env
+  in
   let auth = Option.value auth ~default:(proxy_auth env) in
   let* () =
     send oc
@@ -721,7 +732,7 @@ let tunnel env ?(host = "api.test") ?auth () =
           Host: %s:%d\r\n\
           Proxy-Authorization: %s\r\n\
           \r\n"
-         host env.tls_port host env.tls_port auth)
+         host port host port auth)
   in
   let* code, _ = read_head ic in
   if code <> 200 then Lwt.return (Error code)
@@ -1877,6 +1888,502 @@ let e2e_tests =
             Alcotest.(check int) "served once it closes" 200 r.status));
   ]
 
+(* Messages byte for byte, whole and cut off, with an upstream that the test
+   scripts, over TLS and over plain HTTP. *)
+
+type script = {
+  serve : Lwt_io.input_channel -> Lwt_io.output_channel -> unit Lwt.t;
+      (** One connection, which closes when it returns. *)
+  reset : bool;  (** Whether it closes with a reset. *)
+}
+
+(* A service on [scripted.test] for the upstream that [script] plays; its
+   port, and the connections it accepted. *)
+let scripted env ~tls ?(substitutions = []) script =
+  let* listener = Proxy.listen loopback in
+  env.listeners := listener :: !(env.listeners);
+  let port = port_of listener and connections = ref 0 in
+  let cert, key = get (Ca.leaf env.upstream_ca ~now:(now ()) "scripted.test") in
+  let config =
+    match Tls.Config.server ~certificates:(`Single ([ cert ], key)) () with
+    | Ok c -> c
+    | Error (`Msg m) -> Alcotest.fail m
+  in
+  let connection fd =
+    let* ic, oc =
+      if tls then
+        let+ t = Tls_lwt.Unix.server_of_fd config fd in
+        Tls_lwt.of_t t
+      else
+        Lwt.return
+          ( Lwt_io.of_fd ~mode:Lwt_io.Input fd,
+            Lwt_io.of_fd ~mode:Lwt_io.Output fd )
+    in
+    let* () = script.serve ic oc in
+    let* () = Lwt_io.flush oc in
+    if script.reset then (
+      Lwt_unix.setsockopt_optint fd Unix.SO_LINGER (Some 0);
+      Lwt_unix.close fd)
+    else Lwt_io.close oc
+  in
+  let rec accept () =
+    let* fd, _ = Lwt_unix.accept listener in
+    incr connections;
+    Lwt.async (fun () ->
+        Lwt.catch (fun () -> connection fd) (fun _ -> Lwt.return_unit));
+    accept ()
+  in
+  Lwt.async (fun () -> Lwt.catch accept (fun _ -> Lwt.return_unit));
+  let+ _ =
+    ok "scripted"
+      (Store.create_service env.store ~vault_id:env.vault.id
+         (bearer_service ~host:"scripted.test" ~port ~substitutions "scripted"))
+  in
+  (port, connections)
+
+type agent = {
+  ic : Ic.t;
+  oc : Lwt_io.output_channel;
+  request : string -> string;  (** The start of a request with a method. *)
+  hang_up : unit -> unit Lwt.t;
+      (** Closes the connection, without a TLS closure alert first. *)
+}
+
+(* An agent connected to it through the proxy. *)
+let agent ?reset env ~tls ~port =
+  let* ((raw_ic, raw_oc) as conn) = connect_proxy ?reset env in
+  let hang_up () =
+    let* () = Lwt_io.flush raw_oc in
+    Lwt_io.close raw_oc
+  in
+  if tls then
+    let+ t = tunnel env ~host:"scripted.test" ~port ~conn () in
+    match t with
+    | Ok (ic, oc) ->
+        let request meth =
+          Printf.sprintf "%s /x HTTP/1.1\r\nHost: scripted.test\r\n" meth
+        in
+        { ic; oc; request; hang_up }
+    | Error c -> Alcotest.failf "CONNECT: %d" c
+  else
+    let request meth =
+      Printf.sprintf
+        "%s http://scripted.test:%d/x HTTP/1.1\r\nProxy-Authorization: %s\r\n"
+        meth port (proxy_auth env)
+    in
+    Lwt.return { ic = Ic.create raw_ic; oc = raw_oc; request; hang_up }
+
+(* Reads until [enough] of what has come, or until the connection ends. *)
+let read_until read ?(enough = fun _ -> false) buf =
+  let rec go () =
+    if enough (Buffer.contents buf) then Lwt.return_unit
+    else
+      let* s = Lwt.catch read (fun _ -> Lwt.return "") in
+      if s = "" then Lwt.return_unit
+      else (
+        Buffer.add_string buf s;
+        go ())
+  in
+  go ()
+
+let over_both name f =
+  [
+    e2e ("TLS: " ^ name) (fun env -> f env ~tls:true);
+    e2e ("plain HTTP: " ^ name) (fun env -> f env ~tls:false);
+  ]
+
+(* The one row that a request leaves. *)
+let the_row env =
+  let* _ = logs_until env (fun l -> l <> []) in
+  (* A second row would follow at once. *)
+  let* () = Lwt_unix.sleep 0.05 in
+  let+ l = logs env in
+  match l with
+  | [ (row : Store.log_entry) ] -> row
+  | l -> Alcotest.failf "%d log rows" (List.length l)
+
+(* Sends [s] so that each CR and each LF starts a read of its own: cohttp's
+   [read_line] gives [None] for an empty line that its buffer does not hold
+   yet, as for the end of the connection. *)
+let send_in_pieces oc s =
+  let rec go i =
+    if i >= String.length s then Lwt.return_unit
+    else
+      let rec stop j =
+        if j < String.length s && s.[j] <> '\r' && s.[j] <> '\n' then
+          stop (j + 1)
+        else j
+      in
+      let j = stop (i + 1) in
+      let* () = send oc (String.sub s i (j - i)) in
+      let* () = Lwt_unix.sleep 0.002 in
+      go j
+  in
+  go 0
+
+let last = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlast"
+
+(* The upstream answers [response] to the first request, and then [last]. *)
+let whole ?(meth = "GET") ?expected ?(closes = false) name response =
+  let expected = Option.value expected ~default:response in
+  let both write name =
+    over_both name (fun env ~tls ->
+        let first = ref true in
+        let serve ic oc =
+          let* _ = Req.read (Ic.create ic) in
+          let r = if !first then response else last in
+          first := false;
+          write oc r
+        in
+        let* port, _ = scripted env ~tls { serve; reset = false } in
+        let* { ic; oc; request; _ } = agent env ~tls ~port in
+        let* () = send oc (request meth ^ "\r\n") in
+        let got = Buffer.create 256 in
+        let expected = if closes then expected else expected ^ last in
+        let* () =
+          if closes then Lwt.return_unit else send oc (request "GET" ^ "\r\n")
+        in
+        let* () =
+          read_until
+            (fun () -> Ic.read ic 4096)
+            ~enough:(fun s ->
+              (not closes) && String.length s >= String.length expected)
+            got
+        in
+        Alcotest.(check string) "received" expected (Buffer.contents got);
+        let requests = if closes then 1 else 2 in
+        let+ rows = logs_until env (fun l -> List.length l >= requests) in
+        Alcotest.(check (list (option string)))
+          "logged errors"
+          (List.init requests (fun _ -> None))
+          (List.map (fun (row : Store.log_entry) -> row.error) rows))
+  in
+  both Lwt_io.write name @ both send_in_pieces (name ^ ", in pieces")
+
+(* An upload that comes in pieces arrives whole, streamed or replaced in. *)
+let whole_upload ?substitutions name body ~arrives =
+  over_both name (fun env ~tls ->
+      let got = Buffer.create 256 in
+      let serve ic oc =
+        let read () = Lwt_io.read ~count:4096 ic in
+        let* () =
+          read_until read ~enough:(String.ends_with ~suffix:arrives) got
+        in
+        Lwt_io.write oc last
+      in
+      let* port, _ =
+        scripted env ~tls ?substitutions { serve; reset = false }
+      in
+      let* { ic; oc; request; _ } = agent env ~tls ~port in
+      let* () = send oc (request "PUT") in
+      let* () = send_in_pieces oc body in
+      let* r = read_response ic in
+      Alcotest.(check int) "status" 200 r.status;
+      let+ row = the_row env in
+      Alcotest.(check (option string)) "logged error" None row.error)
+
+let switching =
+  "HTTP/1.1 101 Switching Protocols\r\n\
+   Upgrade: websocket\r\n\
+   Connection: Upgrade\r\n\
+   \r\n"
+
+(* A connection relayed after 101, which the upstream ends with a close or a
+   reset: nothing of keystile's own is written into it. *)
+let relayed ~reset name =
+  over_both name (fun env ~tls ->
+      let serve ic oc =
+        let ic = Ic.create ic in
+        let* _ = Req.read ic in
+        let* () = send_in_pieces oc switching in
+        let* () = send oc "hello" in
+        let* s = Ic.read ic 4 in
+        let* () = send oc ("; got " ^ s) in
+        (* Until the agent has read it. *)
+        let* _ = Ic.read ic 4 in
+        Lwt.return_unit
+      in
+      let* port, _ = scripted env ~tls { serve; reset } in
+      let* { ic; oc; request; _ } = agent env ~tls ~port in
+      let* () =
+        send oc
+          (request "GET" ^ "Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+      in
+      let got = Buffer.create 256 in
+      let read () = Ic.read ic 4096 in
+      let* () = read_until read ~enough:(contains ~sub:"hello") got in
+      let* () = send oc "ping" in
+      let* () = read_until read ~enough:(contains ~sub:"got ping") got in
+      let* () = send oc "done" in
+      let* () = read_until read got in
+      Alcotest.(check string)
+        "received"
+        (switching ^ "hello; got ping")
+        (Buffer.contents got);
+      let+ row = the_row env in
+      Alcotest.(check int) "logged status" 101 row.status)
+
+let whole_tests =
+  List.concat
+    [
+      whole "a response with a length"
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+      whole "an empty response" "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+      whole "HEAD" ~meth:"HEAD"
+        "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n";
+      whole "204" "HTTP/1.1 204 No Content\r\nX-A: b\r\n\r\n";
+      whole "304" "HTTP/1.1 304 Not Modified\r\nContent-Length: 1000\r\n\r\n";
+      whole "chunks with a trailer"
+        "HTTP/1.1 200 OK\r\n\
+         Transfer-Encoding: chunked\r\n\
+         \r\n\
+         5;a=b\r\n\
+         hello\r\n\
+         0\r\n\
+         X-Sum: 1\r\n\
+         \r\n"
+        ~expected:
+          "HTTP/1.1 200 OK\r\n\
+           transfer-encoding: chunked\r\n\
+           \r\n\
+           5\r\n\
+           hello\r\n\
+           0\r\n\
+           \r\n";
+      whole "a response without a length ends with the connection" ~closes:true
+        "HTTP/1.1 200 OK\r\nX-A: b\r\n\r\nhello"
+        ~expected:"HTTP/1.1 200 OK\r\nX-A: b\r\nconnection: close\r\n\r\nhello";
+      whole "informational responses"
+        "HTTP/1.1 100 Continue\r\n\
+         \r\n\
+         HTTP/1.1 103 Early Hints\r\n\
+         Link: a\r\n\
+         \r\n\
+         HTTP/1.1 200 OK\r\n\
+         Content-Length: 2\r\n\
+         \r\n\
+         hi"
+        ~expected:"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi";
+      whole_upload "an upload in pieces"
+        "Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nX-Sum: 1\r\n\r\n"
+        ~arrives:"\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+      whole_upload "an upload to replace in, in pieces"
+        ~substitutions:[ sub ~surfaces:[ Substitution.Body ] () ]
+        "Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+        ~arrives:"\r\n\r\nhello";
+      relayed ~reset:false "a connection relayed after 101";
+      relayed ~reset:true "a reset after 101 adds no response";
+    ]
+
+let part = String.make 900 'a'
+
+(* [keys]: the credentials that may have reached the upstream. *)
+let check_row (row : Store.log_entry) ~status ~decision ~keys =
+  Alcotest.(check int) "logged status" status row.status;
+  Alcotest.(check string) "logged decision" decision row.decision;
+  Alcotest.(check (list string)) "logged keys" keys row.credential_keys
+
+let part_seen = contains ~sub:"aaa"
+
+(* The upstream sends [response], and ends the connection once the agent has
+   part of the body. *)
+let cut_response ~reset name response =
+  over_both name (fun env ~tls ->
+      let cut, cut_now = Lwt.wait () in
+      let serve ic oc =
+        let* _ = Req.read (Ic.create ic) in
+        let* () = send oc response in
+        cut
+      in
+      let* port, _ = scripted env ~tls { serve; reset } in
+      let* { ic; oc; request; _ } = agent env ~tls ~port in
+      let* () = send oc (request "GET" ^ "\r\n") in
+      let got = Buffer.create 2048 in
+      let read () = Ic.read ic 4096 in
+      let* () = read_until read ~enough:part_seen got in
+      Lwt.wakeup_later cut_now ();
+      (* Ends well before the timeouts: the proxy closes the connection. *)
+      let* () = read_until read got in
+      let got = Buffer.contents got in
+      Alcotest.(check bool)
+        "the response has started" true
+        (String.starts_with ~prefix:"HTTP/1.1 200 OK\r\n" got);
+      Alcotest.(check bool)
+        "no second response" false
+        (contains ~sub:"HTTP/1.1 502" got || contains ~sub:"upstream_error" got);
+      Alcotest.(check bool)
+        "no last chunk" false
+        (contains ~sub:"\r\n0\r\n" got);
+      let+ row = the_row env in
+      Alcotest.(check int) "logged status" 200 row.status;
+      Alcotest.(check (option int))
+        "logged upstream status" (Some 200) row.upstream_status;
+      Alcotest.(check bool) "logged bytes" true (row.response_bytes > 0);
+      Alcotest.(check (option string))
+        "logged error" (Some "the response body from upstream ended early")
+        row.error)
+
+let check_writing_failed (row : Store.log_entry) =
+  Alcotest.(check bool)
+    "logged error" true
+    (String.starts_with ~prefix:"writing to the agent failed: "
+       (Option.value row.error ~default:""))
+
+(* The agent closes the connection while the response is on its way. *)
+let agent_leaves =
+  over_both "the agent leaves before the end of a response" (fun env ~tls ->
+      let serve ic oc =
+        let* _ = Req.read (Ic.create ic) in
+        let* () = send oc "HTTP/1.1 200 OK\r\nX-A: b\r\n\r\n" in
+        (* Until the proxy closes the connection. *)
+        let rec go () =
+          let* () = send oc part in
+          go ()
+        in
+        go ()
+      in
+      let* port, _ = scripted env ~tls { serve; reset = false } in
+      let* { ic; oc; request; hang_up; _ } = agent env ~tls ~port in
+      let* () = send oc (request "GET" ^ "\r\n") in
+      let* () =
+        read_until
+          (fun () -> Ic.read ic 4096)
+          ~enough:part_seen (Buffer.create 2048)
+      in
+      let* () = hang_up () in
+      let+ row = the_row env in
+      check_row row ~status:200 ~decision:"injected" ~keys:[ "TOKEN" ];
+      check_writing_failed row)
+
+(* The agent resets the connection before the upstream answers with 101. *)
+let agent_leaves_before_101 =
+  over_both "the agent leaves before a 101" (fun env ~tls ->
+      let arrived, arrive = Lwt.wait () and left, leave = Lwt.wait () in
+      let serve ic oc =
+        let ic = Ic.create ic in
+        let* _ = Req.read ic in
+        Lwt.wakeup_later arrive ();
+        let* () = left in
+        let* () = send oc switching in
+        (* Until the proxy closes the connection. *)
+        let+ _ = Ic.read ic 1 in
+        ()
+      in
+      let* port, _ = scripted env ~tls { serve; reset = false } in
+      let* { oc; request; hang_up; _ } = agent ~reset:true env ~tls ~port in
+      let* () =
+        send oc
+          (request "GET" ^ "Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+      in
+      let* () = arrived in
+      let* () = hang_up () in
+      (* Until the proxy's socket has the reset. *)
+      let* () = Lwt_unix.sleep 0.05 in
+      Lwt.wakeup_later leave ();
+      let+ row = the_row env in
+      check_row row ~status:101 ~decision:"injected" ~keys:[ "TOKEN" ];
+      Alcotest.(check (option int))
+        "logged upstream status" (Some 101) row.upstream_status;
+      (* Over TLS the head is still in a buffer when the row is written. *)
+      if not tls then check_writing_failed row)
+
+(* The upstream closes before the empty line that ends the head. *)
+let cut_head =
+  over_both "a head that ends early gives 502" (fun env ~tls ->
+      let serve ic oc =
+        let* _ = Req.read (Ic.create ic) in
+        Lwt_io.write oc "HTTP/1.1 200 OK\r\nContent-Length: 10"
+      in
+      let* port, _ = scripted env ~tls { serve; reset = false } in
+      let* { ic; oc; request; _ } = agent env ~tls ~port in
+      let* () = send oc (request "GET" ^ "\r\n") in
+      let* r = read_response ic in
+      Alcotest.(check int) "status" 502 r.status;
+      let+ row = the_row env in
+      check_row row ~status:502 ~decision:"error" ~keys:[ "TOKEN" ];
+      Alcotest.(check (option string))
+        "logged error" (Some "upstream closed the connection") row.error)
+
+(* The agent sends [body], and closes the connection once the upstream has
+   part of it. *)
+let cut_upload ~reset name body =
+  over_both name (fun env ~tls ->
+      let got = Buffer.create 2048 in
+      let arrived, arrive = Lwt.wait () and ended, finish = Lwt.wait () in
+      let serve ic _ =
+        let read () = Lwt_io.read ~count:4096 ic in
+        let* () = read_until read ~enough:part_seen got in
+        Lwt.wakeup_later arrive ();
+        let+ () = read_until read got in
+        Lwt.wakeup_later finish ()
+      in
+      let* port, _ = scripted env ~tls { serve; reset = false } in
+      let* { oc; request; hang_up; _ } = agent ~reset env ~tls ~port in
+      let* () = send oc (request "PUT" ^ body) in
+      let* () = arrived in
+      let* () = hang_up () in
+      let* () = ended in
+      Alcotest.(check bool)
+        "no last chunk upstream" false
+        (contains ~sub:"\r\n0\r\n" (Buffer.contents got));
+      let+ row = the_row env in
+      check_row row ~status:400 ~decision:"error" ~keys:[ "TOKEN" ];
+      Alcotest.(check bool) "logged bytes" true (row.request_bytes > 0);
+      Alcotest.(check (option string))
+        "logged error" (Some "the request body ended early") row.error)
+
+(* The same, to a service that replaces placeholders in the body. *)
+let cut_replaced_upload ~reset name body =
+  over_both name (fun env ~tls ->
+      let serve _ _ = Lwt.return_unit in
+      let* port, connections =
+        scripted env ~tls
+          ~substitutions:[ sub ~surfaces:[ Substitution.Body ] () ]
+          { serve; reset = false }
+      in
+      let* { oc; request; hang_up; _ } = agent ~reset env ~tls ~port in
+      let* () = send oc (request "PUT" ^ body) in
+      (* Until the proxy has read the head: a reset drops what it has not. *)
+      let* () = Lwt_unix.sleep 0.05 in
+      let* () = hang_up () in
+      let+ row = the_row env in
+      Alcotest.(check int) "connections upstream" 0 !connections;
+      check_row row ~status:400 ~decision:"denied" ~keys:[];
+      Alcotest.(check (option string))
+        "logged error" (Some "the request body ended early") row.error)
+
+let cut_tests =
+  let sized = "Content-Length: 1000\r\n\r\n" ^ part in
+  let chunked = "Transfer-Encoding: chunked\r\n\r\n" in
+  let in_a_chunk = chunked ^ "3e8\r\n" ^ part in
+  let between_chunks = chunked ^ "384\r\n" ^ part ^ "\r\n" in
+  let ok = "HTTP/1.1 200 OK\r\n" in
+  List.concat
+    (cut_head :: agent_leaves :: agent_leaves_before_101
+    :: cut_response ~reset:true "a response without a length, reset"
+         (ok ^ "X-A: b\r\n\r\n" ^ part)
+    :: List.concat_map
+         (fun (what, message) ->
+           [
+             cut_response ~reset:false
+               ("a response closed " ^ what)
+               (ok ^ message);
+             cut_response ~reset:true ("a response reset " ^ what) (ok ^ message);
+             cut_upload ~reset:false ("an upload closed " ^ what) message;
+             cut_upload ~reset:true ("an upload reset " ^ what) message;
+             cut_replaced_upload ~reset:false
+               ("an upload to replace in, closed " ^ what)
+               message;
+             cut_replaced_upload ~reset:true
+               ("an upload to replace in, reset " ^ what)
+               message;
+           ])
+         [
+           ("before its length", sized);
+           ("in a chunk", in_a_chunk);
+           ("between chunks", between_chunks);
+         ])
+
 (* The upstreams whose keys are long enough, and those that are refused. *)
 let upstream_tls_tests =
   List.map
@@ -2320,6 +2827,8 @@ let () =
          ("agent tokens", agent_token_tests);
          ("http", http_tests);
          ("control characters", control_tests);
+         ("whole transfers", whole_tests);
+         ("cut off transfers", cut_tests);
          ("upstream TLS", upstream_tls_tests);
          ("OAuth", oauth_tests);
          ("OAuth on two servers", two_servers);

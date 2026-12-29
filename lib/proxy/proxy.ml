@@ -86,7 +86,7 @@ type conn = {
 }
 
 let conn_of (ic, oc) =
-  let count = { Http_client.read = 0; limit = max_int } in
+  let count = { Http_client.read = 0; limit = max_int; whole = false } in
   { ic = Ic.create (Http_client.limited count ic); oc; count }
 
 (* Sessions and agent tokens *)
@@ -458,24 +458,38 @@ let max_body_read = 128 * 1024
 
 exception Line_too_long of [ `Agent | `Upstream ]
 
+(* The connection ended before the message did. *)
+exception Ended_early of [ `Agent | `Upstream ]
+
 (* [read], counted on [conn]: fails with [Line_too_long side] past
-   {!max_body_read}. *)
-let bounded side conn read () =
+   {!max_body_read}, and with [Ended_early side] when the connection breaks, or
+   ends first, unless its end is the end of the body ([whole] is false). *)
+let bounded ?(whole = true) side conn read () =
   conn.count.read <- 0;
   conn.count.limit <- max_body_read;
+  conn.count.whole <- whole;
   Lwt.finalize
     (fun () ->
       Lwt.catch read (fun e ->
-          if conn.count.read > conn.count.limit then
-            Lwt.fail (Line_too_long side)
-          else Lwt.fail e))
+          Log.debug (fun m -> m "body: %s" (Printexc.to_string e));
+          Lwt.fail
+            (if conn.count.read > conn.count.limit then Line_too_long side
+             else Ended_early side)))
     (fun () ->
       conn.count.limit <- max_int;
+      conn.count.whole <- false;
       Lwt.return_unit)
 
 let line_too_long_message = function
   | `Agent -> "a line of the request body is too long"
   | `Upstream -> "a line of the response body from upstream is too long"
+
+let ended_early_message = function
+  | `Agent -> "the request body ended early"
+  | `Upstream -> "the response body from upstream ended early"
+
+let writing_failed_message e =
+  "writing to the agent failed: " ^ Printexc.to_string e
 
 let rec copy_body read write count =
   let* chunk = read () in
@@ -560,7 +574,8 @@ let rec forward cfg session ~client ~scheme ~(target : Target.t)
       ~scheme:scheme_name ~target
       ~path:(Request_syntax.escape path)
   in
-  let refuse ?service_name ?(keys = []) ?proposals_url ~decision err message =
+  let refuse ?service_name ?(keys = []) ?(request_bytes = 0) ?proposals_url
+      ~decision err message =
     let* () =
       ignore_errors (fun () ->
           send_error ?proposals_url client err ~message ~host:(Some target.host)
@@ -573,6 +588,7 @@ let rec forward cfg session ~client ~scheme ~(target : Target.t)
           service_name;
           keys;
           error = Some message;
+          request_bytes;
         }
     in
     Lwt.return `Close
@@ -687,6 +703,7 @@ let rec forward cfg session ~client ~scheme ~(target : Target.t)
                                 `String (Rewrite.apply_body s value r.headers b))
                           (function
                             | Line_too_long side -> Lwt.return (`Too_long side)
+                            | Ended_early side -> Lwt.return (`Ended side)
                             | e -> Lwt.fail e)
                     | _ -> Lwt.return (if has_body then `Stream else `Empty)
                   in
@@ -694,6 +711,9 @@ let rec forward cfg session ~client ~scheme ~(target : Target.t)
                   | `Too_long side ->
                       refuse ?service_name ~decision:"denied" Error.Bad_request
                         (line_too_long_message side)
+                  | `Ended side ->
+                      refuse ?service_name ~decision:"denied" Error.Bad_request
+                        (ended_early_message side)
                   | `Too_large ->
                       refuse ?service_name ~decision:"denied"
                         Error.Body_too_large
@@ -735,39 +755,47 @@ let rec forward cfg session ~client ~scheme ~(target : Target.t)
                         | Some _ -> "injected"
                         | None -> "passthrough"
                       in
+                      (* What may have reached the upstream: the credentials,
+                         and how much of the body. *)
+                      let sent = ref [] and request_bytes = ref 0 in
+                      let refuse_sent ~decision err message =
+                        refuse ?service_name ~keys:!sent
+                          ~request_bytes:!request_bytes ~decision err message
+                      in
                       Lwt.catch
                         (fun () ->
                           let* up = connect_upstream cfg ~scheme target in
+                          sent := keys;
                           Lwt.finalize
                             (fun () ->
                               exchange cfg ~client ~up ~req ~upstream_req ~body
-                                ~read ~log ~decision ~service_name ~keys)
+                                ~read ~log ~decision ~service_name ~keys
+                                ~request_bytes)
                             up.close)
                         (function
                           | Line_too_long `Agent ->
-                              refuse ?service_name ~decision:"denied"
-                                Error.Bad_request
+                              refuse_sent ~decision:"error" Error.Bad_request
                                 (line_too_long_message `Agent)
-                          | Line_too_long `Upstream ->
-                              refuse ?service_name ~decision:"error"
-                                Error.Upstream_error
-                                (line_too_long_message `Upstream)
+                          | Ended_early `Agent ->
+                              refuse_sent ~decision:"error" Error.Bad_request
+                                (ended_early_message `Agent)
                           | Upstream (err, m) ->
-                              refuse ?service_name
+                              refuse_sent
                                 ~decision:
                                   (if err = Error.Forbidden_address then
                                      "denied"
                                    else "error")
                                 err m
                           | e ->
-                              (* The exchange broke off, maybe after part of
-                                 the response was sent: log it and close. *)
-                              refuse ?service_name ~decision:"error"
-                                Error.Upstream_error (Printexc.to_string e))))))
+                              (* Before the response started: {!exchange}
+                                 does not fail after that. *)
+                              refuse_sent ~decision:"error" Error.Upstream_error
+                                (Printexc.to_string e))))))
 
+(* Fails only while nothing of a response has been written to [client].
+   [request_bytes] counts the body as it goes upstream. *)
 and exchange cfg ~client ~up ~req ~upstream_req ~body ~read ~log ~decision
-    ~service_name ~keys =
-  let request_bytes = ref 0 in
+    ~service_name ~keys ~request_bytes =
   let* () =
     Req.write ~flush:false
       (fun writer ->
@@ -795,27 +823,35 @@ and exchange cfg ~client ~up ~req ~upstream_req ~body ~read ~log ~decision
      cannot hold the connection by sending 1xx forever. *)
   up.conn.count.read <- 0;
   up.conn.count.limit <- max_response_head;
+  up.conn.count.whole <- true;
   let* resp =
-    Lwt.catch
-      (fun () -> Lwt_unix.with_timeout cfg.limits.response_timeout read_final)
-      (function
-        | Lwt_unix.Timeout ->
-            Lwt.fail
-              (Upstream
-                 ( Error.Upstream_timeout,
-                   Printf.sprintf "no response from upstream within %g s"
-                     cfg.limits.response_timeout ))
-        | _ when up.conn.count.read > up.conn.count.limit ->
-            Lwt.fail
-              (Upstream
-                 ( Error.Upstream_error,
-                   Printf.sprintf
-                     "the response head from upstream is larger than %d KiB"
-                     (max_response_head / 1024) ))
-        | e -> Lwt.fail e)
+    Lwt.finalize
+      (fun () ->
+        Lwt.catch
+          (fun () ->
+            Lwt_unix.with_timeout cfg.limits.response_timeout read_final)
+          (function
+            | Lwt_unix.Timeout ->
+                Lwt.fail
+                  (Upstream
+                     ( Error.Upstream_timeout,
+                       Printf.sprintf "no response from upstream within %g s"
+                         cfg.limits.response_timeout ))
+            | _ when up.conn.count.read > up.conn.count.limit ->
+                Lwt.fail
+                  (Upstream
+                     ( Error.Upstream_error,
+                       Printf.sprintf
+                         "the response head from upstream is larger than %d KiB"
+                         (max_response_head / 1024) ))
+            | End_of_file -> Lwt.return `Eof
+            | e -> Lwt.fail e))
+      (fun () ->
+        (* The body is streamed, each read limited by {!bounded}. *)
+        up.conn.count.limit <- max_int;
+        up.conn.count.whole <- false;
+        Lwt.return_unit)
   in
-  (* The body is streamed, each read limited by {!bounded}. *)
-  up.conn.count.limit <- max_int;
   match resp with
   | `Eof | `Invalid _ ->
       let message =
@@ -827,7 +863,7 @@ and exchange cfg ~client ~up ~req ~upstream_req ~body ~read ~log ~decision
   | `Ok resp ->
       let status = Cohttp.Code.code_of_status resp.status in
       let headers = Header.to_list resp.headers |> Rewrite.strip_hop_by_hop in
-      let finish ~response_bytes ~keep =
+      let finish ?error ~response_bytes ~keep () =
         let* () =
           log
             {
@@ -836,7 +872,7 @@ and exchange cfg ~client ~up ~req ~upstream_req ~body ~read ~log ~decision
               keys;
               status;
               upstream_status = Some status;
-              error = None;
+              error;
               request_bytes = !request_bytes;
               response_bytes;
             }
@@ -844,15 +880,24 @@ and exchange cfg ~client ~up ~req ~upstream_req ~body ~read ~log ~decision
         Lwt.return (if keep then `Keep else `Close)
       in
       if status = 101 then
-        let* () =
-          Resp.write_header
-            { resp with headers = Header.of_list headers }
-            client.oc
+        let* error =
+          Lwt.catch
+            (fun () ->
+              let* () =
+                Resp.write_header
+                  { resp with headers = Header.of_list headers }
+                  client.oc
+              in
+              let+ () = Lwt_io.flush client.oc in
+              None)
+            (fun e -> Lwt.return (Some (writing_failed_message e)))
         in
-        let* () = Lwt_io.flush client.oc in
-        let* (_ : [ `Keep | `Close ]) = finish ~response_bytes:0 ~keep:false in
-        let* () = relay client up.conn in
-        Lwt.return `Close
+        let* outcome = finish ?error ~response_bytes:0 ~keep:false () in
+        let+ () =
+          if error = None then ignore_errors (fun () -> relay client up.conn)
+          else Lwt.return_unit
+        in
+        outcome
       else
         let no_body = no_response_body ~meth:req.meth status in
         let encoding = Header.get_transfer_encoding resp.headers in
@@ -871,20 +916,39 @@ and exchange cfg ~client ~up ~req ~upstream_req ~body ~read ~log ~decision
         in
         let out = { resp with headers = Header.of_list headers } in
         let response_bytes = ref 0 in
-        let* () =
-          if no_body then Resp.write_header out client.oc
-          else
-            let reader = Resp.make_body_reader resp up.conn.ic in
-            Resp.write ~flush:false
-              (fun writer ->
-                copy_body
-                  (bounded `Upstream up.conn (fun () ->
-                       Resp.read_body_chunk reader))
-                  (Resp.write_body writer) response_bytes)
-              out client.oc
+        (* Without a length, the end of the connection is that of the body. *)
+        let whole = encoding <> Cohttp.Transfer.Unknown in
+        let* error =
+          Lwt.catch
+            (fun () ->
+              let* () =
+                if no_body then Resp.write_header out client.oc
+                else
+                  let reader = Resp.make_body_reader resp up.conn.ic in
+                  Resp.write ~flush:false
+                    (fun writer ->
+                      copy_body
+                        (bounded ~whole `Upstream up.conn (fun () ->
+                             Resp.read_body_chunk reader))
+                        (Resp.write_body writer) response_bytes)
+                    out client.oc
+              in
+              let+ () = Lwt_io.flush client.oc in
+              None)
+            (fun e ->
+              (* Part of the response is out. Whatever keystile wrote now would
+                 be read as the rest of it, so it only closes the connection:
+                 the agent sees that the body is not whole. *)
+              let+ () = ignore_errors (fun () -> Lwt_io.flush client.oc) in
+              Some
+                (match e with
+                | Line_too_long side -> line_too_long_message side
+                | Ended_early side -> ended_early_message side
+                | e -> writing_failed_message e))
         in
-        let* () = Lwt_io.flush client.oc in
-        finish ~response_bytes:!response_bytes ~keep
+        finish ?error ~response_bytes:!response_bytes
+          ~keep:(keep && error = None)
+          ()
 
 (* Inside a tunnel: requests in origin form, for the host of CONNECT *)
 

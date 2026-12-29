@@ -97,6 +97,32 @@ flag allows shorter keys. The same holds for OpenID Connect providers, token
 endpoints and an HTTPS Web API. See
 [ADR 048](https://github.com/getkeystile/keystile/blob/main/docs/adr/048-refuse-tls-keys-under-2048-bits.md).
 
+## Messages that end early
+
+A connection can close or be reset before the end of a message: before all
+of its `Content-Length`, or before its last chunk. keystile does not pass
+such a message on as a whole one.
+
+- **The agent's request**: keystile closes the connection to the upstream
+  and leaves the body incomplete there. When the service replaces
+  placeholders in the body, keystile sends nothing upstream. The request
+  gets 400, which the request log has even when the agent is no longer there
+  to read it.
+- **The upstream's response, in its status line or headers**: the agent gets
+  502.
+- **The upstream's response, in its body**: the agent already has the status,
+  so keystile passes on what came and closes the connection. The body is
+  then shorter than its `Content-Length`, or has no last chunk, which HTTP
+  clients report: `curl` exits with 18. The
+  [request log](/keystile/how-it-works/request-log/) says why in `error`.
+- **The agent stops reading a response**: the request log has the status that
+  was sent, and an error that begins with "writing to the agent failed".
+
+A response with neither a `Content-Length` nor chunks has no other end than
+that of its connection, so one that is cut short looks whole to the agent.
+A chunk size that is not a number, or whose line ends in LF without CR, ends
+the body as the last chunk does, in either direction.
+
 ## Plain HTTP
 
 For plain HTTP, the client sends an absolute-form request, such as
