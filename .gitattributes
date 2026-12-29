@@ -1,0 +1,2 @@
+# GitHub takes dune's cram tests for Raku: leave them out of the language statistics.
+*.t -linguist-detectable
