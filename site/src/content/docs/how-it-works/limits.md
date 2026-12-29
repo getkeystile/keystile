@@ -62,7 +62,7 @@ These are fixed.
 | A form of the Web UI | 64 KiB | 413, before the body is read |
 | A body in which the proxy replaces placeholders | 1 MiB | 413, and the placeholders are not replaced |
 | The status lines and headers of an upstream's response, with informational responses | about 64 KiB | 502 |
-| A chunk's size line, or the trailer, in either direction | 128 KiB | 400 for the agent's request. The upstream's response is cut off. |
+| A chunk's size line, or the trailer, in either direction | 128 KiB | 400 for the agent's request. The upstream's response [ends early](/keystile/how-it-works/proxy-flow/#messages-that-end-early). |
 
 ## Flags
 

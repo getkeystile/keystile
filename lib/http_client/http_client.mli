@@ -20,13 +20,21 @@ val form : (string * string) list -> string
 val form_encode : string -> string
 (** One value of {!form}. *)
 
-type counter = { mutable read : int; mutable limit : int }
-(** Bytes read through {!limited}, and how many it may read. *)
+type counter = {
+  mutable read : int;  (** Bytes read through {!limited}. *)
+  mutable limit : int;  (** How many it may read. *)
+  mutable whole : bool;
+      (** Whether the end of the connection is an error: while a message that
+          says where it ends is read. *)
+}
 
 val limited : counter -> Lwt_io.input_channel -> Lwt_io.input_channel
 (** A channel that reads from another one, and fails once more than
     [counter.limit] bytes were read: cohttp reads a status line and headers of
-    any length. Raising [counter.limit] lifts the limit, after the head, say. *)
+    any length. Raising [counter.limit] lifts the limit, after the head, say. At
+    the end of the other channel it fails with [End_of_file] while
+    [counter.whole]: cohttp takes that end for the end of the message, and its
+    [read_line] gives [None] for some lines that did arrive too. *)
 
 val max_head : int
 (** 16 KiB: room for a response's status line and headers. *)
