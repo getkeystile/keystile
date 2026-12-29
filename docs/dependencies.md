@@ -86,12 +86,24 @@ dependencies that an update brings are the latest when it opens the pull
 request. In its pull requests too, look at `git diff package-lock.json` and
 at when each new package was published, as in steps 2 and 3.
 
-`overrides` in `site/package.json` raises a package that its parents hold
-back. It holds `css-what` at 8.1.0, which fixes GHSA-4x64-245j-54h4,
-GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff: `svgo` 4.1.0, which Astro
-depends on, asks for `^7.0.0`. css-what 8 changed only in being ESM only,
-and `svgo` and `css-select` 6 import it as ESM. Drop the override when
-`svgo` asks for `^8.1.0` itself.
+`overrides` in `site/package.json` raises packages that their parents hold
+back. `svgo` 4.1.0, which Astro depends on, holds back two:
+
+- `css-what` at 8.1.0 fixes GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and
+  GHSA-9j36-46c5-8qff; `svgo` asks for `^7.0.0`. The only breaking change of
+  css-what 8.0.0 is being ESM only, and `svgo` imports it as ESM.
+- `css-select` at 7.0.0 brings `domutils` 4.1.2, which fixes
+  GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr, GHSA-f3vc-4w2g-4762,
+  GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp and GHSA-qx47-vpjg-465w; `svgo`
+  asks for `^6.0.0`, which needs `domutils` 3. `domutils` is not raised
+  alone: version 4 no longer exports `isTag`, which the default adapter of
+  css-select 6 uses. Two advisories about slow matching, CVE-2026-156578 and
+  CVE-2026-160132, remain in css-select 6.0.0 and 7.0.0, with no fixed version
+  yet; `npm audit` does not list them. The build does not run `svgo`, since the
+  site sets no `svgOptimizer`. Raise the override when a fixed version is out.
+
+Drop both when `svgo` asks for `css-select` `^7.0.0` and `css-what` `^8.1.0`
+itself.
 
 ## opam lower bounds
 
