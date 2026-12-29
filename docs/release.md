@@ -13,7 +13,7 @@ the container image take it from there. Set the new version in your shell
 first; the commands below use it:
 
 ```sh
-VERSION=0.2.1
+VERSION=0.2.2
 ```
 
 1. Open a pull request that sets the version in `lib/keystile.ml` and where
@@ -112,7 +112,7 @@ VERSION=0.2.0
 ## What the Release workflow does
 
 `.github/workflows/release.yml` checks that the tag is the version. Then it
-does the following. `0.2.1` stands for the version.
+does the following. `0.2.2` stands for the version.
 Harden-Runner lets the Linux jobs connect only to the destinations they list,
 and records those of the macOS job
 ([ADR 049](adr/049-monitor-the-runners-network-with-harden-runner.md)).
@@ -122,17 +122,17 @@ and records those of the macOS job
   `doctor`).
 - It builds the container image of the Linux binary with Nix on amd64 and
   arm64, and tries it (`init`, then the server answers). It pushes it as
-  `ghcr.io/getkeystile/keystile:0.2.1-amd64` or `-arm64`.
+  `ghcr.io/getkeystile/keystile:0.2.2-amd64` or `-arm64`.
 - Once all of them have passed, it joins the two images as
-  `ghcr.io/getkeystile/keystile:0.2.1`, and attests the image's provenance.
+  `ghcr.io/getkeystile/keystile:0.2.2`, and attests the image's provenance.
 - It writes `checksums.txt` and attests the provenance of the archives,
   `install.sh` and `checksums.txt` in one attestation. It copies the
   attestation's Sigstore bundle once for each archive, as
-  `keystile_0.2.1_<os>_<arch>.intoto.jsonl`
+  `keystile_0.2.2_<os>_<arch>.intoto.jsonl`
   ([ADR 039](adr/039-attach-the-attestation-bundle-to-the-release.md)).
 - It makes a **draft** GitHub release with all of these files at once:
-  `keystile_0.2.1_darwin_arm64.tar.gz`, `keystile_0.2.1_linux_amd64.tar.gz`,
-  `keystile_0.2.1_linux_arm64.tar.gz`, their `.intoto.jsonl` bundles,
+  `keystile_0.2.2_darwin_arm64.tar.gz`, `keystile_0.2.2_linux_amd64.tar.gz`,
+  `keystile_0.2.2_linux_arm64.tar.gz`, their `.intoto.jsonl` bundles,
   `install.sh` and `checksums.txt`. `install.sh` is the install script from
   the tagged commit. Publishing makes the release immutable, so no file is
   added after the draft.
