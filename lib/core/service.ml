@@ -136,14 +136,20 @@ let same_rule a b =
 type scheme = Http | Https
 type request = { scheme : scheme; host : string; port : int; path : string }
 
-(* Without a port, a service is for HTTPS on 443 only, so that a credential
-   never goes out in plain HTTP unless the owner sets the port. *)
+let https_port = 443
+
+(* Without a port, or with 443, a service is for HTTPS on 443 only, so that a
+   credential never goes out in plain HTTP unless the owner sets another
+   port. *)
 let matches_host t ~scheme ~host ~port =
   Host_pattern.matches t.rule.host host
   &&
-  match t.rule.port with
-  | None -> scheme = Https && port = 443
-  | Some p -> p = port
+  let p = Option.value t.rule.port ~default:https_port in
+  p = port && (scheme = Https || p <> https_port)
+
+let same_port a b =
+  let port t = Option.value t.rule.port ~default:https_port in
+  port a = port b
 
 let matches t (r : request) =
   matches_host t ~scheme:r.scheme ~host:r.host ~port:r.port

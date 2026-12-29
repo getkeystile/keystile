@@ -113,7 +113,7 @@ from the checks shared with the Web API, are shown in English.
 | All vaults | The vaults the user is in, with their numbers of services, credentials and agents. For an owner, the other vaults too, marked as not joined. Create a vault, or join or delete one from its ⋯ menu. |
 | Join | For an owner who opens a vault they are not in: a button to join as its admin. |
 | Vault | The tabs below. |
-| Service form | Host, port (empty means HTTPS on 443 only), path prefix, the auth type and its fields, substitutions and where they apply, and whether it is enabled. Credential keys are chosen from the vault's keys. A new service can start from a template, which fills the form and links the provider's document. |
+| Service form | Host, port (empty or 443 means HTTPS on 443 only), path prefix, the auth type and its fields, substitutions and where they apply, and whether it is enabled. Credential keys are chosen from the vault's keys. A new service can start from a template, which fills the form and links the provider's document. |
 | Agents | Agents, their vaults and active sessions. Create, delete, create a session (the token and the environment are shown once), revoke one, and create or revoke run tokens (shown once). Owners also create or revoke agent tokens (shown once), and see who created each. |
 | Users | Users, their roles and their linked accounts. Create one with a role, change the role, delete, create a link URL (shown once), unlink. |
 | Account | Change the password. Create API tokens (shown once) and revoke them. Link and unlink accounts. |

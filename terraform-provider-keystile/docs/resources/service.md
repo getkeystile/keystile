@@ -48,7 +48,7 @@ resource "keystile_service" "example" {
 
 - `enabled` (Boolean) A disabled service denies its requests. Defaults to true.
 - `path_prefix` (String) Only paths that start with it, such as /v1/; any path if unset.
-- `port` (Number) Only this port, in HTTPS or plain HTTP; HTTPS on 443 only if unset.
+- `port` (Number) Only this port, in HTTPS or plain HTTP; HTTPS on 443 only if unset or 443.
 - `substitution_headers` (List of String) Headers where placeholders are replaced, compared case-insensitively, such as Authorization. A request with a placeholder in another header, in the path or in another query parameter is refused. Name only headers that the upstream does not show back in responses. Defaults to none.
 - `substitution_query_params` (List of String) Query parameters where placeholders are replaced, compared case-sensitively. Defaults to none.
 - `substitutions` (Attributes List) Placeholders that the agent puts in requests, replaced with credential values. (see [below for nested schema](#nestedatt--substitutions))
