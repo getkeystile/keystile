@@ -1921,9 +1921,11 @@ components:
         path_prefix:
           description: >-
             Starts with `/`, and has no query, fragment, `.` or `..` segment
-            (also when percent-encoded), empty segment, or `%` that two hex
-            digits do not follow (422). Stored with percent-encoded unreserved
-            characters decoded and the other hex digits in upper case. See
+            (also when percent-encoded or next to `%2F` or `%5C`), empty
+            segment, or `%` that two hex digits do not follow (422). Stored
+            with percent-encoded unreserved characters decoded and the other
+            hex digits in upper case. `%2F` stays as it is, and `/` does not
+            match it. See
             [Hosts and paths](https://getkeystile.github.io/keystile/how-it-works/services/#hosts-and-paths).
           type: [string, "null"]
         auth:

@@ -20,6 +20,8 @@ let check_target t =
     Error "the target has a control character or a space"
   else if String.contains path '\\' then
     Error "the path has a backslash; write it as %5C"
+  else if String.contains path '#' then
+    Error "the path has a #; write it as %23"
   else Ok ()
 
 let check_header (name, value) =

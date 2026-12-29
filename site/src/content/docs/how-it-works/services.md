@@ -24,7 +24,11 @@ request to `api.github.com`, as `Authorization: Bearer <value>`:
 - Without a port, a service matches HTTPS on port 443 only, so that a
   credential never goes out in plain HTTP by accident. With a port, it
   matches that port in HTTPS and in plain HTTP.
-- The path prefix is optional, such as `/api/`.
+- The path prefix is optional, such as `/api/`. To limit what a credential
+  reaches, name the prefixes that you allow. Do not allow a wide prefix and
+  disable a service inside it: a server can have more than one way to write
+  a path, such as `/Admin/` for `/admin/`, and keystile knows only the one
+  in the service.
 
 When several services match, the most specific one wins: an exact host
 before a wildcard, a set port before no port, then the longest path prefix.
@@ -126,7 +130,8 @@ any other.
 - A path prefix matches whole bytes of the path before the query, after
   decoding percent-encoded unreserved characters only.
 - The proxy refuses with 400 any path with a `.` or `..` segment, also when
-  percent-encoded or followed by path parameters (`..;`, `.;x`), or with an
+  percent-encoded, followed by path parameters (`..;`, `.;x`) or next to an
+  encoded slash (`..%2Fx`), or with an
   empty segment (`//`). A path prefix cannot
   have them either. Servers resolve such segments, so `/api/../admin` would
   match `/api/` but reach `/admin`.
@@ -145,6 +150,20 @@ any other.
   a `..` or `..;` segment stays, and a request that it would match is refused with
   400. `keystile doctor` lists both kinds: change or delete the service, or
   reject the pending proposal.
+- Other percent-encoded characters, such as `%2F` (`/`), `%5C` (`\`) and
+  `%40` (`@`), are matched and forwarded as they are. Some APIs need them:
+  GitLab takes a project as `group%2Fproject`, npm a scoped package as
+  `@scope%2Fpkg`. Many servers decode them, so the proxy refuses a path with
+  400 when, decoded, it would belong to a more specific service than the one
+  it matches. With the policy `passthrough`, it also refuses a path that
+  matches no service but would match one decoded. `%2F` and `%5C` are read
+  both as they are and as `/`. For example, next to a service for `/`, a
+  service for `/@scope/` does not take `/@scope%2Fpkg` or `/%40scope/pkg`,
+  and the service for `/` does not take them either. To allow
+  `/@scope%2Fpkg`, add a service for `/@scope%2F` with the same host and
+  port. That service does not take `/@scope/pkg`: to disable both, name both.
+  See
+  [ADR 050](https://github.com/getkeystile/keystile/blob/main/docs/adr/050-refuse-paths-that-change-service-when-decoded.md).
 - The proxy also refuses with 400 a request whose path has a backslash
-  (`\`), which some servers read as `/`. Write it as `%5C`, which is
-  forwarded as it is.
+  (`\`), which some servers read as `/`, or a `#`, which starts a fragment.
+  Write them as `%5C` and `%23`.
