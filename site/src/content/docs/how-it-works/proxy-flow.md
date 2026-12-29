@@ -128,7 +128,8 @@ the body as the last chunk does, in either direction.
 For plain HTTP, the client sends an absolute-form request, such as
 `GET http://api.example.com/x`, to the proxy, with `Proxy-Authorization` on
 each request. keystile applies step 5 without TLS, and sets the `Host`
-header from the request target. Only services with a port match plain HTTP.
+header from the request target. Only services with a port other than 443
+match plain HTTP.
 
 The hop from the agent to the proxy is plain HTTP in both cases. See
 [Keep the proxy on a trusted network](/keystile/deploy/network/).

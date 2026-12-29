@@ -667,7 +667,8 @@ let decision_tests =
         with
         | Ambiguous _ -> ()
         | _ -> Alcotest.fail "expected Ambiguous");
-    Alcotest.test_case "without a port, HTTPS on 443 only" `Quick (fun () ->
+    Alcotest.test_case "without a port or with 443, HTTPS on 443 only" `Quick
+      (fun () ->
         let d ?scheme ?port r =
           Decision.decide Deny [ exact ] (request ?scheme ?port r)
         in
@@ -682,6 +683,19 @@ let decision_tests =
         Alcotest.check outcome "set port, http" (Use http)
           (Decision.decide Deny [ http ]
              (request ~scheme:Http ~port:8080 "api.example.com"));
+        let https = service "https" "api.example.com" ~port:443 in
+        Alcotest.check outcome "port 443, https" (Use https)
+          (Decision.decide Deny [ https ] (request "api.example.com"));
+        Alcotest.check outcome "port 443, http" Host_not_allowed
+          (Decision.decide Deny [ https ]
+             (request ~scheme:Http "api.example.com"));
+        let other = service "other" "api.example.com" ~port:8443 in
+        List.iter
+          (fun scheme ->
+            Alcotest.check outcome "port 8443, both" (Use other)
+              (Decision.decide Deny [ other ]
+                 (request ~scheme ~port:8443 "api.example.com")))
+          Service.[ Http; Https ];
         Alcotest.(check bool)
           "connect to another port" false
           (Decision.connect_allowed Deny [ exact ] ~host:"api.example.com"
@@ -1017,8 +1031,11 @@ let proposal_check_tests =
         let repos = service "repos" "api.github.com" ~path_prefix:"/repos" in
         check "port 80" [ "a" ]
           (warning_kinds [ gh ] (service "plain" "api.github.com" ~port:80));
-        check "port 443 is not HTTPS-only" [ "a"; "b" ]
-          (warning_kinds [ gh ] (service "four" "api.github.com" ~port:443));
+        let four = service "four" "api.github.com" ~port:443 in
+        check "port 443 is where no port goes" [ "b" ]
+          (warning_kinds [ gh ] four);
+        check "and the other way" []
+          (warning_kinds [ four ] (service "none" "api.github.com"));
         check "a wider path" [ "a" ]
           (warning_kinds [ repos ] (service "all" "api.github.com"));
         check "a path inside: covered, not new" [ "b" ]
@@ -1048,6 +1065,9 @@ let proposal_check_tests =
           (warning_kinds [ gh ] (service "ghx" "github.example"));
         check "port" [ "a"; "c" ]
           (warning_kinds [ gh ] (service "ghx" "api.github.com" ~port:8443));
+        let four = service "ghx" "api.github.com" ~port:443 in
+        check "port 443 added" [ "c" ] (warning_kinds [ gh ] four);
+        check "port 443 removed" [ "c" ] (warning_kinds [ four ] gh);
         check "path only" []
           (warning_kinds [ gh ]
              (service "ghx" "api.github.com" ~path_prefix:"/v3")));

@@ -74,8 +74,11 @@ type request = { scheme : scheme; host : string; port : int; path : string }
 val matches : t -> request -> bool
 
 val matches_host : t -> scheme:scheme -> host:string -> port:int -> bool
-(** A service with a port matches that port, in HTTP or HTTPS. A service without
-    a port matches HTTPS on port 443 only. *)
+(** A service without a port, or with port 443, matches HTTPS on port 443 only.
+    One with another port matches that port, in HTTP or HTTPS. *)
+
+val same_port : t -> t -> bool
+(** Whether both match the same ports and schemes: 443 is the same as none. *)
 
 val compare_specificity : t -> t -> int
 (** Positive when the first is more specific: an exact host before a wildcard, a

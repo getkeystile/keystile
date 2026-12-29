@@ -17,7 +17,7 @@
 (*    same label and domain) or a wildcard of one label (any label of the *)
 (*    domain). Ports follow the same rule as exact and wildcard hosts     *)
 (*    (a set port beats no port) and are left out, as is the scheme: a    *)
-(*    service without a port matches HTTPS on 443 only.                   *)
+(*    service without a port, or with 443, matches HTTPS on 443 only.     *)
 (*  - A path is a sequence of segments, and a path prefix is a sequence   *)
 (*    of whole segments. keystile compares a prefix byte by byte, so /api  *)
 (*    also matches /apix; a prefix that ends with /, such as /api/, works  *)

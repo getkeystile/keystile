@@ -1814,8 +1814,8 @@ let join_page req (v : Store.vault) =
 
 (* Services *)
 
-(* Where a service goes: the host, the port when one is set (without one,
-   only HTTPS on 443 matches), and the path prefix. *)
+(* Where a service goes: the host, the port when one is set (without one, or
+   with 443, only HTTPS on 443 matches), and the path prefix. *)
 let target (s : Service.t) =
   span
     [ class_ "sub mono" ]

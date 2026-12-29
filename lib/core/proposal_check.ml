@@ -12,8 +12,7 @@ let destination (s : Service.t) =
   ^ Option.fold ~none:"" ~some:(Printf.sprintf ":%d") s.rule.port
   ^ Option.value s.rule.path_prefix ~default:""
 
-(* Whether some request could match both rules. A rule without a port matches
-   HTTPS on 443 only. *)
+(* Whether some request could match both rules. *)
 let overlap (a : Service.t) (b : Service.t) =
   let hosts =
     match (a.rule.host, b.rule.host) with
@@ -22,19 +21,13 @@ let overlap (a : Service.t) (b : Service.t) =
         Host_pattern.matches w x
     | Wildcard x, Wildcard y -> x = y
   in
-  let ports =
-    match (a.rule.port, b.rule.port) with
-    | None, None -> true
-    | Some p, None | None, Some p -> p = 443
-    | Some p, Some q -> p = q
-  in
   let paths =
     match (a.rule.path_prefix, b.rule.path_prefix) with
     | None, _ | _, None -> true
     | Some p, Some q ->
         Path.has_prefix ~prefix:p q || Path.has_prefix ~prefix:q p
   in
-  hosts && ports && paths
+  hosts && Service.same_port a b && paths
 
 let warnings ~policy ~existing ~keys (s : Service.t) =
   let others = List.filter (fun (e : Service.t) -> e.name <> s.name) existing in
@@ -55,14 +48,13 @@ let warnings ~policy ~existing ~keys (s : Service.t) =
               existing
           in
           (* Whether every request that [s] matches, [e] matches too: the
-             same port (a rule without one is HTTPS on 443 only, so it cannot
-             stand for [Some 443]), and a path inside [e]'s. *)
+             same port, and a path inside [e]'s. *)
           let reaches (e : Service.t) =
             List.mem key (Service.keys e)
             && (match (e.rule.host, s.rule.host) with
               | (Wildcard _ as w), Exact h -> Host_pattern.matches w h
               | a, b -> Host_pattern.equal a b)
-            && e.rule.port = s.rule.port
+            && Service.same_port e s
             &&
             match (e.rule.path_prefix, s.rule.path_prefix) with
             | None, _ -> true
@@ -84,6 +76,8 @@ let warnings ~policy ~existing ~keys (s : Service.t) =
     | [] -> []
     | l -> [ Covers l ]
   in
+  (* The port as it is written, not Service.same_port: a service that drops 443
+     matches the same requests, but may lose them to another service. *)
   let moves =
     match current with
     | Some e when host e <> host s || e.rule.port <> s.rule.port ->

@@ -1922,6 +1922,9 @@ components:
           description: A host name, or `*.` followed by a domain.
           type: string
         port:
+          description: >-
+            Without it, or with 443, HTTPS on 443 only. Any other port is
+            matched in HTTPS and in plain HTTP.
           type: [integer, "null"]
         path_prefix:
           description: >-

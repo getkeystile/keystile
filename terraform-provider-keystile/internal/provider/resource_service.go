@@ -55,7 +55,7 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Required:    true,
 			},
 			"port": schema.Int64Attribute{
-				Description: "Only this port, in HTTPS or plain HTTP; HTTPS on 443 only if unset.",
+				Description: "Only this port, in HTTPS or plain HTTP; HTTPS on 443 only if unset or 443.",
 				Optional:    true,
 			},
 			"path_prefix": schema.StringAttribute{

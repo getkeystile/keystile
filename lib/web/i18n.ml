@@ -661,7 +661,9 @@ let en =
     host = "Host";
     host_hint = "matches its subdomains.";
     port = "Port";
-    port_hint = "HTTPS on 443 only if empty.";
+    port_hint =
+      "HTTPS on 443 only if empty or 443. Any other port also matches plain \
+       HTTP.";
     path_prefix = "Path prefix";
     path_hint = "Every path if empty. Write a % as %25.";
     enabled = "Enabled";
@@ -1258,7 +1260,7 @@ let ja =
     host = "ホスト";
     host_hint = "と書くと、そのサブドメインに一致します。";
     port = "ポート";
-    port_hint = "空なら HTTPS の 443 だけ。";
+    port_hint = "空か 443 なら HTTPS の 443 だけ。ほかのポートは平文の HTTP にも当たります。";
     path_prefix = "パスの接頭辞";
     path_hint = "空ならすべてのパス。% は %25 と書く。";
     enabled = "有効";

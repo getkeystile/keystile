@@ -21,9 +21,11 @@ request to `api.github.com`, as `Authorization: Bearer <value>`:
 - The host is exact, such as `api.example.com`, or a wildcard of one
   label: `*.example.com` matches `a.example.com`, but not `example.com` or
   `a.b.example.com`. IPv4 addresses are allowed as exact hosts.
-- Without a port, a service matches HTTPS on port 443 only, so that a
-  credential never goes out in plain HTTP by accident. With a port, it
-  matches that port in HTTPS and in plain HTTP.
+- Without a port, or with port 443, a service matches HTTPS on port 443
+  only, so that a credential never goes out in plain HTTP by accident. With
+  another port, it matches that port in HTTPS and in plain HTTP, and the
+  agent chooses which: set such a port only where you trust the network
+  between keystile and the upstream.
 - The path prefix is optional, such as `/api/`. To limit what a credential
   reaches, name the prefixes that you allow. Do not allow a wide prefix and
   disable a service inside it: a server can have more than one way to write
