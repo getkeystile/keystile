@@ -67,7 +67,7 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Start here',
-          items: ['start/install', 'start/getting-started'],
+          items: ['start/why-keystile', 'start/install', 'start/getting-started'],
         },
         {
           label: 'Setting up agents',
@@ -117,6 +117,7 @@ export default defineConfig({
             'how-it-works/web-ui',
             { slug: 'how-it-works/limits', label: 'Limits' },
             'how-it-works/components',
+            'how-it-works/why-ocaml',
             'how-it-works/data-model',
           ],
         },
