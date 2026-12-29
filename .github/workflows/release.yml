@@ -46,7 +46,7 @@ jobs:
       # channels.nixos.org (Nix's flake registry), ghcr.io and
       # pkg-containers.githubusercontent.com are for the push on tags.
       - name: Monitor the runner's network (ADR 049)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -142,7 +142,7 @@ jobs:
       # Runs only on tags, so no pull request tries this list: an update of
       # an action or a tool used here has to be checked for new destinations.
       - name: Monitor the runner's network (ADR 049)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -207,7 +207,7 @@ jobs:
       # One list for pull requests, main and tags; the r2 host is where Cachix
       # has uploads sent. macOS has no block (ADR 049).
       - name: Monitor the runner's network (ADR 049)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: ${{ runner.os == 'Linux' && 'block' || 'audit' }}
           allowed-endpoints: >
@@ -292,7 +292,7 @@ jobs:
     steps:
       # Runs only on tags, as manifest does: check updates in the same way.
       - name: Monitor the runner's network (ADR 049)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
