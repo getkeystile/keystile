@@ -87,7 +87,7 @@
   (kdf
    (and
     :with-test
-    (>= 1.0)))
+    (>= 1.1)))
   (alcotest-lwt
    (and
     :with-test

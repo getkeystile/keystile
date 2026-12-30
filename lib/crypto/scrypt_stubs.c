@@ -6,6 +6,9 @@
 #include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
+#if OPENSSL_VERSION_NUMBER < 0x30000000L
+#error "keystile needs OpenSSL 3.0 or later"
+#endif
 #include <openssl/provider.h>
 
 #include <caml/alloc.h>

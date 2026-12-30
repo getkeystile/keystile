@@ -42,7 +42,7 @@ depends: [
   "cmdliner" {>= "1.3"}
   "dream" {>= "1.0.0"}
   "alcotest" {with-test & >= "1.7"}
-  "kdf" {with-test & >= "1.0"}
+  "kdf" {with-test & >= "1.1"}
   "alcotest-lwt" {with-test & >= "1.7"}
   "qcheck-core" {with-test & >= "0.91"}
   "qcheck-alcotest" {with-test & >= "0.91"}
