@@ -1,6 +1,6 @@
 # ADR 010: Use scrypt and mirage-crypto for keys and passwords
 
-- Status: Accepted
+- Status: Accepted; `kdf` replaced by OpenSSL in [051](051-compute-scrypt-with-openssl-one-at-a-time.md)
 - Date: 2026-12-03
 
 ## Context
