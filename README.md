@@ -83,6 +83,7 @@ Homebrew, mise, aqua, single binaries, the container image and Nix are in
 
 The documents are on [the website](https://getkeystile.github.io/keystile/).
 
+- [Why keystile?](https://getkeystile.github.io/keystile/start/why-keystile/): how it compares with giving an agent its keys, and when not to use it.
 - [Getting started](https://getkeystile.github.io/keystile/start/getting-started/): the first vault, service and agent.
 - [Setting up agents](https://getkeystile.github.io/keystile/agents/): Claude Code, Codex, gh, git, npm and pip.
 - [Deployment](https://getkeystile.github.io/keystile/deploy/): running the server.

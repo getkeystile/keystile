@@ -10,17 +10,10 @@ To run keystile, see [Deploy keystile](/keystile/deploy/).
 
 ## Purpose
 
-An AI agent that calls HTTP APIs needs credentials. An agent that holds a
-credential can leak it: in a log, in a prompt, to a malicious page or
-package, or to another tool. keystile keeps the credentials out of the
-agent's process.
-
-The agent sends its HTTP traffic through keystile's proxy (`HTTPS_PROXY`),
-and authenticates to the proxy with a short-lived session token. keystile
-matches the destination of each request against the services of a vault,
-adds the credential that the service names, and forwards the request. The
-agent only ever holds the session token. The token expires, can be revoked,
-and works only through the proxy.
+keystile keeps credentials out of an agent's process: the agent holds a
+session token, and keystile adds the credential to the agent's requests. For
+the problem this solves, and when not to use it, see
+[Why keystile?](/keystile/start/why-keystile/).
 
 ## The pages
 
@@ -51,8 +44,9 @@ Then, by topic:
   timeouts of both listeners.
 
 For contributors, [Components](/keystile/how-it-works/components/) shows the
-process and its libraries, and [Data model](/keystile/how-it-works/data-model/)
-lists the tables.
+process and its libraries, [Why OCaml?](/keystile/how-it-works/why-ocaml/)
+gives the reasons for the language, and
+[Data model](/keystile/how-it-works/data-model/) lists the tables.
 
 ## What keystile does not protect against
 
@@ -81,9 +75,8 @@ The proxy's rules are also written as a TLA+ specification, in
 ## Left out
 
 These features are left out on purpose: WebSocket frame substitution,
-HTTP/2 to the proxy, long-lived agent tokens, reading credential values
-back, and a command-line interface for administration. On the command
-line, `keystile run-token` manages run tokens. Everything else is managed
-with the Web UI, the Web API or Terraform. The full list,
-with the reasons, is in
+HTTP/2 to the proxy, reading credential values back, and a command-line
+interface for administration. On the command line, `keystile run-token`
+manages run tokens. Everything else is managed with the Web UI, the Web API
+or Terraform. The full list, with the reasons, is in
 [ADR 001](https://github.com/getkeystile/keystile/blob/main/docs/adr/001-scope-of-the-first-version.md).
