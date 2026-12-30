@@ -73,7 +73,7 @@ vault (see [Run tokens](#run-tokens)).
 |---|---|---|
 | User in a browser | Email and password, or the [OpenID Connect](#openid-connect) provider. Then a cookie that holds a UI session token. | Web UI |
 | User with the CLI or Terraform | `Authorization: Bearer ks_api_...` | Web API |
-| `keystile run` | `Authorization: Bearer ks_run_...` | `POST /api/v1/sessions` for its agent and vault, and `DELETE /api/v1/sessions/{id}` for the sessions it created. 403 everywhere else. |
+| `keystile run` | `Authorization: Bearer ks_run_...` | `POST /api/v1/sessions` for its agent and vault, and `DELETE /api/v1/sessions/{id}` for the sessions it created. |
 | Agent | A session token: in `Proxy-Authorization` for the proxy, and as `Authorization: Bearer ks_sess_...` for the Web API | Proxy, and the routes of the Web API above |
 | Agent that runs as a service | `Proxy-Authorization` with an agent token and a vault | Proxy only |
 
@@ -292,8 +292,8 @@ host, and send the vault's credentials there.
 
 `keystile run` therefore takes only a run token (`ks_run_...`), and refuses
 an API token. A run token can create sessions of one agent on one vault, and
-revoke the sessions it created. Every other route answers 403. In
-`POST /api/v1/sessions`, it may leave out `agent` and `vault`.
+revoke the sessions it created. The other routes that take an API token
+answer 403. In `POST /api/v1/sessions`, it may leave out `agent` and `vault`.
 
 Anyone in the vault creates a run token for an agent that has access: on
 the agent's page of the Web UI, with `POST /api/v1/run-tokens`, or with
