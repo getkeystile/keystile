@@ -2,13 +2,8 @@
 title: Why OCaml?
 ---
 
-keystile is written in OCaml for three reasons: its types, its libraries for
-TLS and cryptography, and that it has a garbage collector and compiles to one
-binary.
-
-## Types that catch mistakes
-
-Which service a request gets, or why it gets none, is one type, in
+The code that decides whether a request gets a credential returns a value of
+this type, from
 [`decision.mli`](https://github.com/getkeystile/keystile/blob/main/lib/core/decision.mli):
 
 ```ocaml
@@ -21,37 +16,22 @@ type outcome =
   | Ambiguous of Service.t list
 ```
 
-If someone adds a case that the proxy does not handle, the compiler warns,
-and `nix build` makes the warning an error. Roles are checked too. A role on
-the instance and a role on a vault are two types, though both have a
-`member`, so code that takes one for the other does not compile. Nor does a
-route of the Web API without a rule for who may call it.
+Only `Use` adds a credential. If we add a seventh case and forget to handle it
+in the proxy, `nix build` fails and the error shows the missing case. We chose
+OCaml to have the compiler find mistakes like this one. It also keeps two kinds
+of role apart: a user can be a `member` of the whole instance or of one vault,
+and if we pass the role on the instance to code that checks the role on the
+vault, that does not compile.
 
-The compiler does not know whether a route names the right role. And a
-decrypted credential is a plain string, which code could write to a log.
-Tests and review have to catch those.
+OCaml also has a TLS library of its own, ocaml-tls, which the proxy uses toward
+the agent and toward the upstream. keystile makes a certificate for each host
+that an agent connects to, and ocaml-tls takes it as the OCaml value that it
+already is, with no PEM to write and parse again
+([ADR 007](https://github.com/getkeystile/keystile/blob/main/docs/adr/007-ocaml-tls.md)).
+The stored credentials are encrypted with mirage-crypto, which ocaml-tls is
+built on.
 
-## TLS and cryptography in OCaml
-
-The proxy does TLS with ocaml-tls, toward the agent and toward the upstream.
-ocaml-tls takes the certificates that keystile makes for each host as OCaml
-values, not as PEM strings or C structures. Encryption is from mirage-crypto,
-whose ciphers are partly in C.
-
-ocaml-tls is less used than OpenSSL. It also accepts RSA keys of 1024 bits,
-so keystile checks the length of RSA keys itself when it connects to a server
-([ADR 007](https://github.com/getkeystile/keystile/blob/main/docs/adr/007-ocaml-tls.md),
-[ADR 048](https://github.com/getkeystile/keystile/blob/main/docs/adr/048-refuse-tls-keys-under-2048-bits.md)).
-
-## A garbage collector, and one binary
-
-keystile's code does not free memory by hand. But the garbage collector can
-copy a secret, so keystile
-[does not promise to wipe secrets from memory](/keystile/how-it-works/encryption/#memory).
-
-OCaml compiles to native code, and a release is one binary to
-[install](/keystile/start/install/), for Linux and for macOS on Apple silicon.
-SQLite, OpenSSL (for the Web server library and the PostgreSQL client) and
-other C libraries are linked into it, so a fix to one of them needs a new
-keystile release
-([ADR 020](https://github.com/getkeystile/keystile/blob/main/docs/adr/020-release-static-binaries-built-with-nix.md)).
+The garbage collector takes care of memory, and OCaml still compiles to a
+native binary, so there is one file to [install](/keystile/start/install/).
+That file has some C in it too, such as SQLite and OpenSSL. A security fix in
+one of those reaches you as a new release of keystile.
