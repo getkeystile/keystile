@@ -8504,6 +8504,31 @@ let reauth_tests =
         in
         let+ r = Master_key.unlock env.store ~master_password:master in
         Alcotest.(check bool) "unchanged" true (Result.is_ok r));
+    test "one's own password in the UI is limited, and a wrong one recorded"
+      (fun env ->
+        let* session, csrf = log_in env in
+        let change current =
+          ui env ~session ~csrf `POST "/account/password"
+            ~form:[ ("current", current); ("new", "a new password") ]
+            ()
+        in
+        let* () =
+          Lwt_list.iter_s
+            (fun _ ->
+              let* p = change "wrong password!" in
+              check_contains "wrong" p.text "The current password is wrong";
+              check_record "recorded" env ("user.reauth_fail", "wrong_password"))
+            [ 1; 2; 3; 4; 5 ]
+        in
+        let* p = change owner_password in
+        check_contains "limited" p.text "Too many failed attempts";
+        let* () =
+          check_record "limited" env ("user.reauth_fail", "too_many_attempts")
+        in
+        let+ u = owner env in
+        Alcotest.(check bool)
+          "unchanged" true
+          (Crypto.verify_password owner_password ~hash:u.password_hash));
     test "one's own password in the API is limited, and a wrong one recorded"
       (fun env ->
         let change ?client ?(next = "a new password") current =
