@@ -27,7 +27,9 @@ import HowItWorks from '../../components/HowItWorks.astro';
 <HowItWorks />
 
 - Credential values never reach the agent, the request log, the logs or
-  Web API responses. They are encrypted at rest under a master password.
+  Web API responses. They are encrypted at rest under a master password. An
+  upstream that echoes a credential back still shows it to the agent
+  ([services](/keystile/how-it-works/services/#why-placeholders-are-limited)).
 - A host that no service names is refused, unless the vault's policy is
   `passthrough`: then the request goes on without credentials.
 
