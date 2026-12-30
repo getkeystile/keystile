@@ -500,8 +500,8 @@ let check_vault t ~role ~owners (u : Store.user) handler req =
 type need = Need_instance of Role.instance | Need_vault of Role.vault * bool
 
 (* A user's API token that [need] allows; with [~run:true], a run token too.
-   A valid run token on any other route is 403, so that the agent learns
-   what it lacks. *)
+   Without it, a valid run token is 403, so that the agent learns what it
+   lacks. *)
 let user_actor ?auth_id ~auth_kind (u : Store.user) =
   {
     Store.actor_kind = "user";
