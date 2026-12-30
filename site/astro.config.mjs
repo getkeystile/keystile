@@ -24,6 +24,7 @@ export default defineConfig({
   redirects: {
     '/deploy/refused-agents/': '/keystile/agents/refused-requests/',
     '/deploy/request-log/': '/keystile/how-it-works/request-log/#retention',
+    '/how-it-works/why-ocaml/': '/keystile/start/why-keystile/#by-the-way-why-ocaml',
   },
   // The screenshots are in ../docs/images, which README.md uses too.
   vite: { server: { fs: { allow: ['..'] } } },
@@ -117,7 +118,6 @@ export default defineConfig({
             'how-it-works/web-ui',
             { slug: 'how-it-works/limits', label: 'Limits' },
             'how-it-works/components',
-            'how-it-works/why-ocaml',
             'how-it-works/data-model',
           ],
         },
