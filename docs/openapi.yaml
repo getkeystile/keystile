@@ -15,13 +15,14 @@ info:
     are `{"items": [...], "next_cursor": "..." | null}`, with `?limit=` (1 to
     1000, 100 by default) and the opaque `?cursor=` of the previous page.
 
-    Each route takes an API token of a user with a role on the instance
-    (`owner`, `member`, `no-access`) or on the vault in its path (`admin`,
-    `member`, `proxy`); see [Users and roles](https://getkeystile.github.io/keystile/how-it-works/authentication/#users-and-roles). A token
-    whose user lacks the role gets 403 (`forbidden`). A vault that the user is
-    not a member of is 404, as one that does not exist, except where owners
-    are let in: they see every vault's name and members, delete any vault,
-    and add themselves to one.
+    Each route without a `security` of its own takes an API token of a user
+    with a role on the instance (`owner`, `member`, `no-access`) or on the
+    vault in its path (`admin`, `member`, `proxy`); see [Users and roles](https://getkeystile.github.io/keystile/how-it-works/authentication/#users-and-roles). An
+    API token whose user lacks the role, or a run token, gets 403
+    (`forbidden`); without a valid one of either, the answer is 401
+    (`unauthorized`). A vault that the user is not a member of is 404, as one
+    that does not exist, except where owners are let in: they see every
+    vault's name and members, delete any vault, and add themselves to one.
 servers:
   - url: http://127.0.0.1:14321
 security:
@@ -115,7 +116,9 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: The vault does not take proposals, or the token is not a session token.
+          description: >-
+            The vault does not take proposals, or the token is an API token or
+            a run token.
         "409":
           description: >-
             Too many pending proposals, or a service has the rule of another
@@ -146,6 +149,8 @@ paths:
                 $ref: "#/components/schemas/Proposal"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The token is an API token or a run token.
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/users:
@@ -419,7 +424,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: HTTP Basic while logging in with a password is turned off.
+          description: A run token, or HTTP Basic while logging in with a password is turned off.
           content:
             application/json:
               schema:
@@ -924,10 +929,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/agent"
     get:
-      summary: >-
-        An agent. 403 for a member when the agent has access to a vault that
-        the member is not a member or an admin of; the same for PATCH and
-        DELETE.
+      summary: An agent.
       responses:
         "200":
           description: The agent.
@@ -935,6 +937,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Agent"
+        "403":
+          description: The user does not manage the agent.
         "404":
           $ref: "#/components/responses/NotFound"
     patch:
@@ -958,6 +962,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Agent"
+        "403":
+          description: The user does not manage the agent.
         "409":
           $ref: "#/components/responses/Conflict"
         "422":
@@ -967,6 +973,8 @@ paths:
       responses:
         "204":
           description: Deleted.
+        "403":
+          description: The user does not manage the agent.
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/agents/{agent}/vaults:
@@ -983,6 +991,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/VaultPage"
+        "403":
+          description: The user does not manage the agent.
   /api/v1/agents/{agent}/vaults/{vault}:
     parameters:
       - $ref: "#/components/parameters/agent"
@@ -992,6 +1002,8 @@ paths:
       responses:
         "204":
           description: Granted.
+        "403":
+          description: The user does not manage the agent.
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
@@ -1111,8 +1123,7 @@ paths:
         With an API token, the user must be a member of the vault, with any
         role. Also takes a run token, which creates sessions only for its own
         agent and vault: `agent` and `vault` may then be left out, and naming
-        another agent or vault is refused with 403. Every other route refuses
-        a run token with 403.
+        another agent or vault is refused with 403.
       security:
         - apiToken: []
         - runToken: []
@@ -1151,10 +1162,13 @@ paths:
                       proxy_url:
                         type: [string, "null"]
                         description: "`null` when the proxy is off. Its host is the server's `--proxy-public-address`, or else the address the proxy listens on, with loopback for `0.0.0.0` and `::`."
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
           description: >-
-            A run token for another agent or vault, or the user who made the
-            run token (or the caller) is not a member of the vault.
+            A run token for another agent or vault, or one whose maker is not
+            a member of the vault, or the caller stopped being a member of it
+            meanwhile.
           content:
             application/json:
               schema:
@@ -1183,6 +1197,10 @@ paths:
       responses:
         "204":
           description: Revoked.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: A proxy of the vault, for a session that someone else made.
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/run-tokens:
@@ -1265,6 +1283,8 @@ paths:
       responses:
         "204":
           description: Deleted.
+        "403":
+          description: A proxy of the vault, for a run token that someone else made.
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/master-password:
