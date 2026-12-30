@@ -163,9 +163,18 @@ any other.
   service for `/@scope/` does not take `/@scope%2Fpkg` or `/%40scope/pkg`,
   and the service for `/` does not take them either. To allow
   `/@scope%2Fpkg`, add a service for `/@scope%2F` with the same host and
-  port. That service does not take `/@scope/pkg`: to disable both, name both.
-  See
+  port. See
   [ADR 050](https://github.com/getkeystile/keystile/blob/main/docs/adr/050-refuse-paths-that-change-service-when-decoded.md).
+- A path prefix with `%2F` or `%5C` takes only the form in which it is
+  written: `/@scope%2F` does not take `/@scope/pkg`, and `/a%2Fb/` takes
+  neither `/a%2Fb%2Fx` nor `/a/b/x`. A less specific service, such as one for
+  `/`, takes those. To disable those too, disable the prefix with `/` in place
+  of each `%2F` and `%5C`, such as `/a/b/`.
+- keystile decodes a path once to compare it. If it is decoded more than once
+  on its way, such as by a proxy and then by the upstream, a path that is
+  encoded twice, such as `/public/%252E%252E/admin`, can get past a path
+  prefix or a disabled service. For such an upstream, limit what the
+  credential itself may do.
 - The proxy also refuses with 400 a request whose path has a backslash
   (`\`), which some servers read as `/`, or a `#`, which starts a fragment.
   Write them as `%5C` and `%23`.

@@ -56,10 +56,16 @@ Some rules apply to every user:
   The routes that let owners in are the exception. In the Web UI, an owner
   gets a page to join the vault.
 
-Agents cannot log in, and cannot call the Web API. With a session token, an
-agent can only use the proxy and call `GET /api/v1/session`, which describes
-its session. With a run token, it can only create and revoke sessions of its
-own agent on its own vault (see [Run tokens](#run-tokens)).
+Agents cannot log in. With a session token, an agent can only use the proxy
+and these routes of the Web API:
+
+- `GET /api/v1/session`, which describes its session.
+- `GET /api/v1/catalog`, the [service templates](/keystile/how-it-works/services/#service-templates).
+- `POST /api/v1/session/proposals` and `GET /api/v1/session/proposals/{id}`,
+  to send a [proposal](/keystile/how-it-works/proposals/) and to read its own.
+
+A run token can only create and revoke sessions of its own agent on its own
+vault (see [Run tokens](#run-tokens)).
 
 ## Ways to authenticate
 
@@ -68,7 +74,7 @@ own agent on its own vault (see [Run tokens](#run-tokens)).
 | User in a browser | Email and password, or the [OpenID Connect](#openid-connect) provider. Then a cookie that holds a UI session token. | Web UI |
 | User with the CLI or Terraform | `Authorization: Bearer ks_api_...` | Web API |
 | `keystile run` | `Authorization: Bearer ks_run_...` | `POST /api/v1/sessions` for its agent and vault, and `DELETE /api/v1/sessions/{id}` for the sessions it created. 403 everywhere else. |
-| Agent | `Proxy-Authorization` with a session token | Proxy, and `GET /api/v1/session` |
+| Agent | A session token: in `Proxy-Authorization` for the proxy, and as `Authorization: Bearer ks_sess_...` for the Web API | Proxy, and the routes of the Web API above |
 | Agent that runs as a service | `Proxy-Authorization` with an agent token and a vault | Proxy only |
 
 The UI session's cookie is `HttpOnly` and `SameSite=Strict`, and `Secure`

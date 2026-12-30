@@ -16,13 +16,21 @@ first; the commands below use it:
 VERSION=0.2.2
 ```
 
-1. Open a pull request that sets the version in `lib/keystile.ml` and where
+1. Check the service templates
+   ([ADR 031](adr/031-a-small-built-in-service-catalog.md)): open every
+   `docs_url` of `catalog/services.json`, and compare the header, what comes
+   before the value (such as `Bearer`), the host and the path with the
+   template. Some pages show the header only in one tab, such as "REST". Fix
+   a difference in a pull request of its own first, because the binaries hold
+   the catalog.
+2. Open a pull request that sets the version in `lib/keystile.ml` and where
    it is written out: `skills/keystile-setup/SKILL.md`, `test/cli/skills.t`,
    and the examples of the install page, `scripts/homebrew-formula.sh` and
-   this page. Merge it.
-2. Wait for the CI run of the merge on main to pass. Its `release` jobs fill
+   this page. Say in the pull request on what date the templates were
+   checked, then merge it.
+3. Wait for the CI run of the merge on main to pass. Its `release` jobs fill
    [the Cachix cache](#the-cachix-cache).
-3. Tag the merge commit on main and push the tag:
+4. Tag the merge commit on main and push the tag:
 
    ```sh
    git switch main && git pull --ff-only
@@ -30,7 +38,7 @@ VERSION=0.2.2
    git push origin "v$VERSION"
    ```
 
-4. Wait for the Release run of the tag to pass. It makes a **draft** GitHub
+5. Wait for the Release run of the tag to pass. It makes a **draft** GitHub
    release with the archives, `install.sh` and `checksums.txt`, and pushes
    the image. [What the Release workflow does](#what-the-release-workflow-does)
    has the details.
@@ -39,7 +47,7 @@ VERSION=0.2.2
    do not move or delete the tag: a ruleset forbids it. Merge the fix and
    release the next patch version. If a job could not connect somewhere, see
    [When Harden-Runner blocks a release](#when-harden-runner-blocks-a-release).
-5. Write the release notes in `notes.md`. Check the files of the draft
+6. Write the release notes in `notes.md`. Check the files of the draft
    release on GitHub, then publish it with the notes:
 
    ```sh
@@ -49,7 +57,7 @@ VERSION=0.2.2
    Publishing makes the release immutable: its files and its tag cannot
    change afterwards. Publishing also runs `.github/workflows/homebrew.yml`,
    which updates the Homebrew formula. See [The Homebrew tap](#the-homebrew-tap).
-6. Check the image and a binary:
+7. Check the image and a binary:
 
    ```sh
    gh attestation verify "oci://ghcr.io/getkeystile/keystile:$VERSION" --repo getkeystile/keystile --signer-workflow getkeystile/keystile/.github/workflows/release.yml
@@ -65,14 +73,14 @@ VERSION=0.2.2
    The second `gh attestation verify` checks the bundle attached to the
    release, without fetching the attestation from GitHub.
 
-7. Check the Homebrew formula, on a Mac:
+8. Check the Homebrew formula, on a Mac:
 
    ```sh
    brew update && brew install getkeystile/tap/keystile && brew test keystile
    brew audit --strict --online getkeystile/tap/keystile
    ```
 
-8. After a release of the provider, read the Harden-Runner insights of its
+9. After a release of the provider, read the Harden-Runner insights of its
    job, linked from the job's summary, and decide whether it moves to `block`
    ([ADR 049](adr/049-monitor-the-runners-network-with-harden-runner.md)).
 

@@ -9,7 +9,7 @@
   {
     "name": "gemini",
     "title": "Gemini API",
-    "docs_url": "https://ai.google.dev/gemini-api/docs/api-key",
+    "docs_url": "https://aistudio.google.com/docs/api-key",
     "host": "generativelanguage.googleapis.com",
     "auth": { "type": "api_key", "key": "GEMINI_API_KEY", "header": "x-goog-api-key" }
   },
@@ -23,7 +23,7 @@
   {
     "name": "openrouter",
     "title": "OpenRouter",
-    "docs_url": "https://openrouter.ai/docs/api-reference/authentication",
+    "docs_url": "https://openrouter.ai/docs/api_reference/authentication",
     "host": "openrouter.ai",
     "path_prefix": "/api/",
     "auth": { "type": "bearer", "token": "OPENROUTER_API_KEY" }
