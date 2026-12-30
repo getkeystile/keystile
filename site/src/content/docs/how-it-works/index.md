@@ -44,9 +44,10 @@ Then, by topic:
   timeouts of both listeners.
 
 For contributors, [Components](/keystile/how-it-works/components/) shows the
-process and its libraries, [Why OCaml?](/keystile/how-it-works/why-ocaml/)
-gives the reasons for the language, and
-[Data model](/keystile/how-it-works/data-model/) lists the tables.
+process and its libraries,
+[Why OCaml?](/keystile/start/why-keystile/#by-the-way-why-ocaml) gives the
+reasons for the language, and [Data model](/keystile/how-it-works/data-model/)
+lists the tables.
 
 ## What keystile does not protect against
 
