@@ -28,11 +28,11 @@ in `~/.local/bin`. Two environment variables change that:
 - `KEYSTILE_VERSION` sets the version. By default, the script installs the
   latest release.
 
-For example, to install version 0.2.2:
+For example, to install version 0.2.3:
 
 ```sh
 curl -fsSL https://github.com/getkeystile/keystile/releases/latest/download/install.sh |
-  KEYSTILE_VERSION=0.2.2 sh
+  KEYSTILE_VERSION=0.2.3 sh
 ```
 
 ## Homebrew
@@ -50,7 +50,7 @@ mise use -g github:getkeystile/keystile
 ```
 
 mise downloads the same archive from the GitHub releases. To choose a
-version, add `@<version>`, such as `github:getkeystile/keystile@0.2.2`.
+version, add `@<version>`, such as `github:getkeystile/keystile@0.2.3`.
 
 ## aqua
 
@@ -60,7 +60,7 @@ aqua i
 ```
 
 `aqua g -i` adds keystile to your `aqua.yaml` with the latest version, such
-as `getkeystile/keystile@v0.2.2`, and `aqua i` installs it. aqua downloads
+as `getkeystile/keystile@v0.2.3`, and `aqua i` installs it. aqua downloads
 the same archive from the GitHub releases, and checks it against
 `checksums.txt` and its attestation.
 
@@ -137,5 +137,5 @@ To run it, see [Run keystile in a container](/keystile/deploy/containers/).
 keystile --version
 ```
 
-It prints the version, such as `0.2.2`. Next, follow
+It prints the version, such as `0.2.3`. Next, follow
 [Getting started](/keystile/start/getting-started/).
