@@ -22,6 +22,129 @@ let scrypt_vectors () =
     "password" "NaCl"
     "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162"
 
+(* Made by keystile 0.2.2, with the scrypt of kdf. *)
+let stored_values () =
+  let master = "correct horse battery" in
+  let opens what password hash =
+    Alcotest.(check bool) what true (Crypto.verify_password password ~hash);
+    Alcotest.(check bool)
+      (what ^ ", another password")
+      false
+      (Crypto.verify_password (password ^ " ") ~hash)
+  in
+  opens "default parameters" master
+    "$scrypt$ln=17,r=8,p=1$xirNrntMFzel4kOOQV0iOg$nMzg4oDrINVjphb8ifjPca2Qk-nSy2yRQQXewEcubjM";
+  opens "a NUL and UTF-8" "p\000w \xc3\xa9"
+    "$scrypt$ln=10,r=8,p=3$HR91dD0_XRwMlxMl3E-Hxg$P5OL33LoSpXEOl-lknA8lbnAEs21l8BTeZMqpcs5-Ng";
+  let of_hex s =
+    String.init
+      (String.length s / 2)
+      (fun i -> Char.chr (int_of_string ("0x" ^ String.sub s (2 * i) 2)))
+  in
+  let wrapped =
+    Crypto.
+      {
+        params = default_scrypt;
+        salt = of_hex "c732d416c0e3e4c3f385cd544c0f7f27";
+        sealed =
+          of_hex
+            "017a2bf671eb233c61bf32974679b7bdd5e4d56668510b16dacb1ade2f6289e7393b6b6a7f9277a676c4136acc06c9f629c5eb0719fd48a052a684b424";
+      }
+  in
+  let dek = ok (Crypto.unwrap_dek ~password:master wrapped) in
+  let same = ok (Crypto.key_of_string (String.init 32 Char.chr)) in
+  Alcotest.(check string)
+    "the data key" "value"
+    (ok (Crypto.open_ dek ~context:"c" (Crypto.seal same ~context:"c" "value")))
+
+let kdf_scrypt Crypto.{ log_n; r; p } ~password ~salt =
+  Scrypt.scrypt ~password ~salt ~n:(1 lsl log_n) ~r ~p ~dk_len:32l
+
+let same_as_kdf () =
+  let salt = "0123456789abcdef" in
+  List.iter
+    (fun (what, params, password, salt) ->
+      Alcotest.(check string)
+        what
+        (Crypto.hex (kdf_scrypt params ~password ~salt))
+        (Crypto.hex (Crypto.scrypt params ~password ~salt)))
+    Crypto.
+      [
+        ("default parameters", default_scrypt, "owner password 1", salt);
+        ("nothing", fast, "", "");
+        ("only NULs", fast, "\000\000", "\000");
+        ("a block of SHA-256", fast, String.make 64 'x', salt);
+        ("more than a block", fast, String.make 65 'x', salt);
+        ("a long password", fast, String.make 5000 'x', salt);
+        ("the largest r and p", { log_n = 6; r = 32; p = 16 }, "x", salt);
+        ("the largest N for r = 1", { log_n = 15; r = 1; p = 1 }, "x", salt);
+      ]
+
+(* The parameters that a stored hash can have, but no larger N, for speed. *)
+let prop_same_as_kdf =
+  QCheck2.Test.make ~count:200 ~name:"scrypt is the scrypt of kdf"
+    QCheck2.Gen.(
+      let params =
+        map3
+          (fun log_n r p -> Crypto.{ log_n; r; p })
+          (int_range 1 10) (int_range 1 32) (int_range 1 16)
+      in
+      triple params
+        (string_size (int_range 0 200))
+        (string_size (int_range 0 40)))
+    (fun (params, password, salt) ->
+      Crypto.scrypt params ~password ~salt = kdf_scrypt params ~password ~salt)
+
+let refused_parameters () =
+  let parsed s = Option.map Crypto.format_scrypt (Crypto.parse_scrypt s) in
+  let check s expected =
+    Alcotest.(check (option string)) s expected (parsed s)
+  in
+  let good s = check s (Some s) and bad s = check s None in
+  good "ln=17,r=8,p=1";
+  good "ln=15,r=1,p=1";
+  good "ln=24,r=2,p=16";
+  bad "ln=16,r=1,p=1";
+  bad "ln=17,r=1,p=1";
+  bad "ln=0,r=8,p=1";
+  bad "ln=25,r=8,p=1";
+  bad "ln=17,r=33,p=1";
+  bad "ln=17,r=8,p=17";
+  (* Not taken for a wrong password. *)
+  Alcotest.check_raises "refused by OpenSSL" Crypto.Scrypt_failed (fun () ->
+      ignore
+        (Crypto.scrypt { log_n = 16; r = 1; p = 1 } ~password:"x" ~salt:"x"));
+  Alcotest.(check int)
+    "and the next one works" 32
+    (String.length (Crypto.scrypt fast ~password:"x" ~salt:"x"))
+
+(* While one thread computes, the others run. If the computation held the
+   runtime's lock, this loop would turn a few times at most. *)
+let others_run () =
+  let finished = Atomic.make false and computed = Atomic.make false in
+  let computing =
+    Thread.create
+      (fun () ->
+        Fun.protect
+          ~finally:(fun () -> Atomic.set finished true)
+          (fun () ->
+            match
+              Crypto.scrypt Crypto.default_scrypt ~password:"x"
+                ~salt:"0123456789"
+            with
+            | (_ : string) -> Atomic.set computed true
+            | exception Crypto.Scrypt_failed -> ()))
+      ()
+  in
+  let turns = ref 0 in
+  while not (Atomic.get finished) do
+    incr turns;
+    Thread.delay 0.0001
+  done;
+  Thread.join computing;
+  Alcotest.(check bool) "computed" true (Atomic.get computed);
+  if !turns < 50 then Alcotest.failf "only %d turns" !turns
+
 let seal_roundtrip () =
   let key, _ = Crypto.generate_key () in
   let sealed = Crypto.seal key ~context:"ctx" "secret value" in
@@ -108,6 +231,7 @@ let passwords () =
 let properties =
   List.map QCheck_alcotest.to_alcotest
     [
+      prop_same_as_kdf;
       QCheck2.Test.make ~name:"seal then open gives the plaintext" ~count:200
         QCheck2.Gen.(pair string string)
         (fun (context, plaintext) ->
@@ -135,6 +259,11 @@ let () =
       ( "crypto",
         [
           Alcotest.test_case "scrypt (RFC 7914)" `Quick scrypt_vectors;
+          Alcotest.test_case "scrypt: stored values" `Quick stored_values;
+          Alcotest.test_case "scrypt: the same as kdf" `Quick same_as_kdf;
+          Alcotest.test_case "scrypt: refused parameters" `Quick
+            refused_parameters;
+          Alcotest.test_case "scrypt: other threads run" `Quick others_run;
           Alcotest.test_case "seal" `Quick seal_roundtrip;
           Alcotest.test_case "data key" `Quick dek;
           Alcotest.test_case "tokens" `Quick tokens;

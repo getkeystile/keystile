@@ -14,7 +14,7 @@ depends: [
   "ocaml" {>= "5.4"}
   "mirage-crypto" {>= "2.0"}
   "mirage-crypto-rng" {>= "2.0"}
-  "kdf" {>= "1.0"}
+  "conf-libssl"
   "digestif" {>= "1.2"}
   "yojson" {>= "2.0"}
   "caqti" {>= "3.0"}
@@ -42,6 +42,7 @@ depends: [
   "cmdliner" {>= "1.3"}
   "dream" {>= "1.0.0"}
   "alcotest" {with-test & >= "1.7"}
+  "kdf" {with-test & >= "1.1"}
   "alcotest-lwt" {with-test & >= "1.7"}
   "qcheck-core" {with-test & >= "0.91"}
   "qcheck-alcotest" {with-test & >= "0.91"}

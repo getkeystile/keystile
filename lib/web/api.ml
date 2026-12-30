@@ -500,8 +500,8 @@ let check_vault t ~role ~owners (u : Store.user) handler req =
 type need = Need_instance of Role.instance | Need_vault of Role.vault * bool
 
 (* A user's API token that [need] allows; with [~run:true], a run token too.
-   A valid run token on any other route is 403, so that the agent learns
-   what it lacks. *)
+   Without it, a valid run token is 403, so that the agent learns what it
+   lacks. *)
 let user_actor ?auth_id ~auth_kind (u : Store.user) =
   {
     Store.actor_kind = "user";
@@ -597,6 +597,9 @@ let current_run req = Dream.field req run_field
 
 (* Users and passwords *)
 
+let hash_password t password =
+  Scrypt_slot.run (fun () -> Crypto.hash_password ~params:t.scrypt password)
+
 let get_users t req =
   let*! users = Store.list_users t.store in
   page req ~key:(fun (u : Store.user) -> u.email) user_json users
@@ -615,9 +618,9 @@ let post_users t req =
       let*? password = required "password" j in
       let*? role = instance_role_field j in
       let*? () = Master_key.check_password "password" password in
+      let* password_hash = hash_password t password in
       let*! u =
-        Store.create_user t.store ~email
-          ~password_hash:(Crypto.hash_password ~params:t.scrypt password)
+        Store.create_user t.store ~email ~password_hash
           ~instance_role:(Option.value role ~default:Role.No_access)
       in
       json ~status:`Created (user_json u))
@@ -734,6 +737,7 @@ let basic req =
 
 let dummy = ref None
 
+(* Only in the slot: [dummy] has no lock of its own. *)
 let dummy_hash t =
   match !dummy with
   | Some (params, hash) when params = t.scrypt -> hash
@@ -741,15 +745,6 @@ let dummy_hash t =
       let hash = Crypto.hash_password ~params:t.scrypt "keystile dummy" in
       dummy := Some (t.scrypt, hash);
       hash
-
-(* scrypt takes a fraction of a second and a lot of memory. Logins need no
-   token, so at most [scrypt_slots] of them run at once, each in a thread. A
-   thread shares the domain's lock with the event loop, so the proxy and the
-   API keep answering meanwhile, but more slowly. *)
-let scrypt_slots = Lwt_pool.create 2 (fun () -> Lwt.return_unit)
-
-let scrypt_in_thread f =
-  Lwt_pool.use scrypt_slots (fun () -> Lwt_preemptive.detach f ())
 
 let password_user t req ~email ~password =
   let keys = Limiter.keys ~client:(Dream.client req) ~email in
@@ -762,11 +757,13 @@ let password_user t req ~email ~password =
     | Error e -> Lwt.return (Error (`Store e))
     | Ok found -> (
         (* An unknown email takes as long as a wrong password. *)
-        let hash =
-          match found with Some u -> u.password_hash | None -> dummy_hash t
-        in
         let* ok =
-          scrypt_in_thread (fun () -> Crypto.verify_password password ~hash)
+          Scrypt_slot.run (fun () ->
+              Crypto.verify_password password
+                ~hash:
+                  (match found with
+                  | Some u -> u.password_hash
+                  | None -> dummy_hash t))
         in
         match found with
         | Some u when ok ->
@@ -797,10 +794,7 @@ let put_password t req =
           error `Too_Many_Requests "too_many_attempts" m
       | Error (`Store e) -> store_error e
       | Ok found when found.id = u.id ->
-          let* hash =
-            scrypt_in_thread (fun () ->
-                Crypto.hash_password ~params:t.scrypt next)
-          in
+          let* hash = hash_password t next in
           let*! () = Store.set_password_hash t.store ~user_id:u.id hash in
           let*! () =
             Store.delete_other_ui_sessions t.store ~user_id:u.id ~keep_hash:""

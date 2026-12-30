@@ -16,7 +16,7 @@ upstream. See [README.md](README.md) and
 | [`catalog/`](catalog/services.json) | The service templates of `GET /api/v1/catalog` and the service form, embedded by `catalog/dune`; `test/catalog/` checks each one. |
 | [`skills/`](skills/) | The agent skills that `keystile skills add` writes, embedded by `skills/dune`; a new skill is added to its rule. |
 | [`lib/core/`](lib/core/) | Domain types, host patterns, service matching, substitution, the decision for a request. No I/O. |
-| [`lib/crypto/`](lib/crypto/) | Key derivation, the data key, AES-GCM, tokens, password hashes. |
+| [`lib/crypto/`](lib/crypto/) | Key derivation, the data key, AES-GCM, tokens, password hashes; `scrypt_stubs.c` calls OpenSSL's scrypt. |
 | [`lib/store/`](lib/store/) | SQLite or PostgreSQL through caqti: migrations in `schema.ml`, queries in `store.ml`, the tables that `migrate-db` copies in `copy.ml`. |
 | [`lib/ca/`](lib/ca/) | The CA, and issuing and caching leaf certificates. |
 | [`lib/proxy/`](lib/proxy/) | The proxy listener and the forwarding of requests. |

@@ -1,3 +1,9 @@
 (test
  (name test_crypto)
- (libraries keystile.crypto alcotest qcheck-core qcheck-alcotest))
+ (libraries
+  keystile.crypto
+  kdf.scrypt
+  alcotest
+  qcheck-core
+  qcheck-alcotest
+  threads.posix))

@@ -228,9 +228,9 @@ Why each was chosen is in [the ADRs](adr/README.md).
 | TLS | tls, tls-lwt, ca-certs ([ADR 007](adr/007-ocaml-tls.md), [ADR 019](adr/019-the-cli-calls-the-web-api-with-ocaml-tls.md), [ADR 048](adr/048-refuse-tls-keys-under-2048-bits.md)) |
 | Certificates | x509, mirage-crypto-ec ([ADR 008](adr/008-x509-and-ecdsa-p256.md)) |
 | Database | caqti, caqti-lwt, caqti-driver-sqlite3, caqti-driver-postgresql ([ADR 009](adr/009-sqlite-through-caqti.md), [ADR 024](adr/024-support-postgresql-besides-sqlite.md)) |
-| Cryptography | mirage-crypto, mirage-crypto-rng, kdf (scrypt), digestif ([ADR 010](adr/010-scrypt-and-mirage-crypto.md)); mirage-crypto-pk and mirage-crypto-ec for ID tokens ([ADR 013](adr/013-log-in-with-openid-connect.md)) |
+| Cryptography | mirage-crypto, mirage-crypto-rng, digestif ([ADR 010](adr/010-scrypt-and-mirage-crypto.md)); OpenSSL for scrypt ([ADR 051](adr/051-compute-scrypt-with-openssl-one-at-a-time.md)); mirage-crypto-pk and mirage-crypto-ec for ID tokens ([ADR 013](adr/013-log-in-with-openid-connect.md)) |
 | Other | cmdliner (command line), logs and fmt (logging), yojson (JSON), ptime (time), base64, uri, ipaddr and domain-name, a dune rule that embeds htmx, the stylesheet and the script |
-| Tests and formatting | alcotest, alcotest-lwt, qcheck-core, qcheck-alcotest, ocamlformat (version pinned in `.ocamlformat`) |
+| Tests and formatting | alcotest, alcotest-lwt, qcheck-core, qcheck-alcotest, kdf (to compare scrypt), ocamlformat (version pinned in `.ocamlformat`) |
 
 ## Development environment
 

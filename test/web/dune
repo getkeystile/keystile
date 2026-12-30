@@ -27,6 +27,7 @@
   lwt.unix
   ptime
   ptime.clock.os
+  threads.posix
   unix))
 
 (test
