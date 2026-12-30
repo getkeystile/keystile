@@ -27,8 +27,7 @@
    (>= 2.0))
   (mirage-crypto-rng
    (>= 2.0))
-  (kdf
-   (>= 1.0))
+  conf-libssl
   (digestif
    (>= 1.2))
   (yojson
@@ -85,6 +84,10 @@
    (and
     :with-test
     (>= 1.7)))
+  (kdf
+   (and
+    :with-test
+    (>= 1.0)))
   (alcotest-lwt
    (and
     :with-test

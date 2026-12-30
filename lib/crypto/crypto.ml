@@ -75,8 +75,21 @@ type scrypt_params = { log_n : int; r : int; p : int }
 
 let default_scrypt = { log_n = 17; r = 8; p = 1 }
 
+exception Scrypt_failed
+
+let () =
+  Printexc.register_printer (function
+    | Scrypt_failed -> Some "scrypt could not be computed"
+    | _ -> None)
+
+external openssl_scrypt :
+  password:string -> salt:string -> n:int -> r:int -> p:int -> string option
+  = "keystile_scrypt"
+
 let scrypt { log_n; r; p } ~password ~salt =
-  Scrypt.scrypt ~password ~salt ~n:(1 lsl log_n) ~r ~p ~dk_len:32l
+  match openssl_scrypt ~password ~salt ~n:(1 lsl log_n) ~r ~p with
+  | Some key -> key
+  | None -> raise Scrypt_failed
 
 (* Sealing *)
 
@@ -173,7 +186,8 @@ let parse_params s =
       match (field "ln" ln, field "r" r, field "p" p) with
       | Some log_n, Some r, Some p
         when log_n >= 1 && log_n <= 24 && r >= 1 && r <= 32 && p >= 1 && p <= 16
-        ->
+             (* RFC 7914, section 2: N is less than 2^(128 * r / 8). *)
+             && log_n < 16 * r ->
           Some { log_n; r; p }
       | _ -> None)
   | _ -> None

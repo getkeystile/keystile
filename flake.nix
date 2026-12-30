@@ -28,7 +28,6 @@
           propagatedBuildInputs = with pkgs.ocamlPackages; [
             mirage-crypto
             mirage-crypto-rng
-            kdf
             digestif
             caqti
             caqti-lwt
@@ -55,6 +54,8 @@
             cmdliner
             dream
           ];
+          # libcrypto, for scrypt (lib/crypto).
+          buildInputs = [ pkgs.openssl ];
           doCheck = true;
           # The proxy tests listen on 127.0.0.1.
           __darwinAllowLocalNetworking = true;
@@ -62,6 +63,7 @@
             alcotest
             alcotest-lwt
             fmt
+            kdf
             qcheck-core
             qcheck-alcotest
           ];

@@ -60,6 +60,17 @@ dune runtest --instrument-with bisect_ppx --build-dir "$PWD/_coverage/build"
 bisect-ppx-report summary --coverage-path _coverage/data --per-file
 ```
 
+### The C code
+
+After a change to `lib/crypto/scrypt_stubs.c`, run its tests with
+AddressSanitizer and UndefinedBehaviorSanitizer. CI does not:
+
+```sh
+nix develop -c sh -c 'DUNE_CACHE=disabled \
+  NIX_CFLAGS_COMPILE="$NIX_CFLAGS_COMPILE -fsanitize=address,undefined -fno-sanitize-recover=all" \
+  dune test --build-dir="$PWD/_build-sanitize" test/crypto'
+```
+
 ### Terraform provider
 
 Before a pull request that changes the provider, run its checks, as CI does.

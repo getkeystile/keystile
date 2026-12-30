@@ -40,6 +40,9 @@ would gain little.
      --apply 'map (p: p.name)'
    ```
 
+   Compare `buildInputs` in the same way: OpenSSL, which computes scrypt, is
+   there.
+
 4. For each version that changed, look for advisories in
    [OSV](https://osv.dev) (the opam ecosystem) and in the GitHub security
    advisories of the library's repository.

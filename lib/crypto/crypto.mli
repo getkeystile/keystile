@@ -28,14 +28,19 @@ type scrypt_params = { log_n : int; r : int; p : int }
 val default_scrypt : scrypt_params
 (** N = 2{^ 17}, r = 8, p = 1: about 128 MiB and a fraction of a second. *)
 
+exception Scrypt_failed
+(** scrypt could not be computed: says nothing of the password. *)
+
 val scrypt : scrypt_params -> password:string -> salt:string -> string
-(** A 32-byte key. *)
+(** A 32-byte key, from OpenSSL. Other threads run meanwhile. Raises
+    {!Scrypt_failed}, as do the functions below that take a password. *)
 
 val format_scrypt : scrypt_params -> string
 (** [ln=17,r=8,p=1]: how the parameters are stored. *)
 
 val parse_scrypt : string -> scrypt_params option
-(** The inverse of {!format_scrypt}, within sane bounds. *)
+(** The inverse of {!format_scrypt}, within sane bounds and those of RFC 7914.
+*)
 
 (** {1 Sealing} *)
 
