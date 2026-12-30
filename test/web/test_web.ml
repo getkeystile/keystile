@@ -8515,8 +8515,11 @@ let reauth_tests =
         let* () =
           Lwt_list.iter_s
             (fun _ ->
-              let* p = change "wrong password!" in
+              let* p, events =
+                events_of env (fun () -> change "wrong password!")
+              in
               check_contains "wrong" p.text "The current password is wrong";
+              Alcotest.(check int) "one record" 1 (List.length events);
               check_record "recorded" env ("user.reauth_fail", "wrong_password"))
             [ 1; 2; 3; 4; 5 ]
         in
@@ -9687,7 +9690,8 @@ let oauth_proposal_tests =
 
 module Scrypt_slot = Keystile_web.Scrypt_slot
 
-(* Takes the slot, once it is free, until the function it returns is called. *)
+(* Takes the slot, once it is free, until the function it returns is called;
+   calling it again does nothing. *)
 let take_slot () =
   let r, w = Unix.pipe ~cloexec:true () in
   let held =
@@ -9695,14 +9699,16 @@ let take_slot () =
         ignore (Unix.read r (Bytes.create 1) 0 1);
         Unix.close r)
   in
+  let close = lazy (Unix.close w) in
   fun () ->
-    Unix.close w;
+    Lazy.force close;
     held
 
 (* [request] computes [n] times, each in the slot: it waits while a test has
    the slot, and the API answers others meanwhile. *)
 let waits_for_slot env what n request =
-  let rec go i ~free answer =
+  let free = ref (take_slot ()) in
+  let rec go i answer =
     let* () =
       Lwt_list.iter_s
         (fun _ ->
@@ -9711,22 +9717,19 @@ let waits_for_slot env what n request =
           ignore (expect (what ^ ": healthz meanwhile") 200 r))
         (List.init 10 Fun.id)
     in
-    let* () =
-      if Lwt.is_sleeping answer then Lwt.return_unit
-      else
-        let+ () = free () in
-        Alcotest.failf "%s: computation %d did not wait for the slot" what i
-    in
+    if not (Lwt.is_sleeping answer) then
+      Alcotest.failf "%s: computation %d did not wait for the slot" what i;
+    let this = !free in
     if i = n then
-      let* () = free () in
+      let* () = this () in
       answer
-    else
-      let next = take_slot () in
-      let* () = free () in
-      go (i + 1) ~free:next answer
+    else (
+      free := take_slot ();
+      let* () = this () in
+      go (i + 1) answer)
   in
-  let free = take_slot () in
-  go 1 ~free (request ())
+  (* Whichever holds the slot when a check fails, the next tests get it. *)
+  Lwt.finalize (fun () -> go 1 (request ())) (fun () -> !free ())
 
 let slot_tests =
   [

@@ -121,13 +121,19 @@ let refused_parameters () =
 (* While one thread computes, the others run. If the computation held the
    runtime's lock, this loop would turn a few times at most. *)
 let others_run () =
-  let finished = Atomic.make false in
+  let finished = Atomic.make false and computed = Atomic.make false in
   let computing =
     Thread.create
       (fun () ->
-        ignore
-          (Crypto.scrypt Crypto.default_scrypt ~password:"x" ~salt:"0123456789");
-        Atomic.set finished true)
+        Fun.protect
+          ~finally:(fun () -> Atomic.set finished true)
+          (fun () ->
+            match
+              Crypto.scrypt Crypto.default_scrypt ~password:"x"
+                ~salt:"0123456789"
+            with
+            | (_ : string) -> Atomic.set computed true
+            | exception Crypto.Scrypt_failed -> ()))
       ()
   in
   let turns = ref 0 in
@@ -136,6 +142,7 @@ let others_run () =
     Thread.delay 0.0001
   done;
   Thread.join computing;
+  Alcotest.(check bool) "computed" true (Atomic.get computed);
   if !turns < 50 then Alcotest.failf "only %d turns" !turns
 
 let seal_roundtrip () =
