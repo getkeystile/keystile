@@ -247,8 +247,11 @@ val password_user :
   result
   Lwt.t
 (** Checks a user's email and password, with the limits of {!Limiter} on failed
-    attempts. At most two checks run at once, each in a thread. An unknown email
-    takes as long as a wrong password. *)
+    attempts, in {!Scrypt_slot}. An unknown email takes as long as a wrong
+    password. *)
+
+val hash_password : t -> string -> string Lwt.t
+(** {!Keystile_crypto.Crypto.hash_password}, in {!Scrypt_slot}. *)
 
 val record_failed_reauth : t -> user_id:string -> string -> unit Lwt.t
 (** {!Keystile_store.Store.record_failed_reauth} with the reason. An error of

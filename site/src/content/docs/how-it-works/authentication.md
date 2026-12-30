@@ -109,9 +109,10 @@ succeeds, so attempts sent at the same time cannot all get through.
 Each server counts on its own, in memory. With several servers, an address
 gets these tries at each server, and a restart forgets them.
 
-At most two of these password checks (scrypt) run at once, in threads. The
-threads take turns with the proxy on one CPU core, so the proxy keeps
-answering while they run, but more slowly.
+One user's password is checked or hashed (scrypt) at a time, in a thread
+beside the proxy, which keeps answering meanwhile. The others wait their
+turn. The proxy waits while the master password is changed. See
+[ADR 051](https://github.com/getkeystile/keystile/blob/main/docs/adr/051-compute-scrypt-with-openssl-one-at-a-time.md).
 
 ### The client's address
 

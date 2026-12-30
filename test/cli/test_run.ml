@@ -1665,12 +1665,46 @@ let dream_log_test =
           let+ status = stop_server server Sys.sigterm in
           Alcotest.(check string) "server" "exited 0" status))
 
+(* With passwords being checked: the first login is answered, one of the
+   others is computed, and the rest wait for it. *)
+let sigterm_during_logins =
+  Alcotest_lwt.test_case "SIGTERM while passwords are checked" `Quick
+    (fun _ () ->
+      with_dir (fun dir ->
+          let* server = start_server dir in
+          let login i =
+            Lwt.map fst
+              (http ~port:server.api
+                 ~headers:
+                   [
+                     ( "Authorization",
+                       "Basic "
+                       ^ Base64.encode_string
+                           (Printf.sprintf "user%d@example.com:password %d" i i)
+                     );
+                   ]
+                 "POST" "/api/v1/tokens" {|{"name": "cli"}|})
+          in
+          let logins = List.init 8 login in
+          let* status = within 30. (Lwt.choose logins) in
+          Alcotest.(check int) "the first login" 401 status;
+          Alcotest.(check bool)
+            "others wait" true
+            (List.exists Lwt.is_sleeping logins);
+          let* status = within 20. (stop_server server Sys.sigterm) in
+          Alcotest.(check string) "server" "exited 0" status;
+          Lwt_list.iter_p
+            (fun p ->
+              Lwt.catch (fun () -> Lwt.map ignore p) (fun _ -> Lwt.return_unit))
+            logins))
+
 let server_tests =
   [
     verbose_test;
     dream_log_test;
     server_signal_test "SIGTERM stops the server cleanly" Sys.sigterm;
     server_signal_test "SIGINT stops the server cleanly" Sys.sigint;
+    sigterm_during_logins;
   ]
 
 (* The proxy URL that keystile run gives the command, and --print-env. *)

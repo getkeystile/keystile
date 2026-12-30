@@ -1328,9 +1328,8 @@ let create_oidc_user (t : t) req (o : Api.oidc) claim (id : Oidc.identity) =
     | Some email -> (
         let user_id = Store.new_id () in
         (* A password that nobody knows: the user logs in at the provider. *)
-        let password_hash =
-          Crypto.hash_password ~params:t.scrypt
-            (Crypto.base64url (Crypto.random 32))
+        let* password_hash =
+          Api.hash_password t (Crypto.base64url (Crypto.random 32))
         in
         let* r =
           Store.as_actor
@@ -5331,11 +5330,11 @@ let post_users (t : t) req =
   with
   | Some e, _ | None, Error e -> users_page t ~form_error:e req
   | None, Ok instance_role -> (
+      let* password_hash = Api.hash_password t password in
       let* r =
         Store.create_user t.store
           ~email:(String.trim (field_or fields "email"))
-          ~password_hash:(Crypto.hash_password ~params:t.scrypt password)
-          ~instance_role
+          ~password_hash ~instance_role
       in
       match r with
       | Ok _ -> see_other req "/users"
@@ -5596,10 +5595,8 @@ let post_account_password (t : t) req =
       | Some e -> account_page t ~error:e req
       | None ->
           let token = Option.get (Dream.field req token_field) in
-          ok req
-            (Store.set_password_hash t.store ~user_id:u.id
-               (Crypto.hash_password ~params:t.scrypt next))
-            (fun () ->
+          let* hash = Api.hash_password t next in
+          ok req (Store.set_password_hash t.store ~user_id:u.id hash) (fun () ->
               ok req
                 (Store.delete_other_ui_sessions t.store ~user_id:u.id
                    ~keep_hash:(Crypto.hash_token token))

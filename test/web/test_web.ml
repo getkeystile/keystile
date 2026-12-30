@@ -9683,6 +9683,225 @@ let oauth_proposal_tests =
         nothing_saved "no public URL" env id);
   ]
 
+(* Passwords are hashed and checked in a thread, one at a time (ADR 051). *)
+
+module Scrypt_slot = Keystile_web.Scrypt_slot
+
+(* Takes the slot, once it is free, until the function it returns is called. *)
+let take_slot () =
+  let r, w = Unix.pipe ~cloexec:true () in
+  let held =
+    Scrypt_slot.run (fun () ->
+        ignore (Unix.read r (Bytes.create 1) 0 1);
+        Unix.close r)
+  in
+  fun () ->
+    Unix.close w;
+    held
+
+(* [request] computes [n] times, each in the slot: it waits while a test has
+   the slot, and the API answers others meanwhile. *)
+let waits_for_slot env what n request =
+  let rec go i ~free answer =
+    let* () =
+      Lwt_list.iter_s
+        (fun _ ->
+          let* () = Lwt_unix.sleep 0.005 in
+          let+ r = call_json env ~auth:Anonymous `GET "/healthz" () in
+          ignore (expect (what ^ ": healthz meanwhile") 200 r))
+        (List.init 10 Fun.id)
+    in
+    let* () =
+      if Lwt.is_sleeping answer then Lwt.return_unit
+      else
+        let+ () = free () in
+        Alcotest.failf "%s: computation %d did not wait for the slot" what i
+    in
+    if i = n then
+      let* () = free () in
+      answer
+    else
+      let next = take_slot () in
+      let* () = free () in
+      go (i + 1) ~free:next answer
+  in
+  let free = take_slot () in
+  go 1 ~free (request ())
+
+let slot_tests =
+  [
+    test "one at a time" (fun _ ->
+        let running = Atomic.make 0 and most = Atomic.make 0 in
+        let+ l =
+          Lwt_list.map_p
+            (fun i ->
+              Scrypt_slot.run (fun () ->
+                  let now = 1 + Atomic.fetch_and_add running 1 in
+                  if now > Atomic.get most then Atomic.set most now;
+                  Thread.delay 0.002;
+                  Atomic.decr running;
+                  i))
+            (List.init 20 Fun.id)
+        in
+        Alcotest.(check (list int)) "all of them ran" (List.init 20 Fun.id) l;
+        Alcotest.(check int) "at once" 1 (Atomic.get most));
+    test "the slot is free again after an exception" (fun _ ->
+        Lwt_list.iter_s
+          (fun e ->
+            let* r =
+              Lwt_result.catch (fun () ->
+                  Lwt_unix.with_timeout 10. (fun () ->
+                      Scrypt_slot.run (fun () -> raise e)))
+            in
+            (match r with
+            | Error e' when e' = e -> ()
+            | _ -> Alcotest.failf "not %s" (Printexc.to_string e));
+            let+ x = Scrypt_slot.run (fun () -> 1) in
+            Alcotest.(check int) "the next one" 1 x)
+          [ Crypto.Scrypt_failed; Exit; Stack_overflow ]);
+    test "a request that is given up leaves the slot to the next" (fun _ ->
+        let free = take_slot () in
+        let waiting = Scrypt_slot.run (fun () -> Alcotest.fail "it ran") in
+        let next = Scrypt_slot.run (fun () -> 1) in
+        Lwt.cancel waiting;
+        let* () = free () in
+        let+ x = next in
+        Alcotest.(check int) "the next one" 1 x);
+    test "a computation that fails is not a wrong password, and frees the slot"
+      (fun env ->
+        (* OpenSSL refuses these parameters. *)
+        let api = { env.api with scrypt = { log_n = 16; r = 1; p = 1 } } in
+        let create env =
+          call_json env `POST "/api/v1/users"
+            ~body:
+              (`Assoc
+                 [
+                   ("email", `String "bob@example.com");
+                   ("password", `String "password of bob");
+                 ])
+            ()
+        in
+        let* r = Lwt_result.catch (fun () -> create { env with api }) in
+        (match r with
+        | Error Crypto.Scrypt_failed -> ()
+        | _ -> Alcotest.fail "the user was created");
+        let+ r = create env in
+        ignore (expect "the next one" 201 r));
+    test "a check that fails is not a wrong password, for an unknown email too"
+      (fun env ->
+        (* OpenSSL refuses these parameters, also for the hash that stands in
+           for the unknown user's. *)
+        let api = { env.api with scrypt = { log_n = 16; r = 1; p = 1 } } in
+        let+ r =
+          waits_for_slot env "unknown email" 1 (fun () ->
+              Lwt_result.catch (fun () ->
+                  call_json { env with api }
+                    ~auth:(Basic ("nobody@example.com", "wrong password!"))
+                    `POST "/api/v1/tokens"
+                    ~body:(`Assoc [ ("name", `String "cli") ])
+                    ()))
+        in
+        match r with
+        | Error Crypto.Scrypt_failed -> ()
+        | Error e -> raise e
+        | Ok (status, _) -> Alcotest.failf "answered %d" status);
+    test "every password waits for the slot, and others are answered"
+      (fun env ->
+        let log_in_as email password () =
+          call_json env
+            ~auth:(Basic (email, password))
+            `POST "/api/v1/tokens"
+            ~body:(`Assoc [ ("name", `String "cli") ])
+            ()
+        in
+        let* r =
+          waits_for_slot env "API login" 1
+            (log_in_as "owner@example.com" owner_password)
+        in
+        let _ = expect "API login" 201 r in
+        let* r =
+          waits_for_slot env "wrong password" 1
+            (log_in_as "owner@example.com" "wrong password!")
+        in
+        let _ = expect "wrong password" 401 r in
+        let* r =
+          waits_for_slot env "unknown email" 1
+            (log_in_as "nobody@example.com" "wrong password!")
+        in
+        let _ = expect "unknown email" 401 r in
+        let* session, csrf =
+          waits_for_slot env "UI login" 1 (fun () -> log_in env)
+        in
+        let* r =
+          waits_for_slot env "API user" 1 (fun () ->
+              call_json env `POST "/api/v1/users"
+                ~body:
+                  (`Assoc
+                     [
+                       ("email", `String "bob@example.com");
+                       ("password", `String "password of bob");
+                     ])
+                ())
+        in
+        let _ = expect "API user" 201 r in
+        (* The confirmation, then the new user. *)
+        let* p =
+          waits_for_slot env "UI user" 2 (fun () ->
+              ui env ~session ~csrf `POST "/users"
+                ~form:
+                  [
+                    ("email", "carol@example.com");
+                    ("password", "password of carol");
+                    ("instance_role", "member");
+                  ]
+                ())
+        in
+        Alcotest.(check int) "UI user" 303 p.status;
+        (* The current password, then the new one. *)
+        let* p =
+          waits_for_slot env "UI password" 2 (fun () ->
+              ui env ~session ~csrf `POST "/account/password"
+                ~form:[ ("current", owner_password); ("new", "new password 1") ]
+                ())
+        in
+        check_contains "UI password" p.text "password was changed";
+        let+ r =
+          waits_for_slot env "API password" 2 (fun () ->
+              call_json env `PUT "/api/v1/me/password"
+                ~body:
+                  (`Assoc
+                     [
+                       ("current", `String "new password 1");
+                       ("new", `String "new password 2");
+                     ])
+                ())
+        in
+        ignore (expect "API password" 204 r));
+    test "a user made at the provider's login waits for the slot" (fun env ->
+        with_idp ~create_users:team env (fun idp api ->
+            let+ p =
+              waits_for_slot env "OpenID Connect" 1 (fun () ->
+                  oidc_login env api idp ~subject:"carol" ~claims:in_team)
+            in
+            Alcotest.(check int) "logged in" 200 p.status));
+    test "the API answers while a password is hashed" (fun env ->
+        let hashed =
+          Api.hash_password
+            { env.api with scrypt = Crypto.default_scrypt }
+            "password of bob"
+        in
+        let rec count n =
+          if Lwt.is_sleeping hashed then
+            let* r = call_json env ~auth:Anonymous `GET "/healthz" () in
+            let _ = expect "healthz" 200 r in
+            count (n + 1)
+          else Lwt.return n
+        in
+        let* n = count 0 in
+        let+ _ = hashed in
+        if n < 10 then Alcotest.failf "only %d answers" n);
+  ]
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "keystile.web"
@@ -9708,4 +9927,5 @@ let () =
          ("confirming", reauth_tests);
          ("agent tokens", agent_token_tests);
          ("token expiries", token_expiry_tests);
+         ("scrypt", slot_tests);
        ])
