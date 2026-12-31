@@ -2198,6 +2198,10 @@ let session_target t req j k =
              r.agent_name r.vault_name)
       else
         k (fun go ->
+            (* The names as they are now: the vault's is in the proxy URL. A
+               token that is gone by now is refused at the write. *)
+            let*! now = run_token t req in
+            let r = Option.value now ~default:r in
             go
               {
                 agent = (r.agent_id, r.agent_name);

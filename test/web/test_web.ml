@@ -10594,6 +10594,45 @@ let access_tests =
         Alcotest.(check bool)
           "the other vault" true
           ((stored "vault" other).policy = Deny));
+    test "a session made with a run token has the names as they are now"
+      (fun env ->
+        let* v = vault env "main" in
+        let* (agent : Store.agent) =
+          Lwt.map (stored "agent")
+            (Store.create_agent env.store ~name:"bot" ~description:"")
+        in
+        let* () =
+          done_ "grant"
+            (Store.grant env.store ~agent_id:agent.id ~vault_id:v.id)
+        in
+        let* u, _, _ = add_user env ~email:ann Member in
+        let* () = set_role env v u Role.Proxy in
+        let token = Crypto.new_token Crypto.Run in
+        let* _ =
+          Lwt.map (stored "run token")
+            (Store.create_run_token env.store ~name:"mine" ~agent_id:agent.id
+               ~vault_id:v.id ~token_hash:(Crypto.hash_token token)
+               ~created_by:(Some u.id) ~expires_at:None)
+        in
+        let+ r =
+          api_during env ~token `POST "/api/v1/sessions" (`Assoc []) (fun () ->
+              let* () =
+                done_ "rename the vault"
+                  (Store.update_vault env.store ~vault_id:v.id ~name:"new-main"
+                     ())
+              in
+              done_ "rename the agent"
+                (Store.update_agent env.store ~agent_id:agent.id ~name:"new-bot"
+                   ()))
+        in
+        let s = expect "session" 201 r in
+        let has k = to_string (member k s) in
+        Alcotest.(check string) "vault" "new-main" (has "vault");
+        Alcotest.(check string) "agent" "new-bot" (has "agent");
+        Alcotest.(check string)
+          "proxy URL"
+          (Printf.sprintf "http://%s:new-main@127.0.0.1:14322" (has "token"))
+          (has "proxy_url"));
     test
       "making a session, a run token or a proposal needs the vault and the \
        token" (fun env ->
