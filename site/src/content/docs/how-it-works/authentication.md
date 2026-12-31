@@ -92,6 +92,34 @@ session token with a fixed label. keystile does not use Dream's
 `Dream.csrf_tag`, because it ties the token to Dream's own sessions, which
 keystile does not have.
 
+### Changing a password
+
+Changing your password ends your other Web UI sessions. Tokens of every kind,
+agents' sessions and linked accounts keep working, also those that someone else
+made with your password.
+
+If someone else knew it, open your **Account** page, revoke the API tokens you
+do not recognize, and unlink the accounts that are not yours. An owner can see
+the other tokens and changes made under your email on the **Audit** page, and a
+vault's admins on its **Activity** tab. If a service was pointed at a host you
+do not know, its credentials may have been sent there, so replace them.
+
+### Forgotten passwords
+
+An owner cannot set a new password for a user. With OpenID Connect, the user
+can log in at the provider instead. If their account there is not linked yet,
+send them a [link URL](#linking-an-identity).
+
+Without a provider, delete the user, add them again, and put them back in
+their vaults. The tokens and sessions they created stop working.
+
+The last owner cannot be deleted. If that is you, first make a second owner,
+with an API token you still have (`POST /api/v1/users`) or in the Web UI after
+logging in at a provider that can
+[confirm actions](#confirming-an-action-at-the-provider). If you can do
+neither, start over with `keystile init` and a new database, and store the
+credentials again.
+
 ### Limits on login attempts
 
 keystile limits failed logins within 15 minutes. The same limits, with
@@ -109,7 +137,10 @@ except that of one address.
 
 An IPv6 address counts as its /64, because one host usually has the whole
 /64. An attempt counts as failed from the moment it starts until it
-succeeds, so attempts sent at the same time cannot all get through.
+succeeds, so attempts sent at the same time cannot all get through. A
+successful password login sets the counts for that email and address back to 0.
+A refused login is not in the
+[record of changes](/keystile/how-it-works/record-of-changes/).
 
 Each server counts on its own, in memory. With several servers, an address
 gets these tries at each server, and a restart forgets them.
