@@ -3737,20 +3737,22 @@ let expected_api_routes =
     ("GET", "/api/v1/agents", "member");
     ("POST", "/api/v1/agents", "member");
     ("GET", "/api/v1/agents/{agent}", "member");
-    ("PATCH", "/api/v1/agents/{agent}", "member");
-    ("DELETE", "/api/v1/agents/{agent}", "member");
+    ("PATCH", "/api/v1/agents/{agent}", "member, manages the agent");
+    ("DELETE", "/api/v1/agents/{agent}", "member, manages the agent");
     ("GET", "/api/v1/agents/{agent}/vaults", "member");
-    ("PUT", "/api/v1/agents/{agent}/vaults/{vault}", "vault member");
+    ( "PUT",
+      "/api/v1/agents/{agent}/vaults/{vault}",
+      "vault member, manages the agent" );
     ("DELETE", "/api/v1/agents/{agent}/vaults/{vault}", "vault member");
     ("GET", "/api/v1/sessions", "no-access");
-    ("POST", "/api/v1/sessions", "session");
-    ("DELETE", "/api/v1/sessions/{id}", "session");
+    ("POST", "/api/v1/sessions", "session, in the vault");
+    ("DELETE", "/api/v1/sessions/{id}", "session, may revoke");
     ("GET", "/api/v1/agents/{agent}/tokens", "owner");
     ("POST", "/api/v1/agents/{agent}/tokens", "owner");
     ("DELETE", "/api/v1/agents/{agent}/tokens/{id}", "owner");
     ("GET", "/api/v1/run-tokens", "no-access");
-    ("POST", "/api/v1/run-tokens", "no-access");
-    ("DELETE", "/api/v1/run-tokens/{id}", "no-access");
+    ("POST", "/api/v1/run-tokens", "no-access, in the vault");
+    ("DELETE", "/api/v1/run-tokens/{id}", "no-access, may revoke");
     ("PUT", "/api/v1/master-password", "owner");
     ("GET", "/api/v1/settings", "owner");
     ("PATCH", "/api/v1/settings", "owner");
@@ -3776,7 +3778,7 @@ let expected_ui_routes =
     ("POST", "/vaults/:vault/credentials/connect", "vault member");
     ("POST", "/vaults/:vault/credentials/:key/delete", "vault member");
     ("GET", "/vaults/:vault/agents", "vault proxy");
-    ("POST", "/vaults/:vault/agents", "vault member");
+    ("POST", "/vaults/:vault/agents", "vault member, manages the agent");
     ("POST", "/vaults/:vault/agents/:agent/delete", "vault member");
     ("GET", "/vaults/:vault/log", "vault proxy");
     ("GET", "/vaults/:vault/log/rows", "vault proxy");
@@ -3795,13 +3797,23 @@ let expected_ui_routes =
     ("GET", "/agents", "member");
     ("POST", "/agents", "member");
     ("GET", "/agents/:agent", "member");
-    ("POST", "/agents/:agent/sessions", "member");
-    ("POST", "/agents/:agent/sessions/:id/revoke", "member");
-    ("POST", "/agents/:agent/run-tokens", "member");
-    ("POST", "/agents/:agent/agent-tokens", "owner");
-    ("POST", "/agents/:agent/agent-tokens/:id/delete", "owner");
-    ("POST", "/agents/:agent/run-tokens/:id/delete", "member");
-    ("POST", "/agents/:agent/delete", "member");
+    ( "POST",
+      "/agents/:agent/sessions",
+      "member, manages the agent, in the vault" );
+    ( "POST",
+      "/agents/:agent/sessions/:id/revoke",
+      "member, manages the agent, may revoke" );
+    ( "POST",
+      "/agents/:agent/run-tokens",
+      "member, manages the agent, in the vault" );
+    ("POST", "/agents/:agent/agent-tokens", "owner, manages the agent");
+    ( "POST",
+      "/agents/:agent/agent-tokens/:id/delete",
+      "owner, manages the agent" );
+    ( "POST",
+      "/agents/:agent/run-tokens/:id/delete",
+      "member, manages the agent, may revoke" );
+    ("POST", "/agents/:agent/delete", "member, manages the agent");
     ("GET", "/users", "owner");
     ("POST", "/users", "owner");
     ("POST", "/users/:id/role", "owner");
@@ -3829,17 +3841,32 @@ let vault_need role owners =
     (Role.string_of_vault role)
     (if owners then " or owner" else "")
 
-let auth_name : Api.auth -> string = function
+(* What the handler checks besides, after a comma. *)
+let expected_names l =
+  String.concat ""
+    (List.map
+       (function
+         | Store.An_agent -> ", manages the agent"
+         | A_vault -> ", in the vault"
+         | A_maker -> ", may revoke")
+       l)
+
+(* A need without what the handler checks. *)
+let of_route need = List.hd (String.split_on_char ',' need)
+
+let rec auth_name : Api.auth -> string = function
   | Public -> "public"
   | Session -> "session"
   | User_or_agent -> "user or agent"
   | Agent -> "agent"
   | Instance r -> Role.string_of_instance r
   | Vault { role; owners } -> vault_need role owners
+  | And_handler (auth, l) -> auth_name auth ^ expected_names l
 
-let need_name : Ui.need -> string = function
+let rec need_name : Ui.need -> string = function
   | Instance r -> Role.string_of_instance r
   | Vault { role; owners } -> vault_need role owners
+  | And_handler (need, l) -> need_name need ^ expected_names l
 
 let sorted l = List.sort compare l
 
@@ -3847,6 +3874,7 @@ let sorted l = List.sort compare l
 type verdict = Yes | Forbidden | Hidden
 
 let judge need ~instance ~vault =
+  let need = of_route need in
   match String.split_on_char ' ' need with
   | [ "vault"; role ] | [ "vault"; role; "or"; "owner" ] -> (
       let role = Result.get_ok (Role.vault_of_string role) in
@@ -4004,7 +4032,7 @@ let role_tests =
               Lwt_list.iter_s
                 (fun (who, token, kind) ->
                   let verdict =
-                    match (need, kind) with
+                    match (of_route need, kind) with
                     | "public", _ -> None
                     | "session", (`User _ | `Run) -> Some Yes
                     | "user or agent", (`User _ | `Session) -> Some Yes
@@ -5153,6 +5181,52 @@ let recorded env covered ~kind route f =
   covered := route :: !covered;
   x
 
+(* The answer of [call] when the token or the UI session of its request has
+   expired by the time of the save, checked to have recorded nothing. [call]
+   gets the API to call for each request. *)
+let expires_meanwhile env what call =
+  let now = Ptime_clock.now () in
+  let hours n =
+    Option.get (Ptime.add_span now (Ptime.Span.of_int_s (n * 3600)))
+  in
+  let text = Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:6 (hours 1) in
+  let* r =
+    Store.in_transaction env.store (fun (module C : Caqti_lwt.CONNECTION) ->
+        Lwt_list.fold_left_s
+          (fun r table ->
+            match r with
+            | Error _ -> Lwt.return r
+            | Ok () ->
+                C.exec
+                  Caqti_request.Infix.(
+                    (Caqti_type.string ->. Caqti_type.unit)
+                      ("UPDATE " ^ table ^ " SET expires_at = ?"))
+                  text)
+          (Ok ())
+          [ "api_tokens"; "ui_sessions"; "run_tokens"; "sessions" ])
+  in
+  Result.iter_error (fun e -> Alcotest.fail (Store.error_message e)) r;
+  let api_of (api : Api.t) =
+    let let_in = ref false in
+    let clock () =
+      if !let_in then hours 2
+      else (
+        let_in := true;
+        now)
+    in
+    { api with now = clock }
+  in
+  let* before = latest_event env in
+  let refresh_token = env.endpoint.refresh_token in
+  let* x = call api_of in
+  env.endpoint.refresh_token <- refresh_token;
+  let+ after = latest_event env in
+  let id = Option.map (fun (e : Store.audit_event) -> e.event_id) in
+  Alcotest.(check (option int))
+    (what ^ ": nothing written")
+    (id before) (id after);
+  x
+
 let writes routes =
   List.filter_map
     (fun (m, path, _) -> if m = "GET" then None else Some (m, path))
@@ -5495,17 +5569,25 @@ let audit_tests =
           (List.map
              (fun (e : Store.audit_event) -> e.event_target_name)
              (Result.get_ok r)));
-    test "every write of the API is recorded, without values" (fun env ->
+    test
+      "every write of the API needs its token, and is recorded without values"
+      (fun env ->
         let covered = ref [] in
         let call_r ?(auth = Token env.token) ?(kind = "user") ?(api = env.api)
             route target ?body status =
+          let what = fst route ^ " " ^ target in
+          let call api =
+            call_json { env with api } ~auth
+              (meth_of (fst route))
+              target ?body ()
+          in
+          let* r =
+            expires_meanwhile env what (fun api_of -> call (api_of api))
+          in
+          let _ = expect (what ^ ", expired") 401 r in
           recorded env covered ~kind route (fun () ->
-              let+ r =
-                call_json { env with api } ~auth
-                  (meth_of (fst route))
-                  target ?body ()
-              in
-              expect (fst route ^ " " ^ target) status r)
+              let+ r = call api in
+              expect what status r)
         in
         let* owner = owner_id env in
         let* _ =
@@ -5816,11 +5898,17 @@ let audit_tests =
           "older" true
           (int_of_string (to_string (member "id" (List.hd (items second))))
           < int_of_string (to_string (member "id" (List.nth (items first) 1)))));
-    test "every write of the UI is recorded" (fun env ->
+    test "every write of the UI needs its session, and is recorded" (fun env ->
         let covered = ref [] in
         let* session, csrf = log_in env in
         let* owner = owner_id env in
         let post ?(session = session) ?(csrf = csrf) route target form =
+          let* p =
+            expires_meanwhile env target (fun api_of ->
+                ui ~api_of env ~session ~csrf `POST target ~form ())
+          in
+          Alcotest.(check (pair int (option string)))
+            (target ^ ", expired") (303, Some "/login") (p.status, p.location);
           recorded env covered ~kind:"user" ("POST", route) (fun () ->
               let+ p = ui env ~session ~csrf `POST target ~form () in
               if p.status >= 400 then
@@ -6102,6 +6190,15 @@ let audit_tests =
         in
         let* () =
           with_idp env (fun _ api ->
+              let target = "/users/" ^ two ^ "/link-url" in
+              let* p =
+                expires_meanwhile env target (fun api_of ->
+                    ui
+                      ~api_of:(fun _ -> api_of api)
+                      env ~session ~csrf `POST target ~form:[] ())
+              in
+              Alcotest.(check (option string))
+                (target ^ ", expired") (Some "/login") p.location;
               let+ _ =
                 recorded env covered ~kind:"user"
                   ("POST", "/users/:id/link-url") (fun () ->
@@ -9905,6 +10002,1100 @@ let slot_tests =
         if n < 10 then Alcotest.failf "only %d answers" n);
   ]
 
+(* Whom a change is made for is checked when the request arrives, and again
+   when the change is saved (ADR 052). *)
+
+(* A request, and whether [change] was made before its answer. *)
+let changed_during ~headers meth target body change =
+  let req =
+    Dream.request ~method_:meth ~target
+      ~headers:
+        (("Content-Length", string_of_int (String.length body)) :: headers)
+      ""
+  in
+  (* Made here, so that [change] is not made for the request. *)
+  let start, reached = Lwt.wait () in
+  let changed = Lwt.bind start change in
+  let step = ref `Change in
+  let read ~data ~flush:_ ~ping:_ ~pong:_ ~close ~exn =
+    let send () =
+      let n = String.length body in
+      let b = Bigarray.(Array1.create char c_layout n) in
+      String.iteri (fun i c -> b.{i} <- c) body;
+      step := `End;
+      data b 0 n true true
+    in
+    match !step with
+    | `Change ->
+        Lwt.wakeup reached ();
+        Lwt.on_any changed send exn
+    | `End -> close 1000
+  in
+  Dream_pure.(
+    Message.set_server_stream req
+      (Stream.stream
+         (Stream.reader ~read ~close:ignore ~abort:ignore)
+         Stream.no_writer));
+  let asked () = !step = `End in
+  (req, asked)
+
+(* The answer to an API request while [change] happens. *)
+let api_during env ?api ~token meth target body change =
+  let req, asked =
+    changed_during
+      ~headers:[ ("Authorization", "Bearer " ^ token) ]
+      meth target
+      (Yojson.Safe.to_string body)
+      change
+  in
+  let* resp = Web.handler (Option.value api ~default:env.api) req in
+  let+ text = Dream.body resp in
+  Alcotest.(check bool) (target ^ ": the change happened") true (asked ());
+  ( Dream.status_to_int (Dream.status resp),
+    if text = "" then `Null else Yojson.Safe.from_string text )
+
+(* The same for a form of the UI. *)
+let form_during env ~session ~csrf target form change =
+  let req, asked =
+    changed_during
+      ~headers:
+        [
+          ("Cookie", Ui.cookie_name ^ "=" ^ session);
+          ("X-CSRF-Token", csrf);
+          ("Content-Type", "application/x-www-form-urlencoded");
+        ]
+      `POST target
+      (Dream.to_form_urlencoded form)
+      change
+  in
+  let* resp = Web.handler env.api req in
+  let+ text = Dream.body resp in
+  Alcotest.(check bool) (target ^ ": the change happened") true (asked ());
+  (Dream.status_to_int (Dream.status resp), Dream.header resp "Location", text)
+
+(* What [f] recorded as made by [who]: a refused change, nothing. *)
+let made_by env who f =
+  let+ x, events = events_of env f in
+  ( x,
+    List.filter_map
+      (fun (e : Store.audit_event) ->
+        if e.actor.actor_label = who then Some e.event_action else None)
+      events )
+
+let stored what = function
+  | Ok x -> x
+  | Error e -> Alcotest.failf "%s: %s" what (Store.error_message e)
+
+let actions = Alcotest.(list string)
+let done_ what p = Lwt.map (fun r -> stored what r |> ignore) p
+
+(* The answer to [request], when [change] is made before it. *)
+let while_waiting env what request change =
+  let free = take_slot () in
+  Lwt.finalize
+    (fun () ->
+      let answer = request () in
+      let* () =
+        Lwt_list.iter_s
+          (fun _ ->
+            let* () = Lwt_unix.sleep 0.005 in
+            let+ r = call_json env ~auth:Anonymous `GET "/healthz" () in
+            ignore (expect (what ^ ": healthz meanwhile") 200 r))
+          (List.init 10 Fun.id)
+      in
+      if not (Lwt.is_sleeping answer) then
+        Alcotest.failf "%s did not wait for the slot" what;
+      let* () = change () in
+      let* () = free () in
+      answer)
+    free
+
+let set_password env (u : Store.user) password =
+  done_ "password"
+    (Store.change_password env.store ~user_id:u.id ~keep_hash:None
+       (Crypto.hash_password ~params:fast password))
+
+let api_token_id env (u : Store.user) =
+  let+ l = Store.list_api_tokens env.store ~user_id:u.id in
+  (List.hd (stored "tokens" l) : Store.api_token).id
+
+let new_user email =
+  `Assoc
+    [
+      ("email", `String email);
+      ("password", `String "a long password 1");
+      ("instance_role", `String "owner");
+    ]
+
+let ui_session env ~email ~password =
+  let+ p =
+    ui env `POST "/login" ~form:[ ("email", email); ("password", password) ] ()
+  in
+  Alcotest.(check int) ("login " ^ email) 303 p.status;
+  let s = Option.get p.cookie in
+  (s, Ui.csrf_of_token s)
+
+let users env =
+  let+ l = Store.list_users env.store in
+  List.map (fun (u : Store.user) -> u.email) (stored "users" l)
+  |> List.sort compare
+
+(* The agent "bot" on the vault "main", with a session and a run token that
+   the first owner made there, and the vault "other": [u] is a member of
+   both. *)
+type for_handlers = { main : Store.vault; session : string; run_token : string }
+
+let for_handlers env (u : Store.user) =
+  let vault name =
+    let* v = Store.create_vault env.store ~name ~policy:Deny in
+    let v = stored "vault" v in
+    let+ () =
+      done_ "member"
+        (Store.set_member env.store ~vault_id:v.id ~user_id:u.id
+           ~role:Role.Member ~created_by:None)
+    in
+    v
+  in
+  let* main = vault "main" in
+  let* _ = vault "other" in
+  let* agent = Store.create_agent env.store ~name:"bot" ~description:"" in
+  let agent_id = (stored "agent" agent).id in
+  let* () = done_ "grant" (Store.grant env.store ~agent_id ~vault_id:main.id) in
+  let* owner = owner_id env in
+  let* () =
+    done_ "owner"
+      (Store.set_member env.store ~vault_id:main.id ~user_id:owner
+         ~role:Role.Admin ~created_by:None)
+  in
+  let now = Ptime_clock.now () in
+  let expires_at = Option.get (Ptime.add_span now (Ptime.Span.of_int_s 3600)) in
+  let* s =
+    Store.create_session env.store ~max_active:10 ~agent_id ~vault_id:main.id
+      ~token_hash:"a session" ~created_by:(Some owner) ~now ~expires_at
+  in
+  let+ r =
+    Store.create_run_token env.store ~name:"theirs" ~agent_id ~vault_id:main.id
+      ~token_hash:"a run token" ~created_by:(Some owner) ~expires_at:None
+  in
+  {
+    main;
+    session = (stored "session" s).id;
+    run_token = (stored "run token" r).id;
+  }
+
+let on_main =
+  " WHERE user_id = ? AND vault_id = (SELECT id FROM vaults WHERE name = \
+   'main')"
+
+let left_main = "DELETE FROM vault_members" ^ on_main
+let proxy_of_main = "UPDATE vault_members SET role = 'proxy'" ^ on_main
+let same_role = "UPDATE vault_members SET role = role" ^ on_main
+
+(* What [u] gets, and is recorded for, when another server saves each of the
+   changes just before: a refusal and nothing; then, with the same role as
+   before, [saved] and a record. [prepare] gives the request. *)
+let after_each env (f : for_handlers) (u : Store.user) what refusals ~saved
+    ~status ~text prepare =
+  let go sql =
+    let* () =
+      done_ "member"
+        (Store.set_member env.store ~vault_id:f.main.id ~user_id:u.id
+           ~role:Role.Member ~created_by:None)
+    in
+    let* request = prepare () in
+    made_by env u.email (fun () ->
+        Test_db.while_locked env.store
+          (fun (module C : Caqti_lwt.CONNECTION) ->
+            C.exec
+              Caqti_request.Infix.((Caqti_type.string ->. Caqti_type.unit) sql)
+              u.id)
+          request)
+  in
+  let* () =
+    Lwt_list.iter_s
+      (fun (sql, expected, message) ->
+        let+ r, made = go sql in
+        Alcotest.(check int) (what ^ ", " ^ sql) expected (status r);
+        check_contains what (text r) message;
+        Alcotest.check actions (what ^ ": recorded") [] made)
+      refusals
+  in
+  let+ r, made = go same_role in
+  Alcotest.(check int) (what ^ ": saved") saved (status r);
+  Alcotest.(check bool) (what ^ ": recorded") true (made <> [])
+
+(* [call] runs a handler of a route that needs its caller to manage an agent:
+   a write without that need fails, and leaves nothing. *)
+let writes_with_its_need env call =
+  let email = "ann@example.com" in
+  let* _, token, password = add_user env ~email Member in
+  let* session = ui_session env ~email ~password in
+  let* agent = Store.create_agent env.store ~name:"bot" ~description:"" in
+  let need = Store.Manages (stored "agent" agent).id in
+  let write name () =
+    let+ () = done_ name (Store.create_vault env.store ~name ~policy:Deny) in
+    Dream.response ~status:`No_Content ""
+  in
+  let run write =
+    made_by env email (fun () ->
+        Lwt.catch
+          (fun () ->
+            let+ resp = call ~token ~session write in
+            Some (Dream.status_to_int (Dream.status resp)))
+          (function
+            | Invalid_argument _ -> Lwt.return_none | e -> Lwt.reraise e))
+  in
+  let* answer, made = run (write "without") in
+  Alcotest.(check (option int)) "without the need" None answer;
+  Alcotest.check actions "without: recorded" [] made;
+  let* answer, made = run (fun () -> Store.requiring need (write "with")) in
+  Alcotest.(check (option int)) "with the need" (Some 204) answer;
+  Alcotest.check actions "with: recorded" [ "vault.create" ] made;
+  let+ vaults = Store.list_vaults env.store in
+  Alcotest.(check (list string))
+    "saved" [ "with" ]
+    (List.map (fun (v : Store.vault) -> v.name) (stored "vaults" vaults))
+
+let access_tests =
+  let ann = "ann@example.com" in
+  let no_change () = Lwt.return_unit in
+  (* What may happen to an owner's access, and the answer after it. *)
+  let owner_changes env (u : Store.user) =
+    [
+      ( "another role",
+        (403, "this needs the owner role on the instance"),
+        fun () -> done_ "role" (Store.set_instance_role env.store u.id Member)
+      );
+      ( "no user",
+        (401, "an API token is required"),
+        fun () -> done_ "delete" (Store.delete_user env.store u.id) );
+      ( "no token",
+        (401, "an API token is required"),
+        fun () ->
+          let* id = api_token_id env u in
+          done_ "revoke" (Store.delete_api_token env.store ~user_id:u.id id) );
+    ]
+  in
+  let refused what (status, message) (got, j) =
+    let j = expect what status (got, j) in
+    Alcotest.(check string)
+      (what ^ ": message") message
+      (to_string (member "message" j))
+  in
+  let vault env name =
+    Lwt.map (stored "vault") (Store.create_vault env.store ~name ~policy:Deny)
+  in
+  let set_role env (v : Store.vault) (u : Store.user) role =
+    done_ "member"
+      (Store.set_member env.store ~vault_id:v.id ~user_id:u.id ~role
+         ~created_by:None)
+  in
+  let leave env (v : Store.vault) (u : Store.user) () =
+    done_ "leave"
+      (Store.remove_member env.store ~vault_id:v.id ~user_id:u.id
+         ~now:(Ptime_clock.now ()))
+  in
+  [
+    test "an owner's API changes need the role, the user and the token"
+      (fun env ->
+        Lwt_list.iter_s
+          (fun i ->
+            let* u, token, _ = add_user env ~email:ann Owner in
+            let what, answer, change = List.nth (owner_changes env u) i in
+            let* before = users env in
+            let* r, made =
+              made_by env ann (fun () ->
+                  api_during env ~token `POST "/api/v1/users"
+                    (new_user "new@example.com")
+                    change)
+            in
+            refused what answer r;
+            Alcotest.check actions (what ^ ": recorded") [] made;
+            let* after = users env in
+            Alcotest.(check bool)
+              (what ^ ": no new user") true
+              (List.for_all (fun e -> List.mem e before) after);
+            let* found = Store.get_user env.store u.id in
+            if Result.is_ok found then
+              done_ "delete" (Store.delete_user env.store u.id)
+            else Lwt.return_unit)
+          [ 0; 1; 2 ]);
+    test "an owner's API changes are saved while nothing changes" (fun env ->
+        let* u, token, _ = add_user env ~email:ann Owner in
+        let* r, made =
+          made_by env ann (fun () ->
+              api_during env ~token `POST "/api/v1/users"
+                (new_user "new@example.com")
+                no_change)
+        in
+        let _ = expect "user" 201 r in
+        Alcotest.check actions "recorded" [ "user.create" ] made;
+        (* Another change of the user, that takes nothing away. *)
+        let* r =
+          api_during env ~token `PATCH "/api/v1/settings"
+            (`Assoc [ ("audit_retention_days", `Int 400) ])
+            (fun () -> set_password env u "another password")
+        in
+        ignore (expect "settings" 200 r);
+        Lwt.return_unit);
+    test "a user who is no longer an owner does not set roles" (fun env ->
+        let* u, token, _ = add_user env ~email:ann Owner in
+        let* r, made =
+          made_by env ann (fun () ->
+              api_during env ~token `PATCH ("/api/v1/users/" ^ u.id)
+                (`Assoc [ ("instance_role", `String "owner") ])
+                (fun () ->
+                  done_ "role" (Store.set_instance_role env.store u.id Member)))
+        in
+        refused "role" (403, "this needs the owner role on the instance") r;
+        Alcotest.check actions "recorded" [] made;
+        let+ u = Store.get_user env.store u.id in
+        Alcotest.(check bool)
+          "a member" true
+          ((stored "user" u).instance_role = Role.Member));
+    test "the settings are saved together, or none" (fun env ->
+        let* u, token, _ = add_user env ~email:ann Owner in
+        let* r, made =
+          made_by env ann (fun () ->
+              api_during env ~token `PATCH "/api/v1/settings"
+                (`Assoc
+                   [
+                     ("log_retention_days", `Int 3);
+                     ("audit_retention_days", `Int 400);
+                   ])
+                (fun () ->
+                  done_ "role" (Store.set_instance_role env.store u.id Member)))
+        in
+        refused "settings" (403, "this needs the owner role on the instance") r;
+        Alcotest.check actions "recorded" [] made;
+        let+ r = call_json env `GET "/api/v1/settings" () in
+        let j = expect "settings" 200 r in
+        Alcotest.(check bool)
+          "kept" true
+          (member "log_retention_days" j <> `Int 3
+          && member "audit_retention_days" j <> `Int 400));
+    test "a revoked token makes no token" (fun env ->
+        let* u, token, _ = add_user env ~email:ann Member in
+        let* r =
+          api_during env ~token `POST "/api/v1/tokens"
+            (`Assoc [ ("name", `String "second") ])
+            (fun () ->
+              let* id = api_token_id env u in
+              done_ "revoke" (Store.delete_api_token env.store ~user_id:u.id id))
+        in
+        refused "token" (401, "an API token is required") r;
+        let+ l = Store.list_api_tokens env.store ~user_id:u.id in
+        Alcotest.(check int) "no token" 0 (List.length (stored "tokens" l)));
+    test "a vault's API changes need the role on the vault" (fun env ->
+        let* u, token, _ = add_user env ~email:ann Member in
+        let* v = vault env "main" in
+        let credential = `Assoc [ ("value", `String "a value") ] in
+        let calls =
+          [
+            ( `PUT,
+              "/api/v1/vaults/main/credentials/TOKEN",
+              credential,
+              204,
+              Role.Member );
+            ( `POST,
+              "/api/v1/vaults/main/services",
+              `Assoc
+                [
+                  ("name", `String "example");
+                  ("host", `String "api.example.com");
+                  ("auth", `Assoc [ ("type", `String "none") ]);
+                ],
+              201,
+              Role.Member );
+            ( `PUT,
+              "/api/v1/vaults/main/members/" ^ ann,
+              `Assoc [ ("role", `String "member") ],
+              200,
+              Role.Admin );
+            ( `PATCH,
+              "/api/v1/vaults/main",
+              `Assoc [ ("unmatched_host_policy", `String "passthrough") ],
+              200,
+              Role.Admin );
+          ]
+        in
+        Lwt_list.iter_s
+          (fun (meth, target, body, status, role) ->
+            let* () = set_role env v u role in
+            let go change =
+              made_by env ann (fun () ->
+                  api_during env ~token meth target body change)
+            in
+            let* r, made = go (leave env v u) in
+            let _ = expect (target ^ ", not a member") 404 r in
+            Alcotest.check actions (target ^ ": recorded") [] made;
+            let* () = set_role env v u role in
+            let* r, made = go (fun () -> set_role env v u Role.Proxy) in
+            let _ = expect (target ^ ", a proxy") 403 r in
+            Alcotest.check actions (target ^ ": recorded") [] made;
+            let* () = set_role env v u role in
+            let+ r, made = go no_change in
+            let _ = expect target status r in
+            Alcotest.(check int)
+              (target ^ ": recorded once")
+              1 (List.length made))
+          calls);
+    test "a vault that takes the name of another is not changed" (fun env ->
+        let* u, token, _ = add_user env ~email:ann Member in
+        let* v = vault env "main" in
+        let* () = set_role env v u Role.Admin in
+        let* r =
+          api_during env ~token `PATCH "/api/v1/vaults/main"
+            (`Assoc [ ("unmatched_host_policy", `String "passthrough") ])
+            (fun () ->
+              let* () =
+                done_ "rename"
+                  (Store.update_vault env.store ~vault_id:v.id ~name:"old" ())
+              in
+              Lwt.map ignore (vault env "main"))
+        in
+        ignore r;
+        let+ other = Store.get_vault env.store "main" in
+        Alcotest.(check bool)
+          "the other vault" true
+          ((stored "vault" other).policy = Deny));
+    test
+      "making a session, a run token or a proposal needs the vault and the \
+       token" (fun env ->
+        let* u, token, _ = add_user env ~email:ann Member in
+        let* v = vault env "main" in
+        let* () = set_role env v u Role.Member in
+        let* agent =
+          Lwt.map (stored "agent")
+            (Store.create_agent env.store ~name:"bot" ~description:"")
+        in
+        let* () =
+          done_ "grant"
+            (Store.grant env.store ~agent_id:agent.id ~vault_id:v.id)
+        in
+        let where = [ ("agent", `String "bot"); ("vault", `String "main") ] in
+        let create = `Assoc (("name", `String "ci") :: where) in
+        let* () =
+          Lwt_list.iter_s
+            (fun (target, body) ->
+              let* () = set_role env v u Role.Member in
+              let* r, made =
+                made_by env ann (fun () ->
+                    api_during env ~token `POST target body (leave env v u))
+              in
+              let _ = expect target 422 r in
+              Alcotest.check actions (target ^ ": recorded") [] made;
+              let* () = set_role env v u Role.Member in
+              let+ r = api_during env ~token `POST target body no_change in
+              ignore (expect target 201 r))
+            [
+              ("/api/v1/sessions", `Assoc where); ("/api/v1/run-tokens", create);
+            ]
+        in
+        (* A run token of the same name, made anew, is another one. *)
+        let run_token = Crypto.new_token Crypto.Run in
+        let make name token =
+          Lwt.map (stored "run token")
+            (Store.create_run_token env.store ~name ~agent_id:agent.id
+               ~vault_id:v.id ~token_hash:(Crypto.hash_token token)
+               ~created_by:(Some u.id) ~expires_at:None)
+        in
+        let* (mine : Store.run_token) = make "mine" run_token in
+        let* r =
+          api_during env ~token:run_token `POST "/api/v1/sessions"
+            (`Assoc where) (fun () ->
+              let* () =
+                done_ "revoke"
+                  (Store.delete_run_token env.store mine.id
+                     ~now:(Ptime_clock.now ()))
+              in
+              Lwt.map ignore (make "mine" (Crypto.new_token Crypto.Run)))
+        in
+        let _ = expect "a deleted run token" 401 r in
+        let* sessions =
+          Store.list_sessions env.store ~now:(Ptime_clock.now ()) ()
+        in
+        Alcotest.(check int)
+          "no session" 0
+          (List.length (stored "sessions" sessions));
+        (* A session that ends proposes nothing. *)
+        let* r =
+          call_json env ~auth:(Token token) `POST "/api/v1/sessions"
+            ~body:(`Assoc where) ()
+        in
+        let j = expect "session" 201 r in
+        let+ r =
+          api_during env
+            ~token:(to_string (member "token" j))
+            `POST "/api/v1/session/proposals"
+            (`Assoc
+               [ ("credentials", `List [ `Assoc [ ("key", `String "KEY") ] ]) ])
+            (fun () ->
+              done_ "revoke"
+                (Store.revoke_session env.store
+                   (to_string (member "id" j))
+                   ~now:(Ptime_clock.now ())))
+        in
+        refused "a revoked session" (401, "the session is not valid") r);
+    test "an agent is changed by those who manage it" (fun env ->
+        let* u, token, _ = add_user env ~email:ann Member in
+        let* v = vault env "main" in
+        let* () = set_role env v u Role.Admin in
+        let* agent =
+          Lwt.map (stored "agent")
+            (Store.create_agent env.store ~name:"bot" ~description:"")
+        in
+        let* () =
+          done_ "grant"
+            (Store.grant env.store ~agent_id:agent.id ~vault_id:v.id)
+        in
+        let go change =
+          made_by env ann (fun () ->
+              api_during env ~token `PATCH "/api/v1/agents/bot"
+                (`Assoc [ ("description", `String "a bot") ])
+                change)
+        in
+        let* r, made = go (leave env v u) in
+        let _ = expect "not a member" 403 r in
+        Alcotest.check actions "recorded" [] made;
+        let* () = set_role env v u Role.Admin in
+        let+ r, _ = go no_change in
+        ignore (expect "an admin" 200 r));
+    (* What a handler checks by itself: every [Store.requiring] of one has a
+       case here. *)
+    test "the API's sessions, run tokens and agents need the role at the save"
+      (fun env ->
+        let* u, token, _ = add_user env ~email:ann Member in
+        let* (f : for_handlers) = for_handlers env u in
+        let where = [ ("agent", `String "bot"); ("vault", `String "main") ] in
+        Lwt_list.iter_s
+          (fun (meth, target, body, refusals, saved) ->
+            after_each env f u target refusals ~saved
+              ~status:(fun (status, _) -> status)
+              ~text:(fun (_, j) -> Yojson.Safe.to_string j)
+              (fun () ->
+                Lwt.return (call_json env ~auth:(Token token) meth target ?body)))
+          [
+            ( `DELETE,
+              "/api/v1/sessions/" ^ f.session,
+              None,
+              [
+                (left_main, 404, {|"session"|});
+                (proxy_of_main, 403, "can revoke only what it made");
+              ],
+              204 );
+            ( `DELETE,
+              "/api/v1/run-tokens/" ^ f.run_token,
+              None,
+              [
+                (left_main, 404, {|"run token"|});
+                (proxy_of_main, 403, "can revoke only what it made");
+              ],
+              204 );
+            ( `POST,
+              "/api/v1/sessions",
+              Some (`Assoc where),
+              [ (left_main, 422, "no vault main") ],
+              201 );
+            ( `POST,
+              "/api/v1/run-tokens",
+              Some (`Assoc (("name", `String "ci") :: where)),
+              [ (left_main, 422, "no vault main") ],
+              201 );
+            ( `PUT,
+              "/api/v1/agents/bot/vaults/other",
+              None,
+              [
+                (left_main, 403, "you do not manage this agent");
+                (proxy_of_main, 403, "you do not manage this agent");
+              ],
+              204 );
+            ( `PATCH,
+              "/api/v1/agents/bot",
+              Some (`Assoc [ ("description", `String "a bot") ]),
+              [ (left_main, 403, "you do not manage this agent") ],
+              200 );
+            ( `DELETE,
+              "/api/v1/agents/bot",
+              None,
+              [
+                (left_main, 403, "you do not manage this agent");
+                (proxy_of_main, 403, "you do not manage this agent");
+              ],
+              204 );
+          ]);
+    test "the UI's sessions, run tokens and agents need the role at the save"
+      (fun env ->
+        let* u, _, password = add_user env ~email:ann Member in
+        let* o, _, owner_password =
+          add_user env ~email:"olga@example.com" Owner
+        in
+        let* (f : for_handlers) = for_handlers env u in
+        let* () = set_role env f.main o Role.Member in
+        let* session, csrf = ui_session env ~email:ann ~password in
+        let* owner_session, owner_csrf =
+          ui_session env ~email:o.email ~password:owner_password
+        in
+        (* An owner manages every agent: only the role on the vault counts. *)
+        let as_ann = (u, session, csrf, password)
+        and as_owner = (o, owner_session, owner_csrf, owner_password) in
+        Lwt_list.iter_s
+          (fun ((u, session, csrf, password), confirmed, target, form, refusals)
+             ->
+            let post target form =
+              ui env ~confirm:false ~session ~csrf `POST target ~form
+            in
+            after_each env f u target refusals ~saved:303
+              ~status:(fun (p : page) ->
+                (* A page that shows a new token is a save too. *)
+                if p.status = 200 && reauth_key p.text = None then 303
+                else p.status)
+              ~text:(fun p -> p.text)
+              (fun () ->
+                if not confirmed then Lwt.return (post target form)
+                else
+                  let+ p = post target form () in
+                  let key = Option.get (reauth_key p.text) in
+                  post "/reauth" [ ("reauth", key); ("password", password) ]))
+          [
+            ( as_owner,
+              false,
+              "/agents/bot/sessions/" ^ f.session ^ "/revoke",
+              [],
+              [
+                (left_main, 404, "session not found");
+                (proxy_of_main, 403, "Your role on this vault");
+              ] );
+            ( as_owner,
+              false,
+              "/agents/bot/run-tokens/" ^ f.run_token ^ "/delete",
+              [],
+              [
+                (left_main, 404, "run token not found");
+                (proxy_of_main, 403, "Your role on this vault");
+              ] );
+            ( as_owner,
+              true,
+              "/agents/bot/sessions",
+              [ ("vault", "main"); ("hours", "1") ],
+              [ (left_main, 404, "vault main not found") ] );
+            ( as_owner,
+              true,
+              "/agents/bot/run-tokens",
+              [ ("vault", "main"); ("name", "ci") ],
+              [ (left_main, 404, "vault main not found") ] );
+            ( as_ann,
+              true,
+              "/vaults/other/agents",
+              [ ("agent", "bot") ],
+              [
+                (left_main, 403, "You do not manage this agent");
+                (proxy_of_main, 403, "You do not manage this agent");
+              ] );
+            ( as_ann,
+              false,
+              "/agents/bot/delete",
+              [],
+              [
+                (left_main, 403, "You do not manage this agent");
+                (proxy_of_main, 403, "You do not manage this agent");
+              ] );
+          ]);
+    test "a handler of the API writes only with the need of its route"
+      (fun env ->
+        writes_with_its_need env (fun ~token ~session:_ write ->
+            Api.with_auth env.api
+              (And_handler (Instance Member, [ An_agent ]))
+              (fun _ -> write ())
+              (Dream.request ~method_:`POST ~target:"/"
+                 ~headers:[ ("Authorization", "Bearer " ^ token) ]
+                 "")));
+    test "a handler of the UI writes only with the need of its route"
+      (fun env ->
+        writes_with_its_need env (fun ~token:_ ~session:(session, csrf) write ->
+            Ui.behind_login env.api ~sensitive:false
+              (And_handler (Instance Member, [ An_agent ]))
+              (fun _ _ -> write ())
+              (Dream.request ~method_:`POST ~target:"/"
+                 ~headers:
+                   [
+                     ("Cookie", Ui.cookie_name ^ "=" ^ session);
+                     ("X-CSRF-Token", csrf);
+                   ]
+                 "")));
+    test "a password is replaced once, by whoever still knows it" (fun env ->
+        let* u, token, password = add_user env ~email:ann Member in
+        let put next () =
+          call_json env ~auth:(Token token) `PUT "/api/v1/me/password"
+            ~body:
+              (`Assoc [ ("current", `String password); ("new", `String next) ])
+            ()
+        in
+        let* r =
+          while_waiting env "API password" (put "the first password") (fun () ->
+              set_password env u "the other password")
+        in
+        let _ = expect "changed meanwhile" 403 r in
+        let log_in password () =
+          call_json env
+            ~auth:(Basic (ann, password))
+            `POST "/api/v1/tokens"
+            ~body:(`Assoc [ ("name", `String "cli") ])
+            ()
+        in
+        let* r = log_in "the other password" () in
+        let _ = expect "the other password" 201 r in
+        (* The token of a password that is no longer it. *)
+        let* r, made =
+          made_by env ann (fun () ->
+              while_waiting env "API login" (log_in "the other password")
+                (fun () -> set_password env u "the third password"))
+        in
+        let _ = expect "a token" 401 r in
+        Alcotest.check actions "no token" [] made;
+        let+ r =
+          while_waiting env "API login" (log_in "the third password") no_change
+        in
+        ignore (expect "unchanged" 201 r));
+    test "the UI's login needs the password until the end" (fun env ->
+        let* u, _, password = add_user env ~email:ann Member in
+        let log_in password () =
+          ui env `POST "/login"
+            ~form:[ ("email", ann); ("password", password) ]
+            ()
+        in
+        let* p =
+          while_waiting env "login" (log_in password) (fun () ->
+              set_password env u "the other password")
+        in
+        Alcotest.(check int) "changed meanwhile" 401 p.status;
+        Alcotest.(check bool) "no session" true (p.cookie = None);
+        let+ p =
+          while_waiting env "login" (log_in "the other password") no_change
+        in
+        Alcotest.(check int) "unchanged" 303 p.status);
+    test "the UI's new password needs the current one until the end" (fun env ->
+        let* u, _, password = add_user env ~email:ann Member in
+        let* session, csrf = ui_session env ~email:ann ~password in
+        let* p, made =
+          made_by env ann (fun () ->
+              while_waiting env "password"
+                (fun () ->
+                  ui env ~session ~csrf `POST "/account/password"
+                    ~form:
+                      [ ("current", password); ("new", "the first password") ]
+                    ())
+                (fun () ->
+                  done_ "password"
+                    (Store.change_password env.store ~user_id:u.id
+                       ~keep_hash:(Some (Crypto.hash_token session))
+                       (Crypto.hash_password ~params:fast "the other password"))))
+        in
+        check_contains "changed meanwhile" p.text "current password is wrong";
+        Alcotest.check actions "recorded" [ "user.reauth_fail" ] made;
+        let+ r =
+          call_json env
+            ~auth:(Basic (ann, "the other password"))
+            `POST "/api/v1/tokens"
+            ~body:(`Assoc [ ("name", `String "cli") ])
+            ()
+        in
+        ignore (expect "the other password" 201 r));
+    test "a confirmed action needs the role, the session and the password"
+      (fun env ->
+        let form =
+          [
+            ("email", "new@example.com");
+            ("password", "a long password 1");
+            ("instance_role", "owner");
+          ]
+        in
+        let go change =
+          let* u, _, password = add_user env ~email:ann Owner in
+          let* session, csrf = ui_session env ~email:ann ~password in
+          let* p =
+            ui env ~confirm:false ~session ~csrf `POST "/users" ~form ()
+          in
+          let key = Option.get (reauth_key p.text) in
+          let* p, made =
+            made_by env ann (fun () ->
+                while_waiting env "confirming"
+                  (fun () ->
+                    ui env ~confirm:false ~session ~csrf `POST "/reauth"
+                      ~form:[ ("reauth", key); ("password", password) ]
+                      ())
+                  (fun () -> change u session))
+          in
+          let* l = users env in
+          let+ found = Store.get_user env.store u.id in
+          let role =
+            Result.map (fun (u : Store.user) -> u.instance_role) found
+          in
+          (p, made, List.mem "new@example.com" l, u, role)
+        in
+        let forget (u : Store.user) =
+          Lwt.map ignore (Store.delete_user env.store u.id)
+        in
+        let* p, made, exists, u, _ =
+          go (fun u _ ->
+              done_ "role" (Store.set_instance_role env.store u.id Member))
+        in
+        Alcotest.(check int) "another role" 403 p.status;
+        Alcotest.check actions "recorded" [] made;
+        Alcotest.(check bool) "no user" false exists;
+        Alcotest.(check bool)
+          "no list of the users" false
+          (contains p.text "owner@example.com");
+        let* () = forget u in
+        let* p, made, exists, u, _ =
+          go (fun _ session ->
+              done_ "log out"
+                (Store.delete_ui_session env.store
+                   ~token_hash:(Crypto.hash_token session)))
+        in
+        Alcotest.(check (option string)) "no session" (Some "/login") p.location;
+        Alcotest.check actions "recorded" [] made;
+        Alcotest.(check bool) "no user" false exists;
+        let* () = forget u in
+        let* p, made, exists, u, _ =
+          go (fun u session ->
+              done_ "password"
+                (Store.change_password env.store ~user_id:u.id
+                   ~keep_hash:(Some (Crypto.hash_token session))
+                   (Crypto.hash_password ~params:fast "the other password")))
+        in
+        Alcotest.(check int) "another password" 401 p.status;
+        Alcotest.check actions "recorded" [ "user.reauth_fail" ] made;
+        Alcotest.(check bool) "no user" false exists;
+        let* () = forget u in
+        let+ p, made, exists, _, _ = go (fun _ _ -> Lwt.return_unit) in
+        Alcotest.(check int) "unchanged" 303 p.status;
+        Alcotest.check actions "recorded" [ "user.create" ] made;
+        Alcotest.(check bool) "the user" true exists);
+    test "the UI's changes need the role on the vault" (fun env ->
+        let* u, _, password = add_user env ~email:ann Member in
+        let* v = vault env "main" in
+        let* session, csrf = ui_session env ~email:ann ~password in
+        let calls =
+          [
+            ( "/vaults/main/credentials",
+              [ ("key", "TOKEN"); ("value", "a value") ],
+              Role.Member );
+            ( "/vaults/main/settings",
+              [ ("name", "main"); ("policy", "passthrough") ],
+              Role.Admin );
+          ]
+        in
+        let* () =
+          Lwt_list.iter_s
+            (fun (target, form, role) ->
+              let go change =
+                let* () = set_role env v u role in
+                made_by env ann (fun () ->
+                    form_during env ~session ~csrf target form change)
+              in
+              let* (status, _, text), made = go (leave env v u) in
+              Alcotest.(check int) (target ^ ", not a member") 404 status;
+              check_contains target text "vault main not found";
+              Alcotest.check actions (target ^ ": recorded") [] made;
+              let* (status, _, _), made =
+                go (fun () -> set_role env v u Role.Proxy)
+              in
+              Alcotest.(check int) (target ^ ", a proxy") 403 status;
+              Alcotest.check actions (target ^ ": recorded") [] made;
+              let+ (status, _, _), made = go no_change in
+              Alcotest.(check bool) (target ^ ": saved") true (status < 400);
+              Alcotest.(check int)
+                (target ^ ": recorded once")
+                1 (List.length made))
+            calls
+        in
+        (* Making a service is confirmed with the password. *)
+        let go change =
+          let* () = set_role env v u Role.Member in
+          let* p =
+            ui env ~confirm:false ~session ~csrf `POST "/vaults/main/services"
+              ~form:
+                [
+                  ("name", "example");
+                  ("host", "api.example.com");
+                  ("auth_type", "bearer");
+                  ("bearer_token", "TOKEN");
+                ]
+              ()
+          in
+          let key = Option.get (reauth_key p.text) in
+          made_by env ann (fun () ->
+              while_waiting env "confirming"
+                (fun () ->
+                  ui env ~confirm:false ~session ~csrf `POST "/reauth"
+                    ~form:[ ("reauth", key); ("password", password) ]
+                    ())
+                change)
+        in
+        let* p, made = go (leave env v u) in
+        Alcotest.(check int) "a service, not a member" 404 p.status;
+        Alcotest.check actions "recorded" [] made;
+        let* p, made = go (fun () -> set_role env v u Role.Proxy) in
+        Alcotest.(check int) "a service, a proxy" 403 p.status;
+        Alcotest.check actions "recorded" [] made;
+        let+ p, made = go no_change in
+        Alcotest.(check int) "a service" 303 p.status;
+        Alcotest.check actions "recorded" [ "service.create" ] made);
+    test "connecting an OAuth credential ends with the access" (fun env ->
+        let* u, _, password = add_user env ~email:ann Member in
+        let* v = vault env "main" in
+        let go ~before ~during =
+          let* () = set_role env v u Role.Member in
+          let* session, csrf = ui_session env ~email:ann ~password in
+          let* p =
+            ui env ~session ~csrf `POST "/vaults/main/credentials/connect"
+              ~form:
+                [
+                  ("key", "DRIVE_TOKEN");
+                  ("authorize_url", "https://idp.example/authorize");
+                  ("token_url", env.endpoint.url);
+                  ("client_id", "client-1");
+                  ("token_auth", "none");
+                ]
+              ()
+          in
+          Alcotest.(check int) "to the provider" 303 p.status;
+          let u = Uri.of_string (Option.get p.location) in
+          let q k = Option.get (Uri.get_query_param u k) in
+          let cookie = Option.get (set_cookie Ui.connect_cookie p) in
+          let* () = before session in
+          env.endpoint.code <- Some ("code-1", q "code_challenge");
+          env.endpoint.before <- (fun () -> during session);
+          Lwt.finalize
+            (fun () ->
+              made_by env ann (fun () ->
+                  ui env
+                    ~extra:[ ("Cookie", cookie_value cookie) ]
+                    `GET
+                    ("/oauth/callback?"
+                    ^ Uri.encoded_of_query
+                        [ ("code", [ "code-1" ]); ("state", [ q "state" ]) ])
+                    ()))
+            (fun () ->
+              env.endpoint.before <- Lwt.return;
+              Lwt.return_unit)
+        in
+        let nothing _ = Lwt.return_unit in
+        let log_out session =
+          done_ "log out"
+            (Store.delete_ui_session env.store
+               ~token_hash:(Crypto.hash_token session))
+        in
+        let* () =
+          Lwt_list.iter_s
+            (fun (what, before, during) ->
+              let* p, made = go ~before ~during in
+              Alcotest.(check int) what 403 p.status;
+              Alcotest.check actions (what ^ ": recorded") [] made;
+              let+ l = Store.list_credentials env.store ~vault_id:v.id in
+              Alcotest.(check int)
+                (what ^ ": nothing stored")
+                0
+                (List.length (stored "credentials" l)))
+            [
+              ("logged out before", log_out, nothing);
+              ("logged out during", nothing, log_out);
+              ("left during", nothing, fun _ -> leave env v u ());
+            ]
+        in
+        let+ p, _ = go ~before:nothing ~during:nothing in
+        Alcotest.(check int) "unchanged" 200 p.status);
+    test "approving with an OAuth slot ends with its session" (fun env ->
+        let* token = proposal_setup env in
+        let* id = propose_oauth env token in
+        let go change =
+          let* session, csrf = log_in env in
+          let* a =
+            approve_oauth env ~session ~csrf id ~form:the_form ~finish:false
+          in
+          let text = (Option.get a.callback).text in
+          let prefix = {|name="approval" value="|} in
+          let i = find_from text 0 prefix + String.length prefix in
+          let key = String.sub text i (String.index_from text i '"' - i) in
+          env.endpoint.before <- (fun () -> change session);
+          Lwt.finalize
+            (fun () ->
+              ui env ~session ~csrf `POST
+                ("/vaults/main/proposals/" ^ id ^ "/connected")
+                ~form:[ ("approval", key) ]
+                ())
+            (fun () ->
+              env.endpoint.before <- Lwt.return;
+              Lwt.return_unit)
+        in
+        let* p =
+          go (fun session ->
+              done_ "log out"
+                (Store.delete_ui_session env.store
+                   ~token_hash:(Crypto.hash_token session)))
+        in
+        Alcotest.(check (option string)) "logged out" (Some "/login") p.location;
+        let* () = nothing_saved "logged out" env id in
+        let+ p = go (fun _ -> Lwt.return_unit) in
+        Alcotest.(check (pair int (option string)))
+          "unchanged"
+          (303, Some ("/vaults/main/proposals/" ^ id ^ "?done=approved"))
+          (p.status, p.location));
+    test "linking from the account page ends with its session" (fun env ->
+        with_idp env (fun idp api ->
+            let* u, _, password = add_user env ~email:ann Member in
+            let go change =
+              let* session, csrf = ui_session env ~email:ann ~password in
+              let* p =
+                ui
+                  ~api_of:(fun _ -> api)
+                  env ~session ~csrf `POST "/account/identities" ~form:[] ()
+              in
+              let* () = change session in
+              callback env api idp ~subject:"ann-at-idp" p
+            in
+            let identities () =
+              let+ l = Store.list_identities ~user_id:u.id env.store in
+              List.length (stored "identities" l)
+            in
+            let* p =
+              go (fun session ->
+                  done_ "log out"
+                    (Store.delete_ui_session env.store
+                       ~token_hash:(Crypto.hash_token session)))
+            in
+            Alcotest.(check int) "logged out" 403 p.status;
+            let* n = identities () in
+            Alcotest.(check int) "not linked" 0 n;
+            let* p = go (fun _ -> Lwt.return_unit) in
+            Alcotest.(check int) "unchanged" 200 p.status;
+            let+ n = identities () in
+            Alcotest.(check int) "linked" 1 n));
+    test "the master password is replaced once" (fun env ->
+        let put next =
+          call_json env `PUT "/api/v1/master-password"
+            ~body:
+              (`Assoc [ ("current", `String master); ("new", `String next) ])
+            ()
+        in
+        (* Another server replaced the key first. *)
+        let* answer =
+          Test_db.while_locked env.store
+            (fun (module C : Caqti_lwt.CONNECTION) ->
+              C.exec
+                Caqti_request.Infix.(
+                  (Caqti_type.octets ->. Caqti_type.unit)
+                    "UPDATE master_key SET salt = ?")
+                "another")
+            (fun () -> put "the first new one")
+        in
+        let _ = expect "another key" 403 answer in
+        let+ k = Store.get_master_key env.store in
+        Alcotest.(check string)
+          "the other key is kept" "another" (Option.get (stored "key" k)).salt);
+  ]
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "keystile.web"
@@ -9931,4 +11122,5 @@ let () =
          ("agent tokens", agent_token_tests);
          ("token expiries", token_expiry_tests);
          ("scrypt", slot_tests);
+         ("access when saving", access_tests);
        ])

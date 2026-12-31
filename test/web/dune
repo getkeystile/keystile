@@ -18,6 +18,9 @@
   tls
   x509
   dream
+  dream-pure
+  caqti
+  caqti-lwt
   ipaddr
   base64
   yojson

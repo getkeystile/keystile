@@ -903,42 +903,56 @@ let find_user (t : t) req token =
     ~touch:(not (background req))
     t.store ~token_hash:(Crypto.hash_token token) ~now
 
-(* Pages behind the login: the user, and for POST the CSRF token. *)
+(* Pages behind the login: the user, and for POST the CSRF token. A write that
+   the store refuses because the UI session ended meanwhile is answered as
+   without one ([Api.rechecked]). *)
 let logged_in (t : t) handler req =
-  let to_login () =
-    if Dream.header req "HX-Request" = Some "true" then
-      (* Not the login page inside the log table: htmx loads it whole. *)
-      Dream.respond ~headers:[ ("HX-Redirect", "/login") ] ""
-    else Dream.redirect req "/login"
+  let check handler =
+    let to_login () =
+      if Dream.header req "HX-Request" = Some "true" then
+        (* Not the login page inside the log table: htmx loads it whole. *)
+        Dream.respond ~headers:[ ("HX-Redirect", "/login") ] ""
+      else Dream.redirect req "/login"
+    in
+    match session_token t req with
+    | None -> to_login ()
+    | Some token -> (
+        let* r = find_user t req token in
+        match r with
+        | Ok (Some u) ->
+            Dream.set_field req user_field u;
+            Dream.set_field req token_field token;
+            Store.as_actor
+              ~access:
+                (Store.proven_by ~now:t.now
+                   (Ui_session (Crypto.hash_token token)))
+              (Api.user_actor ~auth_kind:"ui_session" u)
+            @@ fun () ->
+            if Dream.method_ req = `GET then handler req
+            else
+              let expected = csrf_of_token token in
+              let header_ok = Dream.header req "X-CSRF-Token" = Some expected in
+              let* form_ok =
+                if header_ok then Lwt.return true
+                else
+                  let+ fields = form_fields req in
+                  match fields with
+                  | Some fields -> field_value fields "csrf" = Some expected
+                  | None -> false
+              in
+              if form_ok then handler req
+              else Dream.respond ~status:`Forbidden (msgs req).form_expired
+        | Ok None -> to_login ()
+        | Error e ->
+            Dream.error (fun log ->
+                log "UI session: %s" (Store.error_message e));
+            Dream.respond ~status:`Internal_Server_Error
+              (msgs req).database_error)
   in
-  match session_token t req with
-  | None -> to_login ()
-  | Some token -> (
-      let* r = find_user t req token in
-      match r with
-      | Ok (Some u) ->
-          Dream.set_field req user_field u;
-          Dream.set_field req token_field token;
-          Store.as_actor (Api.user_actor ~auth_kind:"ui_session" u) @@ fun () ->
-          if Dream.method_ req = `GET then handler req
-          else
-            let expected = csrf_of_token token in
-            let header_ok = Dream.header req "X-CSRF-Token" = Some expected in
-            let* form_ok =
-              if header_ok then Lwt.return true
-              else
-                let+ fields = form_fields req in
-                match fields with
-                | Some fields -> field_value fields "csrf" = Some expected
-                | None -> false
-            in
-            if form_ok then handler req
-            else Dream.respond ~status:`Forbidden (msgs req).form_expired
-      | Ok None -> to_login ()
-      | Error e ->
-          Dream.error (fun log -> log "UI session: %s" (Store.error_message e));
-          Dream.respond ~status:`Internal_Server_Error (msgs req).database_error
-      )
+  Api.rechecked
+    ~only:(function Store.No_proof (Ui_session _) -> true | _ -> false)
+    ~otherwise:(fun () -> Dream.empty `Forbidden)
+    check handler
 
 (* Store errors, with the request at hand. *)
 let ok req p f =
@@ -1023,18 +1037,28 @@ let login_page (t : t) req ?error ?(email = "") () =
 
 let get_login t req = respond (login_page t req ())
 
-let start_ui_session ?(auth_kind = "oidc") (t : t) (u : Store.user) =
+(* [`Refused] when what the user showed no longer holds: the password was
+   changed, or the identity unlinked. *)
+let start_ui_session (t : t) (u : Store.user) proof =
+  let auth_kind =
+    match proof with Store.Password _ -> "password" | _ -> "oidc"
+  in
   let now = t.now () in
   let token = Crypto.new_token Crypto.Ui_session in
   let expires_at =
     Option.value ~default:now (Ptime.add_span now session_lifetime)
   in
-  let+ r =
-    Store.as_actor (Api.user_actor ~auth_kind u) (fun () ->
-        Store.create_ui_session t.store ~user_id:u.id
-          ~token_hash:(Crypto.hash_token token) ~expires_at)
-  in
-  Result.map (fun () -> token) r
+  Lwt.catch
+    (fun () ->
+      let+ r =
+        Store.as_actor ~access:(Store.proven_by ~now:t.now proof)
+          (Api.user_actor ~auth_kind u) (fun () ->
+            Store.create_ui_session t.store ~user_id:u.id
+              ~token_hash:(Crypto.hash_token token) ~expires_at)
+      in
+      match r with Ok () -> Ok token | Error e -> Error (`Store e))
+    (function
+      | Store.Refused _ -> Lwt.return (Error `Refused) | e -> Lwt.reraise e)
 
 let post_login (t : t) req =
   let* fields = form_fields req in
@@ -1046,17 +1070,22 @@ let post_login (t : t) req =
     respond ~status:`Forbidden (login_page t req ~error:m.password_login_off ())
   else
     let* r = Api.password_user t req ~email ~password in
+    let* r =
+      match r with
+      | Error _ as e -> Lwt.return e
+      | Ok u ->
+          Lwt.map
+            (function
+              | Ok token -> Ok token
+              | Error `Refused -> Error `Wrong
+              | Error (`Store _) as e -> e)
+            (start_ui_session t u (Api.password_proof u))
+    in
     match r with
-    | Ok u -> (
-        let* r = start_ui_session ~auth_kind:"password" t u in
-        match r with
-        | Ok token ->
-            let* resp = see_other req "/vaults" in
-            set_session_cookie t req resp token;
-            Lwt.return resp
-        | Error e ->
-            respond ~status:`Internal_Server_Error
-              (login_page t req ~email ~error:(Store.error_message e) ()))
+    | Ok token ->
+        let* resp = see_other req "/vaults" in
+        set_session_cookie t req resp token;
+        Lwt.return resp
     | Error (`Too_many _) ->
         respond ~status:`Too_Many_Requests
           (login_page t req ~email ~error:m.too_many_attempts ())
@@ -1237,7 +1266,8 @@ let oidc_reauth (t : t) req (o : Api.oidc) (id : Oidc.identity) (p : Api.reauth)
       (function Ok (u : Store.user) -> u.email | Error _ -> p.reauth_user)
       (Store.get_user t.store p.reauth_user)
   in
-  Store.as_actor
+  (* Its one write is the record of a failure. *)
+  Store.as_actor ~access:Store.unchecked
     {
       Store.actor_kind = "user";
       actor_id = Some p.reauth_user;
@@ -1278,11 +1308,19 @@ let oidc_reauth (t : t) req (o : Api.oidc) (id : Oidc.identity) (p : Api.reauth)
                o.name))
   | Ok _ -> fail "other_user" (m.reauth_other_user o.name)
 
+let identity_proof (id : Oidc.identity) (u : Store.user) =
+  Store.Identity { user_id = u.id; issuer = id.issuer; subject = id.subject }
+
 (* The identity's user, found or just created, gets a UI session. *)
-let log_in_after_oidc (t : t) req (id : Oidc.identity) (u : Store.user) drop =
-  let* r = start_ui_session t u in
+let log_in_after_oidc (t : t) req (o : Api.oidc) (id : Oidc.identity)
+    (u : Store.user) drop =
+  let* r = start_ui_session t u (identity_proof id u) in
   match r with
-  | Error e ->
+  | Error `Refused ->
+      Lwt.bind
+        (oidc_failed t req ~status:`Forbidden ((msgs req).not_linked o.name))
+        drop
+  | Error (`Store e) ->
       Lwt.bind
         (oidc_failed t req ~status:`Internal_Server_Error
            (Store.error_message e))
@@ -1332,7 +1370,7 @@ let create_oidc_user (t : t) req (o : Api.oidc) claim (id : Oidc.identity) =
           Api.hash_password t (Crypto.base64url (Crypto.random 32))
         in
         let* r =
-          Store.as_actor
+          Store.as_actor ~access:Store.unchecked
             {
               Store.actor_kind = "user";
               actor_id = Some user_id;
@@ -1421,39 +1459,56 @@ let get_oidc_callback (t : t) req =
               match r with
               | Error (status, message) ->
                   Lwt.bind (oidc_failed t req ~status message) drop
-              | Ok u -> log_in_after_oidc t req id u drop)
-          | Ok (Some u) -> log_in_after_oidc t req id u drop)
-      | Ok (id, Api.Link { user_id; link_url }) -> (
+              | Ok u -> log_in_after_oidc t req o id u drop)
+          | Ok (Some u) -> log_in_after_oidc t req o id u drop)
+      | Ok (id, Api.Link { user_id; link_url; session_hash }) -> (
           let now = t.now () in
           (* The record names the user by its email, as for other actors. *)
           let* u = Store.get_user t.store user_id in
           let label = match u with Ok u -> u.email | Error _ -> user_id in
+          (* The store checks a link URL itself. Without one, the UI session
+             that started the linking must still be there. *)
+          let access =
+            match (link_url, session_hash) with
+            | Some _, _ -> Store.unchecked
+            | None, h ->
+                Store.proven_by ~now:t.now
+                  (Ui_session (Option.value h ~default:""))
+          in
           let* r =
-            Store.as_actor
-              {
-                Store.actor_kind = "user";
-                actor_id = Some user_id;
-                actor_label = label;
-                auth_kind = "oidc";
-                auth_id = None;
-              }
-            @@ fun () ->
-            match link_url with
-            | Some url ->
-                Store.redeem_link_url t.store ~id:url ~now ~issuer:id.issuer
-                  ~subject:id.subject ~email:id.email
-            | None ->
-                Store.link_identity t.store ~user_id ~issuer:id.issuer
-                  ~subject:id.subject ~email:id.email
+            Lwt.catch
+              (fun () ->
+                Lwt_result.map_error (fun e -> `Store e)
+                @@ Store.as_actor ~access
+                     {
+                       Store.actor_kind = "user";
+                       actor_id = Some user_id;
+                       actor_label = label;
+                       auth_kind = "oidc";
+                       auth_id = None;
+                     }
+                @@ fun () ->
+                match link_url with
+                | Some url ->
+                    Store.redeem_link_url t.store ~id:url ~now ~issuer:id.issuer
+                      ~subject:id.subject ~email:id.email
+                | None ->
+                    Store.link_identity t.store ~user_id ~issuer:id.issuer
+                      ~subject:id.subject ~email:id.email)
+              (function
+                | Store.Refused _ -> Lwt.return (Error `Refused)
+                | e -> Lwt.reraise e)
           in
           match r with
-          | Error (Conflict _) ->
+          | Error `Refused ->
+              Lwt.bind (oidc_failed t req ~status:`Forbidden m.oidc_failed) drop
+          | Error (`Store (Conflict _)) ->
               Lwt.bind
                 (oidc_failed t req ~status:`Conflict (m.already_linked o.name))
                 drop
-          | Error (Not_found _) ->
+          | Error (`Store (Not_found _)) ->
               Lwt.bind (oidc_failed t req ~status:`Gone m.link_url_invalid) drop
-          | Error e ->
+          | Error (`Store e) ->
               Lwt.bind
                 (oidc_failed t req ~status:`Internal_Server_Error
                    (Store.error_message e))
@@ -1468,21 +1523,13 @@ let get_oidc_callback (t : t) req =
               | Some _ -> (
                   (* Whoever opened the URL is now that user. *)
                   let* u = Store.get_user t.store linked.user_id in
-                  let* r =
-                    match u with
-                    | Ok u -> start_ui_session t u
-                    | Error e -> Lwt.return (Error e)
-                  in
-                  match r with
+                  match u with
+                  | Ok u -> log_in_after_oidc t req o id u drop
                   | Error e ->
                       Lwt.bind
                         (oidc_failed t req ~status:`Internal_Server_Error
                            (Store.error_message e))
-                        drop
-                  | Ok token ->
-                      let* resp = respond (moving_on req "/vaults") in
-                      set_session_cookie t req resp token;
-                      drop resp))))
+                        drop))))
 
 (* Starts a flow and sends the browser to the provider. *)
 let to_provider ?fresh (t : t) req (o : Api.oidc) intent ~on_error =
@@ -1568,7 +1615,12 @@ let post_oidc_link (t : t) req =
       | Ok None -> link_page req o ~status:`Gone ~error:m.link_url_invalid
       | Ok (Some l) ->
           to_provider t req o
-            (Api.Link { user_id = l.user_id; link_url = Some l.id })
+            (Api.Link
+               {
+                 user_id = l.user_id;
+                 link_url = Some l.id;
+                 session_hash = None;
+               })
             ~on_error:(fun status e -> link_page req o ~status ~error:e))
 
 let post_logout (t : t) req =
@@ -2875,7 +2927,10 @@ let post_connect_credential (t : t) req =
         let key = String.trim (f "key") in
         let opt k = match f k with "" -> None | s -> Some s in
         let* r =
-          Api.connect_start t ~user_id:(current_user req).id ~vault:v
+          Api.connect_start t ~user_id:(current_user req).id
+            ~session_hash:
+              (Crypto.hash_token (Option.get (Dream.field req token_field)))
+            ~vault:v
             {
               authorize_url = f "authorize_url";
               connect_key = key;
@@ -3177,6 +3232,22 @@ let vault_agents_tab (t : t) ?error req (v : Store.vault) =
 
 let get_vault_agents t req = with_vault t req (vault_agents_tab t req)
 
+(* The agent, for a user who manages it. *)
+let managed_agent (t : t) req name =
+  let not_managed () =
+    error_page req ~status:`Forbidden (msgs req).agent_not_managed
+  in
+  Api.rechecked
+    ~only:(function Store.Lacks (Manages _) -> true | _ -> false)
+    ~otherwise:not_managed
+    (fun f ->
+      ok req (Store.get_agent t.store name) (fun a ->
+          ok req
+            (Store.manages_agent t.store ~user:(current_user req) ~agent_id:a.id)
+            (fun yes ->
+              if yes then Store.requiring (Manages a.id) (fun () -> f a)
+              else not_managed ())))
+
 let post_vault_agents (t : t) req =
   with_vault t req (fun v ->
       let* fields = form_fields req in
@@ -3184,16 +3255,9 @@ let post_vault_agents (t : t) req =
         Option.bind fields (fun f -> field_value f "agent")
         |> Option.value ~default:""
       in
-      ok req (Store.get_agent t.store name) (fun a ->
-          ok req
-            (Store.manages_agent t.store ~user:(current_user req) ~agent_id:a.id)
-            (function
-              | false ->
-                  error_page req ~status:`Forbidden (msgs req).agent_not_managed
-              | true ->
-                  ok req (Store.grant t.store ~agent_id:a.id ~vault_id:v.id)
-                    (fun () ->
-                      see_other req (Printf.sprintf "/vaults/%s/agents" v.name)))))
+      managed_agent t req name (fun a ->
+          ok req (Store.grant t.store ~agent_id:a.id ~vault_id:v.id) (fun () ->
+              see_other req (Printf.sprintf "/vaults/%s/agents" v.name))))
 
 let post_delete_vault_agent (t : t) req =
   with_vault t req (fun v ->
@@ -3746,7 +3810,8 @@ let post_vault_settings (t : t) req =
       (* The form always has the switch: without it, proposals are off. *)
       let proposals_enabled = field_value fields "proposals" = Some "on" in
       let* r =
-        Store.update_vault t.store v.name ?name ?policy ~proposals_enabled ()
+        Store.update_vault t.store ~vault_id:v.id ?name ?policy
+          ~proposals_enabled ()
       in
       match r with
       | Ok v -> see_other req (Printf.sprintf "/vaults/%s/settings" v.name)
@@ -3754,7 +3819,7 @@ let post_vault_settings (t : t) req =
 
 let post_delete_vault (t : t) req =
   with_vault t req (fun v ->
-      ok req (Store.delete_vault t.store v.name) (fun () ->
+      ok req (Store.delete_vault t.store ~vault_id:v.id) (fun () ->
           see_other req "/vaults"))
 
 let get_vault _t req =
@@ -4483,8 +4548,7 @@ let vault_options (vaults : Store.vault list) =
    the vault only what it made. *)
 let may_revoke roles (me : Store.user) ~vault_id ~created_by =
   match List.assoc_opt vault_id roles with
-  | Some Role.Proxy -> created_by = Some me.id
-  | Some _ -> true
+  | Some role -> Store.may_revoke role ~user_id:me.id ~created_by
   | None -> false
 
 let agent_page (t : t) ?error ?session_error ?run_token_error ?agent_token_error
@@ -4840,25 +4904,25 @@ let agent_page (t : t) ?error ?session_error ?run_token_error ?agent_token_error
             @ (if owner then [ new_agent_token; agent_tokens_box ] else [])
             @ [ delete_box ])))
 
-let with_agent (t : t) req f =
-  ok req
-    (Store.get_agent t.store (Dream.param req "agent"))
-    (fun a ->
-      ok req
-        (Store.manages_agent t.store ~user:(current_user req) ~agent_id:a.id)
-        (fun yes ->
-          if yes then f a
-          else error_page req ~status:`Forbidden (msgs req).agent_not_managed))
+let with_agent (t : t) req f = managed_agent t req (Dream.param req "agent") f
 
 (* A vault named in a form, that the user is a member of; any other is not
    found, as one that does not exist. *)
-let my_vault (t : t) req name f =
-  ok req (Store.get_vault t.store name) (fun v ->
-      ok req
-        (Store.vault_role t.store ~vault_id:v.id ~user_id:(current_user req).id)
-        (function
-        | Some _ -> f v
-        | None -> store_error req (Store.Not_found ("vault " ^ name))))
+let my_vault (t : t) req name =
+  let unknown () = store_error req (Store.Not_found ("vault " ^ name)) in
+  Api.rechecked
+    ~only:(function Store.Lacks (Vault _) -> true | _ -> false)
+    ~otherwise:unknown
+    (fun f ->
+      ok req (Store.get_vault t.store name) (fun v ->
+          ok req
+            (Store.vault_role t.store ~vault_id:v.id
+               ~user_id:(current_user req).id) (function
+            | Some _ ->
+                Store.requiring
+                  (Vault { vault_id = v.id; role = Role.Proxy; owners = false })
+                  (fun () -> f v)
+            | None -> unknown ())))
 
 let get_agent t req = with_agent t req (agent_page t req)
 
@@ -5074,12 +5138,19 @@ let post_delete_agent_token (t : t) req =
 
 (* Revoking needs [may_revoke]; a session or run token of a vault that the
    user is not a member of is not found. *)
-let revoking (t : t) req ~what ~vault_id ~created_by f =
-  ok req (my_roles t req) (fun roles ->
-      if may_revoke roles (current_user req) ~vault_id ~created_by then f ()
-      else if List.mem_assoc vault_id roles then
-        error_page req ~status:`Forbidden (msgs req).vault_not_allowed
-      else store_error req (Store.Not_found what))
+let revoking (t : t) req ~what ~vault_id ~created_by =
+  let not_allowed () =
+    error_page req ~status:`Forbidden (msgs req).vault_not_allowed
+  in
+  Api.rechecked
+    ~only:(function Store.Lacks (Revokes _) -> true | _ -> false)
+    ~otherwise:not_allowed
+    (fun f ->
+      ok req (my_roles t req) (fun roles ->
+          if may_revoke roles (current_user req) ~vault_id ~created_by then
+            Store.requiring (Revokes { vault_id; created_by }) f
+          else if List.mem_assoc vault_id roles then not_allowed ()
+          else store_error req (Store.Not_found what)))
 
 let post_delete_run_token (t : t) req =
   with_agent t req (fun a ->
@@ -5111,7 +5182,7 @@ let post_revoke_session (t : t) req =
 
 let post_delete_agent (t : t) req =
   with_agent t req (fun a ->
-      ok req (Store.delete_agent t.store a.name) (fun () ->
+      ok req (Store.delete_agent t.store ~agent_id:a.id) (fun () ->
           see_other req "/agents"))
 
 (* Users *)
@@ -5580,27 +5651,32 @@ let post_account_password (t : t) req =
   let* current =
     Api.password_user t req ~email:u.email ~password:(field_or fields "current")
   in
+  let wrong () =
+    let* () = Api.record_failed_reauth t ~user_id:u.id "wrong_password" in
+    account_page t ~error:m.current_password_wrong req
+  in
   match current with
   | Error (`Too_many _) ->
       let* () = Api.record_failed_reauth t ~user_id:u.id "too_many_attempts" in
       account_page t ~error:m.too_many_attempts req
   | Error (`Store e) -> store_error req e
-  | Error `Wrong ->
-      let* () = Api.record_failed_reauth t ~user_id:u.id "wrong_password" in
-      account_page t ~error:m.current_password_wrong req
+  | Error `Wrong -> wrong ()
   | Ok found when found.id <> u.id ->
       account_page t ~error:m.current_password_wrong req
-  | Ok _ -> (
+  | Ok found -> (
       match password_error req next with
       | Some e -> account_page t ~error:e req
-      | None ->
+      | None -> (
           let token = Option.get (Dream.field req token_field) in
-          let* hash = Api.hash_password t next in
-          ok req (Store.set_password_hash t.store ~user_id:u.id hash) (fun () ->
-              ok req
-                (Store.delete_other_ui_sessions t.store ~user_id:u.id
-                   ~keep_hash:(Crypto.hash_token token))
-                (fun () -> account_page t ~message:m.password_changed req)))
+          let* r =
+            Api.change_password t found
+              ~keep_hash:(Some (Crypto.hash_token token))
+              next
+          in
+          match r with
+          | Ok () -> account_page t ~message:m.password_changed req
+          | Error `Wrong -> wrong ()
+          | Error (`Store e) -> store_error req e))
 
 let post_account_tokens (t : t) req =
   let* fields = form_fields req in
@@ -5630,7 +5706,13 @@ let post_account_identities (t : t) req =
   | Some o ->
       let u = current_user req in
       to_provider t req o
-        (Api.Link { user_id = u.id; link_url = None })
+        (Api.Link
+           {
+             user_id = u.id;
+             link_url = None;
+             session_hash =
+               Option.map Crypto.hash_token (Dream.field req token_field);
+           })
         ~on_error:(fun _ e -> account_page t ~error:e req)
 
 let post_delete_my_identity (t : t) req =
@@ -5766,14 +5848,10 @@ let post_settings_logs (t : t) req =
   if List.exists (function _, None -> true | _, Some n -> n < 0) values then
     settings_page t ~error:(msgs req).settings_whole_numbers req
   else
-    let rec set = function
-      | [] -> Lwt.return (Ok ())
-      | (k, n) :: rest -> (
-          let* r = Store.set_setting t.store k (string_of_int (Option.get n)) in
-          match r with Ok () -> set rest | Error _ as e -> Lwt.return e)
-    in
-    ok req (set values) @@ fun () ->
-    settings_page t ~message:(msgs req).saved req
+    ok req
+      (Store.set_settings t.store
+         (List.map (fun (k, n) -> (k, string_of_int (Option.get n))) values))
+    @@ fun () -> settings_page t ~message:(msgs req).saved req
 
 let post_settings_audit (t : t) req =
   let* fields = form_fields req in
@@ -6048,7 +6126,15 @@ let post_reauth (t : t) =
           ~password:(field_or fields "password")
       in
       match r with
-      | Ok found when found.id = u.id && not p.confirmed -> dispatch t req p
+      | Ok found when found.id = u.id && not p.confirmed ->
+          Lwt.catch
+            (fun () ->
+              Store.proving (Api.password_proof found) (fun () ->
+                  dispatch t req p))
+            (function
+              | Store.Refused r when Api.password_changed r ->
+                  again ~status:`Unauthorized m.reauth_wrong "wrong_password"
+              | e -> Lwt.reraise e)
       | Ok _ | Error `Wrong ->
           again ~status:`Unauthorized m.reauth_wrong "wrong_password"
       | Error (`Too_many _) ->
@@ -6168,6 +6254,7 @@ let asset ~content_type body _ =
 type need =
   | Instance of Role.instance
   | Vault of { role : Role.vault; owners : bool }
+  | And_handler of need * Store.expected list
 
 let owners = Instance Role.Owner
 let members = Instance Role.Member
@@ -6177,6 +6264,11 @@ let vault_members = Vault { role = Role.Member; owners = false }
 let vault_proxies = Vault { role = Role.Proxy; owners = false }
 let vault_proxies_or_owners = Vault { role = Role.Proxy; owners = true }
 let vault_admins_or_owners = Vault { role = Role.Admin; owners = true }
+
+(* What the handler of a write checks besides, by itself. *)
+let managing need = And_handler (need, [ Store.An_agent ])
+let managing_in_a_vault = And_handler (members, [ Store.An_agent; A_vault ])
+let managing_and_revoking = And_handler (members, [ Store.An_agent; A_maker ])
 
 let table =
   [
@@ -6215,7 +6307,7 @@ let table =
       vault_members,
       post_delete_credential );
     (`GET, "/vaults/:vault/agents", vault_proxies, get_vault_agents);
-    (`POST, "/vaults/:vault/agents", vault_members, post_vault_agents);
+    (`POST, "/vaults/:vault/agents", managing vault_members, post_vault_agents);
     ( `POST,
       "/vaults/:vault/agents/:agent/delete",
       vault_members,
@@ -6249,19 +6341,28 @@ let table =
     (`GET, "/agents", members, get_agents);
     (`POST, "/agents", members, post_agents);
     (`GET, "/agents/:agent", members, get_agent);
-    (`POST, "/agents/:agent/sessions", members, post_agent_sessions);
-    (`POST, "/agents/:agent/sessions/:id/revoke", members, post_revoke_session);
-    (`POST, "/agents/:agent/run-tokens", members, post_agent_run_tokens);
+    (`POST, "/agents/:agent/sessions", managing_in_a_vault, post_agent_sessions);
+    ( `POST,
+      "/agents/:agent/sessions/:id/revoke",
+      managing_and_revoking,
+      post_revoke_session );
+    ( `POST,
+      "/agents/:agent/run-tokens",
+      managing_in_a_vault,
+      post_agent_run_tokens );
     ( `POST,
       "/agents/:agent/run-tokens/:id/delete",
-      members,
+      managing_and_revoking,
       post_delete_run_token );
-    (`POST, "/agents/:agent/agent-tokens", owners, post_agent_agent_tokens);
+    ( `POST,
+      "/agents/:agent/agent-tokens",
+      managing owners,
+      post_agent_agent_tokens );
     ( `POST,
       "/agents/:agent/agent-tokens/:id/delete",
-      owners,
+      managing owners,
       post_delete_agent_token );
-    (`POST, "/agents/:agent/delete", members, post_delete_agent);
+    (`POST, "/agents/:agent/delete", managing members, post_delete_agent);
     (`GET, "/users", owners, get_users);
     (`POST, "/users", owners, post_users);
     (`POST, "/users/:id/role", owners, post_user_role);
@@ -6313,31 +6414,68 @@ let route_roles =
     (fun (m, path, need, _) -> (Dream.method_to_string m, path, need))
     table
 
+(* The handler, whose writes need what it is to check by itself. *)
+let rec expecting need h t req =
+  match need with
+  | And_handler (need, expected) ->
+      Store.expecting expected (fun () -> expecting need h t req)
+  | Instance _ | Vault _ -> h t req
+
 (* A role on the instance, or on the vault of the path. A vault that the
    user is not a member of is not found, as one that does not exist; an
    owner gets the way to join it. *)
 let require (t : t) need handler req =
-  let u = current_user req in
   let m = msgs req in
-  match need with
-  | Instance need ->
-      if Role.instance_at_least need u.instance_role then handler req
-      else error_page req ~status:`Forbidden m.not_allowed
-  | Vault { role; owners } ->
-      let name = Dream.param req "vault" in
-      ok req (Store.get_vault t.store name) (fun v ->
-          ok req (Store.vault_role t.store ~vault_id:v.id ~user_id:u.id)
-            (fun r ->
-              let pass () =
-                Dream.set_field req vault_field (v, r);
-                handler req
-              in
-              match r with
-              | Some r when Role.vault_at_least role r -> pass ()
-              | _ when owners && u.instance_role = Role.Owner -> pass ()
-              | Some _ -> error_page req ~status:`Forbidden m.vault_not_allowed
-              | None when u.instance_role = Role.Owner -> join_page req v
-              | None -> store_error req (Store.Not_found ("vault " ^ name))))
+  let not_allowed () = error_page req ~status:`Forbidden m.not_allowed in
+  let again = ref false in
+  let check handler =
+    (* The user was read at the login: the second time, by their role now. *)
+    let* () =
+      if not !again then Lwt.return_unit
+      else
+        let+ u = Store.get_user t.store (current_user req).id in
+        Result.iter (Dream.set_field req user_field) u
+    in
+    again := true;
+    let u = current_user req in
+    let rec by = function
+      | And_handler (need, _) -> by need
+      | Instance need ->
+          if Role.instance_at_least need u.instance_role then
+            Store.requiring (Instance need) (fun () -> handler req)
+          else not_allowed ()
+      | Vault { role; owners } ->
+          let name = Dream.param req "vault" in
+          ok req (Store.get_vault t.store name) (fun v ->
+              ok req (Store.vault_role t.store ~vault_id:v.id ~user_id:u.id)
+                (fun r ->
+                  let pass () =
+                    Dream.set_field req vault_field (v, r);
+                    Store.requiring
+                      (Vault { vault_id = v.id; role; owners })
+                      (fun () -> handler req)
+                  in
+                  match r with
+                  | Some r when Role.vault_at_least role r -> pass ()
+                  | _ when owners && u.instance_role = Role.Owner -> pass ()
+                  | Some _ ->
+                      error_page req ~status:`Forbidden m.vault_not_allowed
+                  | None when u.instance_role = Role.Owner -> join_page req v
+                  | None -> store_error req (Store.Not_found ("vault " ^ name))))
+    in
+    by need
+  in
+  Api.rechecked
+    ~only:(function Store.Lacks (Instance _ | Vault _) -> true | _ -> false)
+    ~otherwise:not_allowed check handler
+
+(* A page's handler, behind its role check; a [sensitive] action waits to be
+   confirmed. *)
+let guarded t ~sensitive need h =
+  let h = expecting need h t in
+  require t need (if sensitive then confirm_first t h else h)
+
+let behind_login t ~sensitive need h = logged_in t (guarded t ~sensitive need h)
 
 let routes (t : t) =
   let ui h = with_prefs t (h t) in
@@ -6350,7 +6488,7 @@ let routes (t : t) =
          (List.filter_map
             (fun (m, path, need, h) ->
               if sensitive m path then
-                Some (Dream.post path (require t need (confirm_first t (h t))))
+                Some (Dream.post path (guarded t ~sensitive:true need h))
               else None)
             table))
   in
@@ -6377,11 +6515,10 @@ let routes (t : t) =
   ]
   @ List.map
       (fun (m, path, need, h) ->
-        let h t = if sensitive m path then confirm_first t (h t) else h t in
         let h =
           ui (fun t req ->
               Dream.set_field req dispatch_field (Lazy.force confirmed);
-              logged_in t (require t need (h t)) req)
+              behind_login t ~sensitive:(sensitive m path) need h req)
         in
         match m with `GET -> Dream.get path h | `POST -> Dream.post path h)
       table

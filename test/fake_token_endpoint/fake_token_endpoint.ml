@@ -19,6 +19,7 @@ type t = {
   mutable answer : answer;
   mutable rotate : bool;
   mutable delay : float;
+  mutable before : unit -> unit Lwt.t;
   mutable expires_in : int option;
   mutable refresh_token : string;
   mutable issued : int;
@@ -138,6 +139,7 @@ let serve t ic oc =
       let* () =
         if t.delay > 0. then Lwt_unix.sleep t.delay else Lwt.return_unit
       in
+      let* () = t.before () in
       let rec forever s =
         let* () = Lwt_io.write oc s in
         forever s
@@ -169,6 +171,7 @@ let start ~tls ~refresh_token () =
       answer = Tokens;
       rotate = true;
       delay = 0.;
+      before = Lwt.return;
       expires_in = Some 3600;
       refresh_token;
       issued = 0;

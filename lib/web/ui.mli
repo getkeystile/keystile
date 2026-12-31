@@ -48,7 +48,15 @@ type need =
           with [owners], any owner. A member with a lower role gets 403; an
           owner who is not a member, a page to join the vault (403); anyone else
           404. *)
+  | And_handler of need * Keystile_store.Store.expected list
+      (** The same, and the handler checks more by itself: a write that these
+          needs are not around fails ({!Keystile_store.Store.expecting}). *)
 
 val route_roles : (string * string * need) list
 (** The pages behind the login: the method, the path as Dream takes it
     ([:param]), and who may open them. *)
+
+val behind_login :
+  Api.t -> sensitive:bool -> need -> (Api.t -> Dream.handler) -> Dream.handler
+(** The handler of a page, for those who may open it; a [sensitive] action waits
+    until the user confirms it. *)

@@ -17,6 +17,15 @@ val with_second_store :
 val current_url : unit -> Uri.t option
 (** Inside {!with_store} on PostgreSQL, the URL of its schema. *)
 
+val while_locked :
+  Keystile_store.Store.t ->
+  (Caqti_lwt.connection -> (unit, Caqti_error.t) result Lwt.t) ->
+  (unit -> 'a Lwt.t) ->
+  'a Lwt.t
+(** [while_locked store change f], inside {!with_store}: the answer of [f] when
+    another store saves [change] before the first write of [f]; on SQLite, where
+    a store has one connection, before its first read. *)
+
 val with_empty :
   (Uri.t ->
   open_store:(unit -> Keystile_store.Store.t Keystile_store.Store.r) ->

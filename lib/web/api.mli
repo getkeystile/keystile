@@ -22,9 +22,13 @@ type reauth = {
 (** What a login with the OpenID Connect provider is for. *)
 type intent =
   | Log_in  (** Logging in to the Web UI. *)
-  | Link of { user_id : string; link_url : string option }
-      (** Linking the identity to a user: from the user's account page, or with
-          a link URL (its ID). *)
+  | Link of {
+      user_id : string;
+      link_url : string option;
+      session_hash : string option;
+    }
+      (** Linking the identity to a user: with a link URL (its ID), or from the
+          user's account page, in the UI session with this hash. *)
   | Reauth of reauth
       (** Confirming an action (and, waiting in the same table without the
           provider, an action that waits for the password). *)
@@ -120,6 +124,7 @@ val connect_lifetime : int
 val connect_start :
   t ->
   user_id:string ->
+  session_hash:string ->
   vault:Keystile_store.Store.vault ->
   connect_input ->
   ( string * Uri.t,
@@ -237,6 +242,34 @@ val user_actor :
   Keystile_store.Store.actor
 (** The user as the actor of the writes of a request. *)
 
+val rechecked :
+  ?only:(Keystile_store.Store.refusal -> bool) ->
+  otherwise:(unit -> 'b Lwt.t) ->
+  (('a -> 'b Lwt.t) -> 'b Lwt.t) ->
+  ('a -> 'b Lwt.t) ->
+  'b Lwt.t
+(** [rechecked check k] is [check k], where [check] checks a request and goes on
+    with [k]. When the store refuses a write in [k]
+    ({!Keystile_store.Store.Refused}, of those that [only] takes), [check] runs
+    again and answers as it would have without the access; [otherwise] answers
+    if it now lets the request through. *)
+
+val password_proof : Keystile_store.Store.user -> Keystile_store.Store.proof
+(** The password that {!password_user} just checked. *)
+
+val password_changed : Keystile_store.Store.refusal -> bool
+(** The refusal is of {!password_proof}. *)
+
+val change_password :
+  t ->
+  Keystile_store.Store.user ->
+  keep_hash:string option ->
+  string ->
+  (unit, [> `Store of Keystile_store.Store.error | `Wrong ]) result Lwt.t
+(** Sets the new password of the user that {!password_user} gave, as
+    {!Keystile_store.Store.change_password} does. [`Wrong] when the password
+    changed after it was checked. *)
+
 val password_user :
   t ->
   Dream.request ->
@@ -291,9 +324,16 @@ type auth =
       (** An API token of a member of the vault in the path with this role or a
           higher one, or with [owners], of any owner. A member with a lower role
           gets 403; anyone else 404, as for a vault that does not exist. *)
+  | And_handler of auth * Keystile_store.Store.expected list
+      (** The same, and the handler checks more by itself: a write that these
+          needs are not around fails ({!Keystile_store.Store.expecting}). A run
+          token has no needs. *)
 
 val route_auth : (string * string * auth) list
 (** The routes of {!routes}, with who may call them. *)
+
+val with_auth : t -> auth -> Dream.handler -> Dream.handler
+(** The handler of a route, for those who may call it. *)
 
 (** {1 Expiries} *)
 

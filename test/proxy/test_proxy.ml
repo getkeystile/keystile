@@ -1028,7 +1028,8 @@ let http_tests =
           (Yojson.Safe.Util.to_string url);
         let* _ =
           ok "turn off"
-            (Store.update_vault env.store "main" ~proposals_enabled:false ())
+            (Store.update_vault env.store ~vault_id:env.vault.id
+               ~proposals_enabled:false ())
         in
         let+ url = refused () in
         Alcotest.(check bool) "none when turned off" true (url = `Null));
@@ -1548,7 +1549,8 @@ let e2e_tests =
            pass. *)
         let* _ =
           ok "passthrough"
-            (Store.update_vault env.store env.vault.name ~policy:Passthrough ())
+            (Store.update_vault env.store ~vault_id:env.vault.id
+               ~policy:Passthrough ())
         in
         let* t = tunnel env ~host:"api.123" () in
         let ic, oc =

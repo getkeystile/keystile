@@ -37,7 +37,8 @@ let empty_schema url = on_server url [ drop; "CREATE SCHEMA " ^ schema ]
 let with_postgres server f =
   let* () = empty_schema server in
   let url =
-    Uri.add_query_param' server ("options", "-c search_path=" ^ schema)
+    Uri.add_query_params' server
+      [ ("options", "-c search_path=" ^ schema); ("application_name", schema) ]
   in
   current := Some url;
   let* store = get "open the store" (Store.open_url url) in
@@ -71,6 +72,62 @@ let with_second_store store f =
       Lwt.finalize (fun () -> f other) (fun () -> Store.close other)
 
 let current_url () = !current
+
+(* Until a write of this process waits for the write lock. *)
+let wait_for_a_waiter url answer =
+  let* c = Caqti_lwt_unix.connect url in
+  let (module C : Caqti_lwt.CONNECTION) =
+    match c with Ok c -> c | Error e -> failwith (Caqti_error.show e)
+  in
+  let rec wait n =
+    let* r =
+      C.find
+        Caqti_request.Infix.(
+          Caqti_type.(string ->! int)
+            {|SELECT count(*) FROM pg_locks l
+              JOIN pg_stat_activity a ON a.pid = l.pid
+              WHERE l.locktype = 'advisory' AND NOT l.granted
+                AND a.datname = current_database()
+                AND a.application_name = ?|})
+        schema
+    in
+    match r with
+    | Ok k when k > 0 -> Lwt.return_unit
+    | Ok _ when n = 0 || not (Lwt.is_sleeping answer) ->
+        failwith "no write waits for the lock"
+    | Ok _ ->
+        let* () = Lwt_unix.sleep 0.01 in
+        wait (n - 1)
+    | Error e -> failwith (Caqti_error.show e)
+  in
+  Lwt.finalize (fun () -> wait 1000) C.disconnect
+
+let while_locked store change f =
+  with_second_store store @@ fun other ->
+  let locked, is_locked = Lwt.wait () in
+  let finish, finished = Lwt.wait () in
+  let changed =
+    get "the change"
+      (Store.in_transaction other (fun c ->
+           let* r = change c in
+           Lwt.wakeup is_locked ();
+           let+ () = finish in
+           r))
+  in
+  let* () = Lwt.choose [ locked; changed ] in
+  let answer = f () in
+  let* () =
+    Lwt.finalize
+      (fun () ->
+        match !current with
+        | Some url -> wait_for_a_waiter url answer
+        | None when Lwt.is_sleeping answer -> Lwt.return_unit
+        | None -> failwith "the answer does not wait for the lock")
+      (fun () ->
+        Lwt.wakeup finished ();
+        changed)
+  in
+  answer
 
 let with_empty f =
   match postgres with
