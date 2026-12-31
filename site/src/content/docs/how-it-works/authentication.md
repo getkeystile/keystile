@@ -94,9 +94,9 @@ keystile does not have.
 
 ### Changing a password
 
-Changing your password ends your other Web UI sessions. Tokens of every kind,
-agents' sessions and linked accounts keep working, also those that someone else
-made with your password.
+Changing your password ends your other Web UI sessions and the unused link URLs
+you created. Tokens of every kind, agents' sessions and linked accounts keep
+working, also those that someone else made with your password.
 
 If someone else knew it, open your **Account** page, revoke the API tokens you
 do not recognize, and unlink the accounts that are not yours. An owner can see
@@ -242,8 +242,9 @@ A user links an identity from the account page, and stays logged in there
 until the provider sends the browser back. An owner can also give a
 user a link URL, `<public-url>/oidc/link#<code>`. It works once, for 24
 hours, and logs the user in. It stops working when the owner who created it
-is deleted or is no longer an owner. The code comes after `#` so that it
-stays out of the request log. Unlinking ends the user's UI sessions.
+changes their password, is deleted or is no longer an owner. The code comes
+after `#` so that it stays out of the request log. Unlinking ends the user's
+UI sessions.
 
 ### Creating users at their first login
 

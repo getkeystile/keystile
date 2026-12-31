@@ -5680,7 +5680,12 @@ let post_account_password (t : t) req =
               next
           in
           match r with
-          | Ok () -> account_page t ~message:m.password_changed req
+          | Ok link_urls ->
+              let message =
+                if link_urls = 0 then m.password_changed
+                else m.password_changed ^ " " ^ m.link_urls_ended link_urls
+              in
+              account_page t ~message req
           | Error `Wrong -> wrong ()
           | Error (`Store e) -> store_error req e))
 

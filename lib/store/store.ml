@@ -1000,9 +1000,10 @@ let revoke_agent_tokens_of (module C : Caqti_lwt.CONNECTION) ~user_id ~reason =
     ((T.string ->. T.unit) "DELETE FROM agent_tokens WHERE created_by = ?")
     user_id
 
-(* The link URLs that the user made and nobody has used: [usable_link_url]
-   refuses them already, and they stay refused if the user is an owner again.
-   Those that expired are no loss to record. *)
+(* The link URLs that the user made and nobody has used. When the user is no
+   longer an owner, [usable_link_url] refuses them already, and they stay
+   refused if the user is an owner again. Those that expired are no loss to
+   record or to count. *)
 let revoke_link_urls_of (module C : Caqti_lwt.CONNECTION) ~user_id ~reason =
   let*? urls =
     C.collect_list
@@ -1019,9 +1020,13 @@ let revoke_link_urls_of (module C : Caqti_lwt.CONNECTION) ~user_id ~reason =
         ~target_name:email
         ~changes:[ ("reason", `String reason) ])
     urls;
-  C.exec
-    ((T.string ->. T.unit) "DELETE FROM identity_link_urls WHERE created_by = ?")
-    user_id
+  let+? () =
+    C.exec
+      ((T.string ->. T.unit)
+         "DELETE FROM identity_link_urls WHERE created_by = ?")
+      user_id
+  in
+  List.length urls
 
 let delete_user pool id =
   use pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
@@ -1055,7 +1060,7 @@ let delete_user pool id =
             let*? () =
               revoke_agent_tokens_of c ~user_id:id ~reason:"user.delete"
             in
-            let*? () =
+            let*? (_ : int) =
               revoke_link_urls_of c ~user_id:id ~reason:"user.delete"
             in
             C.exec ((T.string ->. T.unit) "DELETE FROM users WHERE id = ?") id)))
@@ -1085,7 +1090,10 @@ let set_instance_role pool id role =
                 let*? () =
                   revoke_agent_tokens_of c ~user_id:id ~reason:"user.role"
                 in
-                revoke_link_urls_of c ~user_id:id ~reason:"user.role"
+                let+? (_ : int) =
+                  revoke_link_urls_of c ~user_id:id ~reason:"user.role"
+                in
+                ()
               else Lwt.return (Ok ())
             in
             let+? () =
@@ -1102,7 +1110,8 @@ let user_email (module C : Caqti_lwt.CONNECTION) user_id =
     ((T.string ->? T.string) "SELECT email FROM users WHERE id = ?")
     user_id
 
-(* The user's other UI sessions end in the same transaction. *)
+(* The user's other UI sessions and unused link URLs end in the same
+   transaction. *)
 let change_password pool ~user_id ~keep_hash hash =
   write pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       let*? email = user_email c user_id in
@@ -1114,10 +1123,16 @@ let change_password pool ~user_id ~keep_hash hash =
              "UPDATE users SET password_hash = ? WHERE id = ?")
           (hash, user_id)
       in
-      C.exec
-        ((T.t2 T.string T.string ->. T.unit)
-           "DELETE FROM ui_sessions WHERE user_id = ? AND token_hash <> ?")
-        (user_id, Option.value keep_hash ~default:""))
+      let*? link_urls =
+        revoke_link_urls_of c ~user_id ~reason:"user.password"
+      in
+      let+? () =
+        C.exec
+          ((T.t2 T.string T.string ->. T.unit)
+             "DELETE FROM ui_sessions WHERE user_id = ? AND token_hash <> ?")
+          (user_id, Option.value keep_hash ~default:"")
+      in
+      link_urls)
 
 (* A failed attempt to confirm an action: only a record, which says why, and
    which is kept whatever became of the user's access meanwhile. *)

@@ -860,7 +860,7 @@ let put_password t req =
         | Error _ as e -> Lwt.return e
       in
       match r with
-      | Ok () -> no_content ()
+      | Ok (_ : int) -> no_content ()
       | Error (`Too_many m) ->
           let* () = record_failed_reauth t ~user_id:u.id "too_many_attempts" in
           error `Too_Many_Requests "too_many_attempts" m

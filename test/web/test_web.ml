@@ -2989,7 +2989,7 @@ let link_tests =
               go env api `POST "/oidc/link" ~form:[ ("code", code) ] ()
             in
             Alcotest.(check int) "used" 410 p.status;
-            check_contains "message" p.text "has been used or has expired";
+            check_contains "message" p.text "This link URL no longer works.";
             let* p =
               go env api `POST "/oidc/link" ~form:[ ("code", "guess") ] ()
             in
@@ -3058,8 +3058,7 @@ let link_tests =
               Alcotest.(check int) what 410 p.status;
               Alcotest.(check (option string))
                 (what ^ ": no session") None p.cookie;
-              check_contains what p.text
-                "This link URL has been used or has expired."
+              check_contains what p.text "This link URL no longer works."
             in
             let* first = owner_id env in
             let* others = new_code first in
@@ -3754,7 +3753,7 @@ let agent_token_tests =
         check_contains "two" text
           "The 2 unused link URLs they created stop working too.";
         let* text = users ~lang:"ja" session in
-        check_contains "ja" text "この人が作った未使用の結びつけ URL 2 件も使えなくなります。";
+        check_contains "ja" text "この人が作った未使用の結びつけ URL（2 件）も使えなくなります。";
         let+ text = users theirs in
         check_contains "mine" text
           "The 2 unused link URLs you created stop working too.");
@@ -10503,6 +10502,180 @@ let api_token_id env (u : Store.user) =
   let+ l = Store.list_api_tokens env.store ~user_id:u.id in
   (List.hd (stored "tokens" l) : Store.api_token).id
 
+(* Changing one's own password, in the API and in the UI. *)
+let password_link_url_tests =
+  let maker = "maker@example.com" in
+  let deleted who auth email =
+    Printf.sprintf "user.link_url_delete %s %s user %s" who auth email
+  in
+  let each name f =
+    let in_api env ~token ~session:_ ?lang:_ ~current next =
+      let+ r =
+        call_json env ~auth:(Token token) `PUT "/api/v1/me/password"
+          ~body:(`Assoc [ ("current", `String current); ("new", `String next) ])
+          ()
+      in
+      (r, "")
+    and in_ui env ~token:_ ~session:(session, csrf) ?lang ~current next =
+      let+ p =
+        ui env ~session ~csrf ?lang `POST "/account/password"
+          ~form:[ ("current", current); ("new", next) ]
+          ()
+      in
+      ((p.status, `Null), p.text)
+    in
+    [
+      test (name ^ ", in the API") (fun env -> f env `Api in_api);
+      test (name ^ ", in the UI") (fun env -> f env `Ui in_ui);
+    ]
+  in
+  each "a new password ends one's unused link URLs" (fun env where change ->
+      with_idp env (fun idp api ->
+          let* u, token, password = add_user env ~email:maker Owner in
+          let* bob, _, _ = add_user env ~email:"bob@example.com" Member in
+          let* carol, _, _ = add_user env ~email:"carol@example.com" Member in
+          let* session = ui_session env ~email:maker ~password in
+          let change ?lang ~current next =
+            change env ~token ~session ?lang ~current next
+          in
+          let auth =
+            match where with `Api -> "api_token" | `Ui -> "ui_session"
+          in
+          let new_code created_by user =
+            let+ url = Api.new_link_url api ~created_by user in
+            let url, _ = Result.get_ok url in
+            List.nth (String.split_on_char '#' url) 1
+          in
+          let open_url code =
+            go env api `POST "/oidc/link" ~form:[ ("code", code) ] ()
+          in
+          let refused what (p : page) =
+            Alcotest.(check int) what 410 p.status;
+            Alcotest.(check (option string))
+              (what ^ ": no session") None p.cookie
+          in
+          let saved what ((status, _), _) =
+            Alcotest.(check int)
+              what
+              (match where with `Api -> 204 | `Ui -> 200)
+              status
+          in
+          let in_page text sub =
+            match where with
+            | `Api -> ()
+            | `Ui -> check_contains "page" text sub
+          in
+          (* None to delete: the message says nothing of them. *)
+          let* (r, text), events =
+            events_of env (fun () -> change ~current:password "new password 1")
+          in
+          saved "none" (r, text);
+          in_page text
+            "The password was changed; other sessions were logged out.</";
+          check_events "none"
+            [ Printf.sprintf "user.password %s %s user %s" maker auth maker ]
+            events;
+          let* used = new_code u.id carol in
+          let* p = open_url used in
+          let* p = callback env api idp ~subject:"carol-at-idp" p in
+          Alcotest.(check int) "used" 200 p.status;
+          let* opened = new_code u.id bob in
+          let* unopened = new_code u.id carol in
+          let* first = owner_id env in
+          let* others = new_code first bob in
+          (* Passwords that are not changed. *)
+          let* (status, _), _ =
+            change ~current:"wrong password!" "new password 2"
+          in
+          Alcotest.(check int)
+            "wrong"
+            (match where with `Api -> 403 | `Ui -> 200)
+            status;
+          let* (status, _), _ = change ~current:"new password 1" "short" in
+          Alcotest.(check int)
+            "too short"
+            (match where with `Api -> 422 | `Ui -> 200)
+            status;
+          let* at_provider = open_url opened in
+          Alcotest.(check int) "to the provider" 303 at_provider.status;
+          let* p = open_url unopened in
+          Alcotest.(check int) "still usable" 303 p.status;
+          let* r, events =
+            events_of env (fun () ->
+                change ~current:"new password 1" "new password 2")
+          in
+          saved "two" r;
+          in_page (snd r)
+            "other sessions were logged out. The 2 unused link URLs you \
+             created stopped working too. Create and send new ones if needed.";
+          Alcotest.(check (list string))
+            "two"
+            [
+              deleted maker auth "bob@example.com";
+              deleted maker auth "carol@example.com";
+              Printf.sprintf "user.password %s %s user %s" maker auth maker;
+            ]
+            (List.sort compare (List.map summary events));
+          let* p = callback env api idp ~subject:"bob-at-idp" at_provider in
+          refused "at the provider" p;
+          let* p = open_url unopened in
+          refused "not opened yet" p;
+          let* p = open_url others in
+          let* p = callback env api idp ~subject:"bob-at-idp" p in
+          Alcotest.(check int) "another owner's" 200 p.status;
+          (* What was linked with a used one stays. *)
+          let* p = oidc_login env api idp ~subject:"carol-at-idp" in
+          Alcotest.(check int) "carol logs in" 200 p.status;
+          let* _ = new_code u.id bob in
+          let* r = change ~current:"new password 2" "new password 3" in
+          saved "one" r;
+          in_page (snd r)
+            "The unused link URL you created stopped working too. Create and \
+             send a new one if needed.";
+          let* _ = new_code u.id bob in
+          let+ r =
+            change ~lang:"ja" ~current:"new password 3" "new password 4"
+          in
+          saved "in Japanese" r;
+          in_page (snd r)
+            "ほかのセッションはログアウトしました。 あなたが作った未使用の結びつけ URL（1 \
+             件）も使えなくなりました。必要なら作り直して送ってください。"))
+  @ each "link URLs stay when the password was changed meanwhile"
+      (fun env _ change ->
+        with_idp env (fun _ api ->
+            let* u, token, password = add_user env ~email:maker Owner in
+            let* bob, _, _ = add_user env ~email:"bob@example.com" Member in
+            let* session = ui_session env ~email:maker ~password in
+            let code = "a code" in
+            let* (_ : (int * _) * string), made =
+              made_by env maker (fun () ->
+                  while_waiting env "password"
+                    (fun () ->
+                      change env ~token ~session ~current:password
+                        "new password 1")
+                    (fun () ->
+                      let* () =
+                        done_ "password"
+                          (Store.change_password env.store ~user_id:u.id
+                             ~keep_hash:(Some (Crypto.hash_token (fst session)))
+                             (Crypto.hash_password ~params:fast
+                                "the other password"))
+                      in
+                      (* Made after that change. *)
+                      done_ "link URL"
+                        (Store.create_link_url env.store ~user_id:bob.id
+                           ~token_hash:(Crypto.hash_token code) ~created_by:u.id
+                           ~expires_at:
+                             (Option.get
+                                (Ptime.add_span (Ptime_clock.now ())
+                                   (Ptime.Span.of_int_s 3600))))))
+            in
+            Alcotest.check actions "refused" [ "user.reauth_fail" ] made;
+            let+ p =
+              go env api `POST "/oidc/link" ~form:[ ("code", code) ] ()
+            in
+            Alcotest.(check int) "still usable" 303 p.status))
+
 let new_user email =
   `Assoc
     [
@@ -11542,5 +11715,6 @@ let () =
          ("agent tokens", agent_token_tests);
          ("token expiries", token_expiry_tests);
          ("scrypt", slot_tests);
+         ("passwords and link URLs", password_link_url_tests);
          ("access when saving", access_tests);
        ])

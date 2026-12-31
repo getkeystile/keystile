@@ -3503,9 +3503,11 @@ let leave db w =
 
 let delete_alice db w = ok "delete" (Store.delete_user db w.alice.id)
 
-let new_password db w =
-  ok "password"
-    (Store.change_password db ~user_id:w.alice.id ~keep_hash:None "h2")
+let new_password ?keep_hash db w =
+  let+ _ =
+    ok "password" (Store.change_password db ~user_id:w.alice.id ~keep_hash "h2")
+  in
+  ()
 
 let access =
   let api_token w = Store.Api_token w.api_token in
@@ -3582,10 +3584,8 @@ let access =
     gone "UI session: expired" ~now:later ui_session nothing;
     gone "UI session: the user deleted" ui_session delete_alice;
     gone "UI session: a new password elsewhere" ui_session new_password;
-    kept_after "UI session: a new password here" ui_session (fun db w ->
-        ok "password"
-          (Store.change_password db ~user_id:w.alice.id ~keep_hash:(Some "s1")
-             "h2"));
+    kept_after "UI session: a new password here" ui_session
+      (new_password ~keep_hash:"s1");
     gone "password: changed" password new_password;
     gone "password: the user deleted" password delete_alice;
     kept_after "password: another role keeps it" password (set_role Member);
@@ -3639,13 +3639,148 @@ let access =
             (function
               | Store.Refused r -> Lwt.return_some r | e -> Lwt.reraise e)
         in
-        let* () =
-          ok "password"
-            (Store.change_password db ~user_id:w.alice.id ~keep_hash:(Some "s1")
-               "h2")
-        in
+        let* () = new_password ~keep_hash:"s1" db w in
         let+ r = both () in
         Alcotest.(check bool) "refused" true (r = Some (No_proof (password w))));
+    test "a new password deletes one's unused link URLs, and nothing else"
+      (fun db ->
+        let* w = world db in
+        let* owner =
+          ok "owner" (Store.find_user_by_email db "owner@example.com")
+        in
+        let owner = Option.get owner in
+        let now = Ptime_clock.now () in
+        let create ?(expires = 3600.) (maker : Store.user) (u : Store.user) hash
+            =
+          ok hash
+            (Store.create_link_url db ~user_id:u.id ~token_hash:hash
+               ~created_by:maker.id ~expires_at:(at expires))
+        in
+        let* used = create w.alice owner "used" in
+        let* _ =
+          ok "redeem"
+            (Store.redeem_link_url db ~id:used.id ~now
+               ~issuer:"https://idp.test" ~subject:"owner" ~email:None)
+        in
+        let* _ = create ~expires:(-1.) w.alice owner "expired" in
+        let* _ = create w.alice owner "first" in
+        let* _ = create w.alice w.alice "second" in
+        let* _ = create owner w.alice "another's" in
+        let* _ =
+          ok "agent token"
+            (Store.create_agent_token db ~agent_id:w.bot.id ~name:"prod"
+               ~token_hash:"a1" ~created_by:w.alice.id ~expires_at:None)
+        in
+        let usable () =
+          Lwt_list.filter_s
+            (fun hash ->
+              let+ l = ok hash (Store.find_link_url db ~token_hash:hash ~now) in
+              l <> None)
+            [ "first"; "second"; "another's" ]
+        in
+        let rest () =
+          let* api = ok "API" (Store.list_api_tokens db ~user_id:w.alice.id) in
+          let* run = ok "run" (Store.list_run_tokens db ()) in
+          let* sessions = ok "sessions" (Store.list_sessions db ~now ()) in
+          let* agent = ok "agent" (Store.list_agent_tokens db ()) in
+          let+ identities = ok "identities" (Store.list_identities db) in
+          [
+            List.map (fun (k : Store.api_token) -> k.id) api;
+            List.map (fun (k : Store.run_token) -> k.id) run;
+            List.map (fun (s : Store.session) -> s.id) sessions;
+            List.map (fun (k : Store.agent_token) -> k.id) agent;
+            List.map (fun (i : Store.identity) -> i.id) identities;
+          ]
+        in
+        let recorded () =
+          let+ events = ok "audit" (Store.list_audit db Store.audit_filter) in
+          List.filter_map
+            (fun (e : Store.audit_event) ->
+              if
+                List.mem e.event_action
+                  [ "user.password"; "user.link_url_delete" ]
+              then
+                Some
+                  (String.concat " "
+                     [
+                       e.event_action;
+                       Option.get e.event_target_name;
+                       Yojson.Safe.to_string e.event_changes;
+                     ])
+              else None)
+            events
+          |> List.sort compare
+        in
+        let change () =
+          Store.change_password db ~user_id:w.alice.id ~keep_hash:None "h2"
+        in
+        let strings = Alcotest.(list string) in
+        let nothing_changed what =
+          let* l = usable () in
+          Alcotest.check strings (what ^ ": the URLs")
+            [ "first"; "second"; "another's" ]
+            l;
+          let* l = recorded () in
+          Alcotest.check strings (what ^ ": recorded") [] l;
+          let+ u = ok "alice" (Store.get_user db w.alice.id) in
+          Alcotest.(check string) (what ^ ": the password") "h1" u.password_hash
+        in
+        let* before = rest () in
+        Alcotest.(check (list int))
+          "one of each, and two identities" [ 1; 1; 1; 1; 2 ]
+          (List.map List.length before);
+        (* The password was changed by someone else meanwhile. *)
+        let* r =
+          Lwt_result.catch (fun () ->
+              Store.as_actor
+                ~access:
+                  (Store.proven_by
+                     ~now:(fun () -> now)
+                     (Password { user_id = w.alice.id; hash = "h0" }))
+                tester change)
+        in
+        Alcotest.(check bool) "refused" true (Result.is_error r);
+        let* () = nothing_changed "refused" in
+        (* The database fails after the URLs were deleted. *)
+        let rename a b =
+          ok "rename"
+            (Store.in_transaction db (fun (module C : Caqti_lwt.CONNECTION) ->
+                 C.exec
+                   Caqti_request.Infix.(
+                     (Caqti_type.unit ->. Caqti_type.unit)
+                       (Printf.sprintf "ALTER TABLE %s RENAME TO %s" a b))
+                   ()))
+        in
+        let* () = rename "ui_sessions" "moved" in
+        let* r = change () in
+        Alcotest.(check bool) "failed" true (Result.is_error r);
+        let* () = rename "moved" "ui_sessions" in
+        let* () = nothing_changed "failed" in
+        let* () = rename "identity_link_urls" "moved" in
+        let* r = change () in
+        Alcotest.(check bool) "not deleted" true (Result.is_error r);
+        let* () = rename "moved" "identity_link_urls" in
+        let* () = nothing_changed "not deleted" in
+        let* n = ok "change" (change ()) in
+        Alcotest.(check int) "how many" 2 n;
+        let* l = usable () in
+        Alcotest.check strings "left" [ "another's" ] l;
+        let deleted =
+          [
+            {|user.link_url_delete alice@example.com {"reason":"user.password"}|};
+            {|user.link_url_delete owner@example.com {"reason":"user.password"}|};
+          ]
+        and changed = "user.password alice@example.com {}" in
+        let* l = recorded () in
+        Alcotest.check strings "recorded" (deleted @ [ changed ]) l;
+        let* after = rest () in
+        Alcotest.(check (list strings)) "the rest" before after;
+        let* n = ok "again" (change ()) in
+        Alcotest.(check int) "none left" 0 n;
+        let+ l = recorded () in
+        Alcotest.check strings "no more recorded"
+          (deleted @ [ changed; changed ])
+          l);
     test "settings are saved together" (fun db ->
         let* w = world db in
         let save () =
