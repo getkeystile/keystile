@@ -386,6 +386,7 @@ type t = {
   api_token_lede : string;
   current_password_wrong : string;
   password_changed : string;
+  link_urls_ended : int -> string;
   password_keeps_tokens : string;
   confirm_revoke_token : string -> string;
   (* Instance settings *)
@@ -949,7 +950,7 @@ let en =
     link_code_hint = "The part of the link URL after #.";
     link_with = Printf.sprintf "Link with %s";
     link_url_invalid =
-      "This link URL has been used or has expired. Ask an owner for a new one.";
+      "This link URL no longer works. Ask an owner for a new one.";
     already_linked =
       Printf.sprintf "This %s account is already linked to a user.";
     api_tokens = "API tokens";
@@ -960,6 +961,16 @@ let en =
     current_password_wrong = "The current password is wrong.";
     password_changed =
       "The password was changed; other sessions were logged out.";
+    link_urls_ended =
+      (function
+      | 1 ->
+          "The unused link URL you created stopped working too. Create and \
+           send a new one if needed."
+      | n ->
+          Printf.sprintf
+            "The %d unused link URLs you created stopped working too. Create \
+             and send new ones if needed."
+            n);
     password_keeps_tokens =
       "API tokens and run tokens stay valid when the password changes. Revoke \
        them below and on the agents' pages if they may have leaked.";
@@ -1425,8 +1436,8 @@ let ja =
     created_by = Printf.sprintf "作成: %s";
     also_agent_tokens = Printf.sprintf "この人が作った agent トークン %d 件も失効します。";
     also_my_agent_tokens = Printf.sprintf "あなたが作った agent トークン %d 件も失効します。";
-    also_link_urls = Printf.sprintf "この人が作った未使用の結びつけ URL %d 件も使えなくなります。";
-    also_my_link_urls = Printf.sprintf "あなたが作った未使用の結びつけ URL %d 件も使えなくなります。";
+    also_link_urls = Printf.sprintf "この人が作った未使用の結びつけ URL（%d 件）も使えなくなります。";
+    also_my_link_urls = Printf.sprintf "あなたが作った未使用の結びつけ URL（%d 件）も使えなくなります。";
     delete_agent = "Agent を削除";
     delete_agent_hint = "そのセッション、run トークン、agent トークンも使えなくなります。";
     delete_this_agent = "この agent を削除";
@@ -1499,7 +1510,7 @@ let ja =
     link_code = "コード";
     link_code_hint = "結びつけ URL の # のあとの部分。";
     link_with = Printf.sprintf "%s で結びつける";
-    link_url_invalid = "この結びつけ URL は使用済みか期限切れです。オーナーに新しいものを頼んでください。";
+    link_url_invalid = "この結びつけ URL は使えません。オーナーに新しいものを頼んでください。";
     already_linked = Printf.sprintf "この %s のアカウントは、すでにユーザーに結びついています。";
     api_tokens = "API トークン";
     no_api_tokens = "API トークンはありません。";
@@ -1508,6 +1519,8 @@ let ja =
     api_token_lede = "Web API、CLI、Terraform に渡すトークンです。";
     current_password_wrong = "今のパスワードが違います。";
     password_changed = "パスワードを変えました。ほかのセッションはログアウトしました。";
+    link_urls_ended =
+      Printf.sprintf "あなたが作った未使用の結びつけ URL（%d 件）も使えなくなりました。必要なら作り直して送ってください。";
     password_keeps_tokens =
       "パスワードを変えても、API トークンと run \
        トークンは使えるままです。漏れたおそれがあれば、下の一覧とエージェントのページで取り消してください。";

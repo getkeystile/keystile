@@ -203,9 +203,10 @@ val set_instance_role : t -> string -> Role.instance -> user r
     made, in the same transaction. *)
 
 val change_password :
-  t -> user_id:string -> keep_hash:string option -> string -> unit r
-(** Sets the password's hash, and ends the user's UI sessions but the one of
-    [keep_hash], in one transaction. *)
+  t -> user_id:string -> keep_hash:string option -> string -> int r
+(** Sets the password's hash, ends the user's UI sessions but the one of
+    [keep_hash], and deletes the unused link URLs that the user made, in one
+    transaction. Gives how many of those had not expired. *)
 
 val record_failed_reauth : t -> user_id:string -> reason:string -> unit r
 (** Records [user.reauth_fail] with [reason]: a user did not confirm a sensitive

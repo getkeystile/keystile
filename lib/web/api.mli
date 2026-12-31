@@ -265,7 +265,7 @@ val change_password :
   Keystile_store.Store.user ->
   keep_hash:string option ->
   string ->
-  (unit, [> `Store of Keystile_store.Store.error | `Wrong ]) result Lwt.t
+  (int, [> `Store of Keystile_store.Store.error | `Wrong ]) result Lwt.t
 (** Sets the new password of the user that {!password_user} gave, as
     {!Keystile_store.Store.change_password} does. [`Wrong] when the password
     changed after it was checked. *)
