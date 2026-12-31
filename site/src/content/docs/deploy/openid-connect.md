@@ -58,8 +58,8 @@ a user cannot log in. Link each user in one of two ways:
 - The user logs in with their password, and selects
   **Link a Google account** on their **Account** page.
 - An owner selects **Create link URL** for the user on the **Users** page,
-  and sends them the URL. It works once, for 24 hours, while whoever created
-  it is an owner.
+  and sends them the URL. It works once, for 24 hours, and stops working when
+  whoever created it changes their password or is no longer an owner.
 
 ## Create users at their first login
 

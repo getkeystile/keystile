@@ -289,9 +289,9 @@ paths:
       description: |
         Whoever opens the URL and logs in with the OpenID Connect provider is
         linked to the user, and logged in. It works once, for 24 hours, and
-        stops working when the owner who created it is deleted or is no
-        longer an owner. The code is after `#`, so that it stays out of
-        request logs.
+        stops working when the owner who created it changes their password,
+        is deleted or is no longer an owner. The code is after `#`, so that it
+        stays out of request logs.
       responses:
         "201":
           description: The URL.
@@ -350,7 +350,9 @@ paths:
           $ref: "#/components/responses/NotFound"
   /api/v1/me/password:
     put:
-      summary: Change one's own password. Ends the user's UI sessions.
+      summary: >-
+        Change one's own password. Ends the user's UI sessions and the unused
+        link URLs they created.
       description: |
         A wrong current password counts as a failed login, with the limits of
         `POST /api/v1/tokens`, and is recorded as `user.reauth_fail`.
