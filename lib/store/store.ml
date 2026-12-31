@@ -1381,7 +1381,7 @@ let affected (p : (int, [< Caqti_error.t | `Unsupported ]) result Lwt.t) =
     p
 
 let delete_identity ?(keep_hash = "") pool ~user_id id =
-  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
+  use pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       transaction
         (module C)
         (fun () ->
@@ -1396,6 +1396,9 @@ let delete_identity ?(keep_hash = "") pool ~user_id id =
           else (
             record "identity.delete" ~target_kind:"identity" ~target_id:id
               ~changes:[ ("user_id", `String user_id) ];
+            let*? (_ : int) =
+              revoke_link_urls_of c ~user_id ~reason:"identity.delete"
+            in
             C.exec
               ((T.t2 T.string T.string ->. T.unit)
                  "DELETE FROM ui_sessions WHERE user_id = ? AND token_hash <> ?")

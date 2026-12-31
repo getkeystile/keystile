@@ -276,8 +276,9 @@ val list_identities : ?user_id:string -> t -> identity list r
 
 val delete_identity :
   ?keep_hash:string -> t -> user_id:string -> string -> unit r
-(** Unlinks an identity of the user, and ends the user's UI sessions but the one
-    of [keep_hash]. *)
+(** Unlinks an identity of the user, ends the user's UI sessions but the one of
+    [keep_hash], and deletes the unused link URLs that the user made, in one
+    transaction. *)
 
 type link_url = { id : string; user_id : string; expires_at : Ptime.t }
 

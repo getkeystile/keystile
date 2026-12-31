@@ -3754,9 +3754,24 @@ let agent_token_tests =
           "The 2 unused link URLs they created stop working too.";
         let* text = users ~lang:"ja" session in
         check_contains "ja" text "この人が作った未使用の結びつけ URL（2 件）も使えなくなります。";
-        let+ text = users theirs in
+        let* text = users theirs in
         check_contains "mine" text
-          "The 2 unused link URLs you created stop working too.");
+          "The 2 unused link URLs you created stop working too.";
+        (* With an agent token too, the confirmation says both. *)
+        let* agent =
+          Lwt.map Result.get_ok
+            (Store.create_agent env.store ~name:"bot" ~description:"")
+        in
+        let* _ =
+          Lwt.map Result.get_ok
+            (Store.create_agent_token env.store ~agent_id:agent.id ~name:"prod"
+               ~token_hash:"a1" ~created_by:second.id ~expires_at:None)
+        in
+        let+ text = users session in
+        check_contains "both" text
+          "data-hx-confirm=\"Delete the user second@example.com? The agent \
+           token they created is revoked too. The 2 unused link URLs they \
+           created stop working too.\"");
     test "an agent token is made and revoked on the agent's page" (fun env ->
         let* session, csrf = log_in env in
         let post target form = ui env ~session ~csrf `POST target ~form () in
@@ -10676,6 +10691,195 @@ let password_link_url_tests =
             in
             Alcotest.(check int) "still usable" 303 p.status))
 
+(* Unlinking an account, by its user or by another owner, in the API and on
+   each page of the UI that does it. *)
+let unlink_link_url_tests =
+  let maker = "maker@example.com" and other = "owner@example.com" in
+  (* The answer to unlinking [id] of the user [u] as [who]. [session] is
+     theirs. *)
+  let api who path env ~token ~session:_ (u : Store.user) id =
+    let auth =
+      match who with `Self -> Token token | `Other -> Token env.token
+    in
+    let+ status, _ = call_json env ~auth `DELETE (path u.id id) () in
+    status
+  and page path env ~token:_ ~session:(session, csrf) (u : Store.user) id =
+    let+ p =
+      ui env ~session ~csrf `POST (path u.id id ^ "/delete") ~form:[] ()
+    in
+    p.status
+  in
+  let api_users = Printf.sprintf "/api/v1/users/%s/identities/%s"
+  and users = Printf.sprintf "/users/%s/identities/%s" in
+  List.map
+    (fun (name, who, where, unlink) ->
+      test ("unlinking ends the unused link URLs of the user: " ^ name)
+        (fun env ->
+          with_idp env (fun idp api ->
+              let* u, token, password = add_user env ~email:maker Owner in
+              let* bob, _, _ = add_user env ~email:"bob@example.com" Member in
+              let* carol, _, _ =
+                add_user env ~email:"carol@example.com" Member
+              in
+              let* i =
+                Lwt.map (stored "link")
+                  (Store.link_identity env.store ~user_id:u.id
+                     ~issuer:(Fake_idp.issuer idp) ~subject:"maker-at-idp"
+                     ~email:None)
+              in
+              let* session =
+                match who with
+                | `Self -> ui_session env ~email:maker ~password
+                | `Other -> log_in env
+              in
+              let unlink = unlink env ~token ~session u in
+              let new_code created_by user =
+                let+ url = Api.new_link_url api ~created_by user in
+                let url, _ = Result.get_ok url in
+                List.nth (String.split_on_char '#' url) 1
+              in
+              let open_url code =
+                go env api `POST "/oidc/link" ~form:[ ("code", code) ] ()
+              in
+              let refused what (p : page) =
+                Alcotest.(check int) what 410 p.status;
+                Alcotest.(check (option string))
+                  (what ^ ": no session") None p.cookie
+              in
+              let* used = new_code u.id carol in
+              let* p = open_url used in
+              let* p = callback env api idp ~subject:"carol-at-idp" p in
+              Alcotest.(check int) "used" 200 p.status;
+              let* opened = new_code u.id bob in
+              let* unopened = new_code u.id carol in
+              let* first = owner_id env in
+              let* for_maker = new_code first u in
+              let* status, events =
+                events_of env (fun () -> unlink "unknown")
+              in
+              Alcotest.(check int) "unknown" 404 status;
+              check_events "unknown" [] events;
+              let* at_provider = open_url opened in
+              Alcotest.(check int) "to the provider" 303 at_provider.status;
+              let* p = open_url unopened in
+              Alcotest.(check int) "still usable" 303 p.status;
+              let* status, events = events_of env (fun () -> unlink i.id) in
+              Alcotest.(check int)
+                "unlinked"
+                (match where with `Api -> 204 | `Ui -> 303)
+                status;
+              let by =
+                Printf.sprintf "%s %s"
+                  (match who with `Self -> maker | `Other -> other)
+                  (match where with `Api -> "api_token" | `Ui -> "ui_session")
+              in
+              Alcotest.(check (list string))
+                "recorded"
+                [
+                  Printf.sprintf "identity.delete %s identity -" by;
+                  Printf.sprintf "user.link_url_delete %s user bob@example.com"
+                    by;
+                  Printf.sprintf
+                    "user.link_url_delete %s user carol@example.com" by;
+                ]
+                (List.sort compare (List.map summary events));
+              let* p = callback env api idp ~subject:"bob-at-idp" at_provider in
+              refused "at the provider" p;
+              let* p = open_url unopened in
+              refused "not opened yet" p;
+              let* p = oidc_login env api idp ~subject:"maker-at-idp" in
+              Alcotest.(check int) "no longer logs in" 403 p.status;
+              (* A URL that another owner made for the user links a new
+                 account. *)
+              let* p = open_url for_maker in
+              let* p = callback env api idp ~subject:"maker-again" p in
+              Alcotest.(check int) "another owner's" 200 p.status;
+              let* p = oidc_login env api idp ~subject:"carol-at-idp" in
+              Alcotest.(check int) "carol logs in" 200 p.status;
+              let+ status, _ =
+                call_json env ~auth:(Token token) `GET "/api/v1/me/identities"
+                  ()
+              in
+              Alcotest.(check int) "the API token" 200 status)))
+    [
+      ( "their own, in the API",
+        `Self,
+        `Api,
+        api `Self (fun _ -> Printf.sprintf "/api/v1/me/identities/%s") );
+      ( "their own, on the account page",
+        `Self,
+        `Ui,
+        page (fun _ -> Printf.sprintf "/account/identities/%s") );
+      ("their own, on the users page", `Self, `Ui, page users);
+      ("another owner, in the API", `Other, `Api, api `Other api_users);
+      ("another owner, on the users page", `Other, `Ui, page users);
+    ]
+  @ [
+      test "the confirmation of unlinking counts the link URLs" (fun env ->
+          let* u, _, password = add_user env ~email:maker Owner in
+          let* _ =
+            Lwt.map (stored "link")
+              (Store.link_identity env.store ~user_id:u.id
+                 ~issuer:"https://idp.test" ~subject:"maker-at-idp" ~email:None)
+          in
+          let* first = owner_id env in
+          let* session, _ = log_in env in
+          let* own, _ = ui_session env ~email:maker ~password in
+          let make created_by hash seconds =
+            done_ "link URL"
+              (Store.create_link_url env.store ~user_id:u.id ~token_hash:hash
+                 ~created_by
+                 ~expires_at:
+                   (Option.get
+                      (Ptime.add_span (Ptime_clock.now ())
+                         (Ptime.Span.of_int_s seconds))))
+          in
+          (* The whole confirmation, on the page of each. *)
+          let check what ?lang ~theirs mine =
+            Lwt_list.iter_s
+              (fun (path, session, text) ->
+                let+ p = ui env ~session ?lang `GET path () in
+                check_contains
+                  (Printf.sprintf "%s, %s" what path)
+                  p.text
+                  (Printf.sprintf {|data-hx-confirm="%s"|} text))
+              [
+                ("/users", session, theirs);
+                ("/users", own, mine);
+                ("/account", own, mine);
+              ]
+          in
+          let theirs =
+            "Unlink maker-at-idp? The user&#x27;s sessions in the Web UI end."
+          and mine =
+            "Unlink maker-at-idp? Your other sessions in the Web UI end."
+          in
+          let* () = make u.id "expired" (-1) in
+          let* () = make first "another's" 60 in
+          let* () = check "none" ~theirs mine in
+          let* () = make u.id "one" 60 in
+          let* () =
+            check "one"
+              ~theirs:
+                (theirs ^ " The unused link URL they created stops working too.")
+              (mine ^ " The unused link URL you created stops working too.")
+          in
+          let* () = make u.id "two" 60 in
+          let* () =
+            check "two"
+              ~theirs:
+                (theirs
+               ^ " The 2 unused link URLs they created stop working too.")
+              (mine ^ " The 2 unused link URLs you created stop working too.")
+          in
+          check "Japanese" ~lang:"ja"
+            ~theirs:
+              "maker-at-idp の結びつけを外しますか？このユーザーの Web UI のセッションは終わります。 \
+               この人が作った未使用の結びつけ URL（2 件）も使えなくなります。"
+            "maker-at-idp の結びつけを外しますか？ほかの Web UI のセッションは終わります。 あなたが作った未使用の結びつけ \
+             URL（2 件）も使えなくなります。");
+    ]
+
 let new_user email =
   `Assoc
     [
@@ -11716,5 +11920,6 @@ let () =
          ("token expiries", token_expiry_tests);
          ("scrypt", slot_tests);
          ("passwords and link URLs", password_link_url_tests);
+         ("unlinking and link URLs", unlink_link_url_tests);
          ("access when saving", access_tests);
        ])
