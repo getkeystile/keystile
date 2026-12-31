@@ -60,9 +60,9 @@ Saving a setting unchanged records nothing.
   `agent_token.delete` for each agent token that the user created, with a
   `reason`.
 - Creating a link URL is recorded as `user.link_url`, on the user it is for.
-  Deleting a user, taking an owner's role away, or changing one's own
-  password records `user.link_url_delete` for each unused link URL that the
-  user created and that has not expired, with a `reason`.
+  Deleting a user, taking an owner's role away, changing one's own password,
+  or unlinking a user's account records `user.link_url_delete` for each unused
+  link URL that the user created and that has not expired, with a `reason`.
 - Proposals that expire are recorded as `system`, with `proposal.expire` and
   the reason.
 - A sensitive action of the Web UI, a `PUT /api/v1/me/password` or a
