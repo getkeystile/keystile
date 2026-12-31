@@ -15,8 +15,28 @@ let error_message = function
 
 type 'a r = ('a, error) result Lwt.t
 
-(* Errors inside a pool: caqti's, or ours. *)
-type perr = [ Caqti_error.t | `K of error ]
+(* Whom a write is made for: see [check_access]. *)
+
+type proof =
+  | Api_token of string
+  | Ui_session of string
+  | Password of { user_id : string; hash : string }
+  | Identity of { user_id : string; issuer : string; subject : string }
+  | Run_token of string
+  | Session of string
+
+type need =
+  | Instance of Role.instance
+  | Vault of { vault_id : string; role : Role.vault; owners : bool }
+  | Manages of string
+  | Revokes of { vault_id : string; created_by : string option }
+
+type refusal = No_proof of proof | Lacks of need
+
+exception Refused of refusal
+
+(* Errors inside a pool: caqti's, ours, or a write that is refused. *)
+type perr = [ Caqti_error.t | `K of error | `Refused of refusal ]
 
 let of_caqti (e : [< Caqti_error.t ]) =
   match e with
@@ -29,6 +49,7 @@ let of_caqti (e : [< Caqti_error.t ]) =
 
 let to_error : perr -> error = function
   | `K e -> e
+  | `Refused _ -> Forbidden "refused"
   | #Caqti_error.t as e -> of_caqti e
 
 let fail e = Lwt.return (Error (`K e))
@@ -54,11 +75,13 @@ let catch_lost (t : t) p =
                    ^ Postgresql.string_of_error e))))
     | exn -> Lwt.reraise exn)
 
+(* A refused write raises once the pool has its connection back. *)
 let use (t : t) f =
   catch_lost t (fun () ->
-      Lwt.map
-        (Result.map_error (fun e -> redact_error t.redact (to_error e)))
-        (Caqti_lwt_unix.Pool.use f t.pool))
+      Lwt.bind (Caqti_lwt_unix.Pool.use f t.pool) (function
+        | Ok x -> Lwt.return (Ok x)
+        | Error (`Refused r) -> Lwt.fail (Refused r)
+        | Error e -> Lwt.return (Error (redact_error t.redact (to_error e)))))
 
 let src = Logs.Src.create "keystile.store" ~doc:"keystile store"
 
@@ -144,7 +167,48 @@ let system =
   }
 
 let actor_key : actor Lwt.key = Lwt.new_key ()
-let as_actor actor f = Lwt.with_value actor_key (Some actor) f
+
+type expected = A_vault | An_agent | A_maker
+
+(* [clock]: tokens and sessions expire by it. *)
+type checks = {
+  proofs : proof list;
+  needs : need list;
+  expected : expected list;
+  clock : unit -> Ptime.t;
+}
+
+type access = checks option
+
+let unchecked = None
+
+let proven_by ~now proof =
+  Some { proofs = [ proof ]; needs = []; expected = []; clock = now }
+
+let access_key : checks Lwt.key = Lwt.new_key ()
+
+let as_actor ~access actor f =
+  Lwt.with_value actor_key (Some actor) (fun () ->
+      Lwt.with_value access_key access f)
+
+let with_checks f k =
+  match Lwt.get access_key with
+  | Some a -> Lwt.with_value access_key (Some (f a)) k
+  | None -> invalid_arg "Store: a check without Store.proven_by"
+
+let requiring need k =
+  with_checks (fun a -> { a with needs = a.needs @ [ need ] }) k
+
+let proving proof k =
+  with_checks (fun a -> { a with proofs = a.proofs @ [ proof ] }) k
+
+let expecting expected k =
+  with_checks (fun a -> { a with expected = a.expected @ expected }) k
+
+let meets need expected =
+  match (need, expected) with
+  | Vault _, A_vault | Manages _, An_agent | Revokes _, A_maker -> true
+  | (Instance _ | Vault _ | Manages _ | Revokes _), _ -> false
 
 type change = {
   action : string;
@@ -230,6 +294,155 @@ let log_change actor c =
         | Some n, _ | None, Some n -> n
         | None, None -> "-"))
 
+let instance_role =
+  T.custom T.string
+    ~encode:(fun r -> Ok (Role.string_of_instance r))
+    ~decode:Role.instance_of_string
+
+let vault_role_t =
+  T.custom T.string
+    ~encode:(fun r -> Ok (Role.string_of_vault r))
+    ~decode:Role.vault_of_string
+
+(* Whether a user with [role] on the instance manages the agent; an agent
+   that does not exist, nobody does. *)
+let manages (module C : Caqti_lwt.CONNECTION) ~user_id ~role ~agent_id =
+  let+? vaults =
+    C.collect_list
+      ((T.t2 T.string T.string
+       ->* T.t2 (T.option T.string) (T.option vault_role_t))
+         {|SELECT g.vault_id, m.role FROM agents a
+           LEFT JOIN agent_vaults g ON g.agent_id = a.id
+           LEFT JOIN vault_members m
+             ON m.vault_id = g.vault_id AND m.user_id = ?
+           WHERE a.id = ?|})
+      (user_id, agent_id)
+  in
+  match vaults with
+  | [] -> false
+  | _ when role = Role.Owner -> true
+  (* An agent without access is a member's to manage, not a no-access
+     user's: else one could take into its own vault an agent that its
+     managers left without access. *)
+  | [ (None, _) ] -> role <> Role.No_access
+  | _ ->
+      List.for_all
+        (function
+          | _, Some r -> Role.vault_at_least Role.Member r | _, None -> false)
+        vaults
+
+(* The user whom a proof is for, with the role on the instance: [None] when
+   it no longer holds, [Some None] for an agent's. What is valid here is what
+   is valid for [find_api_token], [find_ui_session], [find_run_token] and
+   [find_usable_session]: a condition is changed in both. *)
+let holds (module C : Caqti_lwt.CONNECTION) ~now proof =
+  let user from arg_t arg =
+    C.find_opt
+      ((arg_t ->? T.t2 T.string instance_role)
+         ("SELECT u.id, u.instance_role FROM users u " ^ from))
+      arg
+    |> Lwt_result.map (Option.map Option.some)
+  in
+  let agent sql arg =
+    C.find_opt ((T.t2 T.string time ->? T.string) sql) (arg, now)
+    |> Lwt_result.map (Option.map (fun _ -> None))
+  in
+  match proof with
+  | Api_token id ->
+      user
+        {|JOIN api_tokens t ON t.user_id = u.id
+          WHERE t.id = ? AND (t.expires_at IS NULL OR t.expires_at > ?)|}
+        (T.t2 T.string time) (id, now)
+  | Ui_session token_hash ->
+      user
+        {|JOIN ui_sessions s ON s.user_id = u.id
+          WHERE s.token_hash = ? AND s.expires_at > ?|}
+        (T.t2 T.string time) (token_hash, now)
+  | Password { user_id; hash } ->
+      user "WHERE u.id = ? AND u.password_hash = ?" (T.t2 T.string T.string)
+        (user_id, hash)
+  | Identity { user_id; issuer; subject } ->
+      user
+        {|JOIN user_identities i ON i.user_id = u.id
+          WHERE u.id = ? AND i.issuer = ? AND i.subject = ?|}
+        (T.t3 T.string T.string T.string)
+        (user_id, issuer, subject)
+  | Run_token id ->
+      agent
+        {|SELECT id FROM run_tokens
+          WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)|}
+        id
+  | Session id ->
+      agent
+        {|SELECT s.id FROM sessions s
+          JOIN agent_vaults g
+            ON g.agent_id = s.agent_id AND g.vault_id = s.vault_id
+          WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ?|}
+        id
+
+let may_revoke role ~user_id ~created_by =
+  role <> Role.Proxy || created_by = Some user_id
+
+let allows (module C : Caqti_lwt.CONNECTION) (user_id, role) need =
+  let vault_role vault_id =
+    C.find_opt
+      ((T.t2 T.string T.string ->? T.option vault_role_t)
+         {|SELECT m.role FROM vaults v
+           LEFT JOIN vault_members m ON m.vault_id = v.id AND m.user_id = ?
+           WHERE v.id = ?|})
+      (user_id, vault_id)
+  in
+  match need with
+  | Instance need -> Lwt.return (Ok (Role.instance_at_least need role))
+  | Vault { vault_id; role = need; owners } -> (
+      let+? r = vault_role vault_id in
+      match r with
+      | None -> false
+      | Some (Some r) when Role.vault_at_least need r -> true
+      | Some _ -> owners && role = Role.Owner)
+  | Manages agent_id -> manages (module C) ~user_id ~role ~agent_id
+  | Revokes { vault_id; created_by } -> (
+      let+? r = vault_role vault_id in
+      match Option.join r with
+      | None -> false
+      | Some role -> may_revoke role ~user_id ~created_by)
+
+(* Whom the write is made for, checked in the transaction that writes, once
+   it has the write lock: roles, members, passwords, tokens and sessions
+   change only under that lock, so what holds here holds until the commit,
+   on any number of servers. *)
+let check_access c =
+  match Lwt.get access_key with
+  | None -> Lwt.return (Ok ())
+  | Some { needs; expected; _ }
+    when List.exists
+           (fun e -> not (List.exists (fun n -> meets n e) needs))
+           expected ->
+      invalid_arg "Store: a write without a Store.requiring that is expected"
+  | Some { proofs; needs; clock; _ } ->
+      let now = clock () in
+      let refused r = Lwt.return (Error (`Refused r)) in
+      let rec prove user = function
+        | [] -> Lwt.return (Ok user)
+        | p :: rest -> (
+            let*? u = holds c ~now p in
+            match u with
+            | None -> refused (No_proof p)
+            | Some u -> prove (if user = None then u else user) rest)
+      in
+      let*? user = prove None proofs in
+      let rec all = function
+        | [] -> Lwt.return (Ok ())
+        | need :: rest ->
+            let*? ok =
+              match user with
+              | None -> Lwt.return (Ok false)
+              | Some u -> allows c u need
+            in
+            if ok then all rest else refused (Lacks need)
+      in
+      all needs
+
 (* The key of the advisory lock that PostgreSQL transactions take, and of the
    one that migrations take: any two numbers that are keystile's. *)
 let write_lock = 0x6b657973 (* "keys" *)
@@ -284,6 +497,7 @@ let transaction (module C : Caqti_lwt.CONNECTION) f =
         insert_all (c :: acc) rest
   in
   let f () =
+    let*? () = check_access (module C) in
     let*? x = Lwt.with_value pending_key (Some pending) f in
     let+? written = insert_all [] (List.rev !pending) in
     (x, written)
@@ -599,25 +813,33 @@ let master_key_t =
   @@ T.proj T.octets (fun m -> m.wrapped_dek)
   @@ T.proj_end
 
-let get_master_key pool =
-  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
-      C.find_opt
-        ((T.unit ->? master_key_t)
-           "SELECT kdf, kdf_params, salt, wrapped_dek FROM master_key WHERE id \
-            = 1")
-        ())
+let find_master_key (module C : Caqti_lwt.CONNECTION) =
+  C.find_opt
+    ((T.unit ->? master_key_t)
+       "SELECT kdf, kdf_params, salt, wrapped_dek FROM master_key WHERE id = 1")
+    ()
 
-let set_master_key pool m =
-  write pool (fun (module C : Caqti_lwt.CONNECTION) ->
-      record "master_password.set" ~target_kind:"instance";
-      C.exec
-        ((T.t2 master_key_t time ->. T.unit)
-           {|INSERT INTO master_key (id, kdf, kdf_params, salt, wrapped_dek, created_at)
-             VALUES (1, ?, ?, ?, ?, ?)
-             ON CONFLICT (id) DO UPDATE SET
-               kdf = excluded.kdf, kdf_params = excluded.kdf_params,
-               salt = excluded.salt, wrapped_dek = excluded.wrapped_dek|})
-        (m, now ()))
+let write_master_key (module C : Caqti_lwt.CONNECTION) m =
+  record "master_password.set" ~target_kind:"instance";
+  C.exec
+    ((T.t2 master_key_t time ->. T.unit)
+       {|INSERT INTO master_key (id, kdf, kdf_params, salt, wrapped_dek, created_at)
+         VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           kdf = excluded.kdf, kdf_params = excluded.kdf_params,
+           salt = excluded.salt, wrapped_dek = excluded.wrapped_dek|})
+    (m, now ())
+
+let get_master_key pool = use pool find_master_key
+let set_master_key pool m = write pool (fun c -> write_master_key c m)
+
+let replace_master_key pool ~old m =
+  write pool (fun c ->
+      let*? current = find_master_key c in
+      if current <> Some old then Lwt.return (Ok false)
+      else
+        let+? () = write_master_key c m in
+        true)
 
 (* One statement, so that of inits run at once only one writes the key;
    only that one is recorded. *)
@@ -665,11 +887,6 @@ type user = {
   instance_role : Role.instance;
   created_at : Ptime.t;
 }
-
-let instance_role =
-  T.custom T.string
-    ~encode:(fun r -> Ok (Role.string_of_instance r))
-    ~decode:Role.instance_of_string
 
 let user_t =
   T.product (fun id email password_hash instance_role created_at ->
@@ -783,6 +1000,29 @@ let revoke_agent_tokens_of (module C : Caqti_lwt.CONNECTION) ~user_id ~reason =
     ((T.string ->. T.unit) "DELETE FROM agent_tokens WHERE created_by = ?")
     user_id
 
+(* The link URLs that the user made and nobody has used: [usable_link_url]
+   refuses them already, and they stay refused if the user is an owner again.
+   Those that expired are no loss to record. *)
+let revoke_link_urls_of (module C : Caqti_lwt.CONNECTION) ~user_id ~reason =
+  let*? urls =
+    C.collect_list
+      ((T.t2 T.string time ->* T.t2 T.string T.string)
+         {|SELECT u.id, u.email FROM identity_link_urls l
+           JOIN users u ON u.id = l.user_id
+           WHERE l.created_by = ? AND l.expires_at > ?
+           ORDER BY l.created_at, l.id|})
+      (user_id, now ())
+  in
+  List.iter
+    (fun (id, email) ->
+      record "user.link_url_delete" ~target_kind:"user" ~target_id:id
+        ~target_name:email
+        ~changes:[ ("reason", `String reason) ])
+    urls;
+  C.exec
+    ((T.string ->. T.unit) "DELETE FROM identity_link_urls WHERE created_by = ?")
+    user_id
+
 let delete_user pool id =
   use pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       transaction
@@ -815,6 +1055,9 @@ let delete_user pool id =
             let*? () =
               revoke_agent_tokens_of c ~user_id:id ~reason:"user.delete"
             in
+            let*? () =
+              revoke_link_urls_of c ~user_id:id ~reason:"user.delete"
+            in
             C.exec ((T.string ->. T.unit) "DELETE FROM users WHERE id = ?") id)))
 
 let set_instance_role pool id role =
@@ -839,7 +1082,10 @@ let set_instance_role pool id role =
                   ];
             let*? () =
               if u.instance_role = Role.Owner && role <> Role.Owner then
-                revoke_agent_tokens_of c ~user_id:id ~reason:"user.role"
+                let*? () =
+                  revoke_agent_tokens_of c ~user_id:id ~reason:"user.role"
+                in
+                revoke_link_urls_of c ~user_id:id ~reason:"user.role"
               else Lwt.return (Ok ())
             in
             let+? () =
@@ -856,18 +1102,27 @@ let user_email (module C : Caqti_lwt.CONNECTION) user_id =
     ((T.string ->? T.string) "SELECT email FROM users WHERE id = ?")
     user_id
 
-let set_password_hash pool ~user_id hash =
+(* The user's other UI sessions end in the same transaction. *)
+let change_password pool ~user_id ~keep_hash hash =
   write pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       let*? email = user_email c user_id in
       record "user.password" ~target_kind:"user" ~target_id:user_id
         ?target_name:email;
+      let*? () =
+        C.exec
+          ((T.t2 T.string T.string ->. T.unit)
+             "UPDATE users SET password_hash = ? WHERE id = ?")
+          (hash, user_id)
+      in
       C.exec
         ((T.t2 T.string T.string ->. T.unit)
-           "UPDATE users SET password_hash = ? WHERE id = ?")
-        (hash, user_id))
+           "DELETE FROM ui_sessions WHERE user_id = ? AND token_hash <> ?")
+        (user_id, Option.value keep_hash ~default:""))
 
-(* A failed attempt to confirm an action: only a record, which says why. *)
+(* A failed attempt to confirm an action: only a record, which says why, and
+   which is kept whatever became of the user's access meanwhile. *)
 let record_failed_reauth pool ~user_id ~reason =
+  Lwt.with_value access_key None @@ fun () ->
   write pool (fun c ->
       let+? email = user_email c user_id in
       record "user.reauth_fail" ~target_kind:"user" ~target_id:user_id
@@ -924,13 +1179,6 @@ let delete_ui_session pool ~token_hash =
       C.exec
         ((T.string ->. T.unit) "DELETE FROM ui_sessions WHERE token_hash = ?")
         token_hash)
-
-let delete_other_ui_sessions pool ~user_id ~keep_hash =
-  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
-      C.exec
-        ((T.t2 T.string T.string ->. T.unit)
-           "DELETE FROM ui_sessions WHERE user_id = ? AND token_hash <> ?")
-        (user_id, keep_hash))
 
 (* Identities at an OpenID Connect provider *)
 
@@ -1155,32 +1403,42 @@ let create_link_url pool ~user_id ~token_hash ~created_by ~expires_at =
         ?target_name:email
         ~changes:[ ("expires_at", time_json expires_at) ];
       C.exec
-        ((T.t4 link_url_t T.string (T.option T.string) time ->. T.unit)
+        ((T.t4 link_url_t T.string T.string time ->. T.unit)
            {|INSERT INTO identity_link_urls (id, user_id, expires_at, token_hash, created_by, created_at)
              VALUES (?, ?, ?, ?, ?, ?)|})
         (l, token_hash, created_by, now ()))
   |> Lwt_result.map (fun () -> l)
 
+(* One that has not expired, of a user who is still an owner: not one whose
+   maker is deleted, which has no [created_by]. *)
+let usable_link_url (module C : Caqti_lwt.CONNECTION) ~by value ~now =
+  let column = match by with `Id -> "l.id" | `Hash -> "l.token_hash" in
+  C.find_opt
+    ((T.t2 T.string time ->? link_url_t)
+       ({|SELECT l.id, l.user_id, l.expires_at FROM identity_link_urls l
+          JOIN users c ON c.id = l.created_by AND c.instance_role = 'owner'
+          WHERE |}
+      ^ column ^ " = ? AND l.expires_at > ?"))
+    (value, now)
+
 let find_link_url pool ~token_hash ~now =
+  use pool (fun c -> usable_link_url c ~by:`Hash token_hash ~now)
+
+let count_link_urls pool ~now =
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
-      C.find_opt
-        ((T.t2 T.string time ->? link_url_t)
-           {|SELECT id, user_id, expires_at FROM identity_link_urls
-             WHERE token_hash = ? AND expires_at > ?|})
-        (token_hash, now))
+      C.collect_list
+        ((time ->* T.t2 T.string T.int)
+           {|SELECT created_by, count(*) FROM identity_link_urls
+             WHERE created_by IS NOT NULL AND expires_at > ?
+             GROUP BY created_by|})
+        now)
 
 let redeem_link_url pool ~id ~now ~issuer ~subject ~email =
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
       transaction
         (module C)
         (fun () ->
-          let*? l =
-            C.find_opt
-              ((T.t2 T.string time ->? link_url_t)
-                 {|SELECT id, user_id, expires_at FROM identity_link_urls
-                   WHERE id = ? AND expires_at > ?|})
-              (id, now)
-          in
+          let*? l = usable_link_url (module C) ~by:`Id id ~now in
           match l with
           | None -> fail (Not_found "link URL")
           | Some l ->
@@ -1402,11 +1660,6 @@ let list_vaults ?member pool =
 
 (* Members of vaults *)
 
-let vault_role_t =
-  T.custom T.string
-    ~encode:(fun r -> Ok (Role.string_of_vault r))
-    ~decode:Role.vault_of_string
-
 type member = {
   user_id : string;
   email : string;
@@ -1528,13 +1781,22 @@ let find_vault (module C : Caqti_lwt.CONNECTION) name =
 
 let get_vault pool name = use pool (fun c -> find_vault c name)
 
-let update_vault pool name ?name:new_name ?policy:new_policy ?proposals_enabled
-    () =
+let find_vault_by_id (module C : Caqti_lwt.CONNECTION) id =
+  let*? v =
+    C.find_opt
+      ((T.string ->? vault_t)
+         ("SELECT " ^ vault_cols ^ " FROM vaults v WHERE v.id = ?"))
+      id
+  in
+  not_found "vault" v
+
+let update_vault pool ~vault_id ?name:new_name ?policy:new_policy
+    ?proposals_enabled () =
   use pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       transaction
         (module C)
         (fun () ->
-          let*? v = find_vault c name in
+          let*? v = find_vault_by_id c vault_id in
           let v' =
             {
               v with
@@ -1580,9 +1842,9 @@ let update_vault pool name ?name:new_name ?policy:new_policy ?proposals_enabled
           v'))
   |> conflict_as "a vault with that name already exists"
 
-let delete_vault pool name =
+let delete_vault pool ~vault_id =
   write pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
-      let*? v = find_vault c name in
+      let*? v = find_vault_by_id c vault_id in
       record "vault.delete" ~vault_id:v.id ~vault_name:v.name
         ~target_kind:"vault" ~target_id:v.id ~target_name:v.name;
       (* The services first: PostgreSQL checks the reference of a service to
@@ -2728,12 +2990,21 @@ let find_agent (module C : Caqti_lwt.CONNECTION) name =
 
 let get_agent pool name = use pool (fun c -> find_agent c name)
 
-let update_agent pool name ?name:new_name ?description () =
+let find_agent_by_id (module C : Caqti_lwt.CONNECTION) id =
+  let*? a =
+    C.find_opt
+      ((T.string ->? agent_t)
+         ("SELECT " ^ agent_cols ^ " FROM agents WHERE id = ?"))
+      id
+  in
+  not_found "agent" a
+
+let update_agent pool ~agent_id ?name:new_name ?description () =
   use pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       transaction
         (module C)
         (fun () ->
-          let*? a = find_agent c name in
+          let*? a = find_agent_by_id c agent_id in
           let a' =
             {
               a with
@@ -2765,9 +3036,9 @@ let update_agent pool name ?name:new_name ?description () =
           a'))
   |> conflict_as "an agent with that name already exists"
 
-let delete_agent pool name =
+let delete_agent pool ~agent_id =
   write pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
-      let*? a = find_agent c name in
+      let*? a = find_agent_by_id c agent_id in
       record "agent.delete" ~target_kind:"agent" ~target_id:a.id
         ~target_name:a.name;
       (* Each vault the agent had access to shows that it lost it. *)
@@ -2849,20 +3120,8 @@ let agent_vaults pool ~agent_id =
         agent_id)
 
 let manages_agent pool ~(user : user) ~agent_id =
-  if user.instance_role = Role.Owner then Lwt.return (Ok true)
-  else
-    let*? vaults = agent_vaults pool ~agent_id in
-    let+? roles = vault_roles pool ~user_id:user.id in
-    (* An agent without access is a member's to manage, not a no-access
-       user's: else one could take into its own vault an agent that its
-       managers left without access. *)
-    (vaults <> [] || user.instance_role <> Role.No_access)
-    && List.for_all
-         (fun (v : vault) ->
-           match List.assoc_opt v.id roles with
-           | Some r -> Role.vault_at_least Role.Member r
-           | None -> false)
-         vaults
+  use pool (fun c ->
+      manages c ~user_id:user.id ~role:user.instance_role ~agent_id)
 
 (* Sessions *)
 
@@ -4387,28 +4646,37 @@ let get_setting pool key =
         ((T.string ->? T.string) "SELECT value FROM settings WHERE key = ?")
         key)
 
-let set_setting pool key value =
+let set_settings pool settings =
   write pool (fun (module C : Caqti_lwt.CONNECTION) ->
-      let*? before =
-        C.find_opt
-          ((T.string ->? T.string) "SELECT value FROM settings WHERE key = ?")
-          key
+      let set (key, value) =
+        let*? before =
+          C.find_opt
+            ((T.string ->? T.string) "SELECT value FROM settings WHERE key = ?")
+            key
+        in
+        (* Saving the same value changes nothing, and records nothing. *)
+        if before = Some value then Lwt.return (Ok ())
+        else (
+          record "settings.update" ~target_kind:"setting" ~target_name:key
+            ~changes:
+              [
+                ( key,
+                  from_to (opt_json (fun v -> `String v) before) (`String value)
+                );
+              ];
+          C.exec
+            ((T.t2 T.string T.string ->. T.unit)
+               {|INSERT INTO settings (key, value) VALUES (?, ?)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value|})
+            (key, value))
       in
-      (* Saving the same value changes nothing, and records nothing. *)
-      if before = Some value then Lwt.return (Ok ())
-      else (
-        record "settings.update" ~target_kind:"setting" ~target_name:key
-          ~changes:
-            [
-              ( key,
-                from_to (opt_json (fun v -> `String v) before) (`String value)
-              );
-            ];
-        C.exec
-          ((T.t2 T.string T.string ->. T.unit)
-             {|INSERT INTO settings (key, value) VALUES (?, ?)
-               ON CONFLICT (key) DO UPDATE SET value = excluded.value|})
-          (key, value)))
+      List.fold_left
+        (fun acc s ->
+          let*? () = acc in
+          set s)
+        (Lwt.return (Ok ())) settings)
+
+let set_setting pool key value = set_settings pool [ (key, value) ]
 
 (* OpenID Connect logins that wait for the provider *)
 

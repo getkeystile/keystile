@@ -65,8 +65,68 @@ type actor = {
 
 val system : actor
 
-val as_actor : actor -> (unit -> 'a) -> 'a
-(** Runs the function with the writes in it made by [actor]. *)
+(** {2 Whom a write is made for}
+
+    A request is checked when it arrives, and by each write below again, in its
+    transaction and before it changes anything: what the request showed
+    ({!proof}) and what it needs ({!need}). When either no longer holds, it
+    writes and records nothing, and raises {!Refused}. See ADR 052. *)
+
+type proof =
+  | Api_token of string  (** Its ID. *)
+  | Ui_session of string  (** The hash of its token. *)
+  | Password of { user_id : string; hash : string }
+      (** The hash that the password was checked against. *)
+  | Identity of { user_id : string; issuer : string; subject : string }
+  | Run_token of string  (** Its ID. *)
+  | Session of string  (** An agent's proxy session: its ID. *)
+
+type need =
+  | Instance of Role.instance  (** This role on the instance, or more. *)
+  | Vault of { vault_id : string; role : Role.vault; owners : bool }
+      (** This role on the vault, or more; with [owners], any owner too. *)
+  | Manages of string  (** {!manages_agent}, by the agent's ID. *)
+  | Revokes of { vault_id : string; created_by : string option }
+      (** To revoke a session or a run token of the vault: its members, and of
+          its proxies, only [created_by]. *)
+
+val may_revoke :
+  Role.vault -> user_id:string -> created_by:string option -> bool
+(** {!Revokes}, for a member with this role. *)
+
+type refusal = No_proof of proof | Lacks of need
+
+exception Refused of refusal
+
+type access
+
+val proven_by : now:(unit -> Ptime.t) -> proof -> access
+(** The writes check the proof, and the needs that {!requiring} adds. Expiries
+    are compared with [now]. *)
+
+val unchecked : access
+(** For a write that checks all it relies on by itself, such as
+    {!create_oidc_user} and {!redeem_link_url}. *)
+
+val as_actor : access:access -> actor -> (unit -> 'a) -> 'a
+(** Runs the function with the writes in it made by [actor], and checked as
+    [access] says. *)
+
+val requiring : need -> (unit -> 'a) -> 'a
+(** Inside {!as_actor}: the writes in the function check this need too. *)
+
+val proving : proof -> (unit -> 'a) -> 'a
+(** Inside {!as_actor}: the writes in the function check this proof too. *)
+
+type expected =
+  | A_vault  (** A {!Vault}. *)
+  | An_agent  (** A {!Manages}. *)
+  | A_maker  (** A {!Revokes}. *)
+
+val expecting : expected list -> (unit -> 'a) -> 'a
+(** Inside {!as_actor}: a write in the function that no {!requiring} of each
+    kind is around raises [Invalid_argument], and writes nothing. For a handler
+    that checks a role by itself, so that the need cannot be left out. *)
 
 val is_postgres_url : Uri.t -> bool
 (** The scheme is [postgresql] or [postgres]. *)
@@ -96,7 +156,11 @@ type master_key = {
 val get_master_key : t -> master_key option r
 
 val set_master_key : t -> master_key -> unit r
-(** Writes the key, or replaces it: for a new master password. *)
+(** Writes the key, or replaces it, whatever it was. *)
+
+val replace_master_key : t -> old:master_key -> master_key -> bool r
+(** For a new master password: [false], and nothing is written, when the key is
+    no longer [old]. *)
 
 val create_master_key : t -> master_key -> bool r
 (** Writes the key if there is none, in one statement. [false] when there is one
@@ -130,16 +194,23 @@ val list_users : t -> user list r
 
 val delete_user : t -> string -> unit r
 (** Refuses to delete the last owner. Revokes the active sessions that the user
-    made and deletes their run tokens, in the same transaction. *)
+    made and deletes their run tokens, agent tokens and unused link URLs, in the
+    same transaction. *)
 
 val set_instance_role : t -> string -> Role.instance -> user r
-(** By ID. Refuses to take the owner role from the last owner. *)
+(** By ID. Refuses to take the owner role from the last owner. A user who stops
+    being an owner loses the agent tokens and the unused link URLs that they
+    made, in the same transaction. *)
 
-val set_password_hash : t -> user_id:string -> string -> unit r
+val change_password :
+  t -> user_id:string -> keep_hash:string option -> string -> unit r
+(** Sets the password's hash, and ends the user's UI sessions but the one of
+    [keep_hash], in one transaction. *)
 
 val record_failed_reauth : t -> user_id:string -> reason:string -> unit r
 (** Records [user.reauth_fail] with [reason]: a user did not confirm a sensitive
-    action, such as with a wrong password. Changes nothing else. *)
+    action, such as with a wrong password. Changes nothing else, and is not
+    checked as the other writes are. *)
 
 val create_ui_session :
   t -> user_id:string -> token_hash:string -> expires_at:Ptime.t -> unit r
@@ -156,9 +227,6 @@ val find_ui_session :
     requests that the page makes by itself, such as polling). *)
 
 val delete_ui_session : t -> token_hash:string -> unit r
-
-val delete_other_ui_sessions : t -> user_id:string -> keep_hash:string -> unit r
-(** After a password change. *)
 
 (** {2 Identities at an OpenID Connect provider} *)
 
@@ -216,12 +284,16 @@ val create_link_url :
   t ->
   user_id:string ->
   token_hash:string ->
-  created_by:string option ->
+  created_by:string ->
   expires_at:Ptime.t ->
   link_url r
 
 val find_link_url : t -> token_hash:string -> now:Ptime.t -> link_url option r
-(** One that has not expired. *)
+(** One that has not expired, and whose maker is still an owner. *)
+
+val count_link_urls : t -> now:Ptime.t -> (string * int) list r
+(** How many unused ones that have not expired each user made, by the user's ID.
+*)
 
 val redeem_link_url :
   t ->
@@ -232,7 +304,7 @@ val redeem_link_url :
   email:string option ->
   identity r
 (** Links the identity to the URL's user and deletes the URL, in one
-    transaction. [Not_found] if the URL was used or expired. *)
+    transaction. [Not_found] if {!find_link_url} would not find the URL. *)
 
 type api_token = {
   id : string;
@@ -322,14 +394,14 @@ val remove_member :
 
 val update_vault :
   t ->
-  string ->
+  vault_id:string ->
   ?name:string ->
   ?policy:Decision.policy ->
   ?proposals_enabled:bool ->
   unit ->
   vault r
 
-val delete_vault : t -> string -> unit r
+val delete_vault : t -> vault_id:string -> unit r
 
 (** {1 Credentials} *)
 
@@ -519,9 +591,9 @@ val list_agents : t -> agent list r
 val get_agent : t -> string -> agent r
 
 val update_agent :
-  t -> string -> ?name:string -> ?description:string -> unit -> agent r
+  t -> agent_id:string -> ?name:string -> ?description:string -> unit -> agent r
 
-val delete_agent : t -> string -> unit r
+val delete_agent : t -> agent_id:string -> unit r
 val grant : t -> agent_id:string -> vault_id:string -> unit r
 
 val revoke_grant :
@@ -973,6 +1045,9 @@ val stored_problems : t -> now:Ptime.t -> stored_problem list r
 
 val get_setting : t -> string -> string option r
 val set_setting : t -> string -> string -> unit r
+
+val set_settings : t -> (string * string) list -> unit r
+(** In one transaction. *)
 
 (** {1 OpenID Connect logins} *)
 

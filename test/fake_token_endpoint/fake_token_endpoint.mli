@@ -20,6 +20,8 @@ type t = {
       (** Give a new refresh token, [refresh-N], with each access token (at
           first). *)
   mutable delay : float;  (** Seconds to wait before answering (0 at first). *)
+  mutable before : unit -> unit Lwt.t;
+      (** Runs before each answer (nothing at first). *)
   mutable expires_in : int option;  (** 3600 at first. *)
   mutable refresh_token : string;  (** The one that it accepts. *)
   mutable issued : int;  (** Access tokens given. *)

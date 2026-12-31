@@ -20,7 +20,11 @@ type reauth = {
 (* What a login with the OpenID Connect provider is for. *)
 type intent =
   | Log_in
-  | Link of { user_id : string; link_url : string option }
+  | Link of {
+      user_id : string;
+      link_url : string option;
+      session_hash : string option;
+    }
   | Reauth of reauth
 
 type oidc = {
@@ -33,12 +37,14 @@ module Oidc = Keystile_oidc.Oidc
 
 let intent_to_json = function
   | Log_in -> `Assoc [ ("intent", `String "log_in") ]
-  | Link { user_id; link_url } ->
+  | Link { user_id; link_url; session_hash } ->
+      let opt = function Some s -> `String s | None -> `Null in
       `Assoc
         [
           ("intent", `String "link");
           ("user_id", `String user_id);
-          ("link_url", match link_url with Some u -> `String u | None -> `Null);
+          ("link_url", opt link_url);
+          ("session_hash", opt session_hash);
         ]
   | Reauth r ->
       `Assoc
@@ -68,6 +74,7 @@ let intent_of_json j =
         {
           user_id = to_string (member "user_id" j);
           link_url = to_string_option (member "link_url" j);
+          session_hash = to_string_option (member "session_hash" j);
         }
   | `String "reauth" ->
       let pair = function
@@ -450,6 +457,21 @@ let run_token t req =
 
 let forbidden m = error `Forbidden "forbidden" m
 
+(* [check k] checks the request, then goes on with [k]. A write in [k] that
+   the store refuses, because what was checked no longer holds, is answered
+   by checking again: as if the request had come only now. [otherwise] is for
+   a check that holds again by then. [only]: the refusals that are this
+   check's; the others are for a check around it. *)
+let rechecked ?(only = fun _ -> true) ~otherwise check k =
+  Lwt.catch
+    (fun () -> check k)
+    (function
+      | Store.Refused r when only r -> check (fun _ -> otherwise ())
+      | e -> Lwt.reraise e)
+
+let access_changed () =
+  forbidden "your access changed while the request was handled; try again"
+
 (* The routes' permissions. [Instance r]: an API token of a user whose role
    on the instance is [r] or more. [Vault]: of a member of the vault in the
    path with the role [role] or more, or with [owners], of any owner.
@@ -464,6 +486,7 @@ type auth =
   | Agent
   | Instance of Role.instance
   | Vault of { role : Role.vault; owners : bool }
+  | And_handler of auth * Store.expected list
 
 let needs_role need =
   forbidden
@@ -489,7 +512,9 @@ let check_vault t ~role ~owners (u : Store.user) handler req =
   let*! r = Store.vault_role t.store ~vault_id:v.id ~user_id:u.id in
   let pass () =
     Dream.set_field req vault_field (v, r);
-    handler req
+    Store.requiring
+      (Vault { vault_id = v.id; role; owners })
+      (fun () -> handler req)
   in
   match r with
   | Some r when Role.vault_at_least role r -> pass ()
@@ -521,28 +546,38 @@ let run_actor (r : Store.run_token) =
   }
 
 let authenticate ?(run = false) ~need t handler req =
-  let*! user = api_user t req in
-  let as_user (u, token_id) f =
-    Dream.set_field req user_field u;
-    Store.as_actor (user_actor ~auth_kind:"api_token" ~auth_id:token_id u) f
-  in
-  match (user, need) with
-  | Some ((u, _) as ut), Need_instance need
-    when Role.instance_at_least need u.instance_role ->
-      as_user ut (fun () -> handler req)
-  | Some _, Need_instance need -> needs_role need
-  | Some ((u, _) as ut), Need_vault (role, owners) ->
-      as_user ut (fun () -> check_vault t ~role ~owners u handler req)
-  | None, _ -> (
-      let*! r = run_token t req in
-      match r with
-      | Some r when run ->
-          Dream.set_field req run_field r;
-          Store.as_actor (run_actor r) (fun () -> handler req)
-      | Some _ ->
-          forbidden
-            "a run token can only create and revoke the sessions of its agent"
-      | None -> unauthorized "an API token is required")
+  rechecked ~otherwise:access_changed
+    (fun handler ->
+      let*! user = api_user t req in
+      let as_user (u, token_id) f =
+        Dream.set_field req user_field u;
+        Store.as_actor
+          ~access:(Store.proven_by ~now:t.now (Api_token token_id))
+          (user_actor ~auth_kind:"api_token" ~auth_id:token_id u)
+          f
+      in
+      match (user, need) with
+      | Some ((u, _) as ut), Need_instance need
+        when Role.instance_at_least need u.instance_role ->
+          as_user ut (fun () ->
+              Store.requiring (Instance need) (fun () -> handler req))
+      | Some _, Need_instance need -> needs_role need
+      | Some ((u, _) as ut), Need_vault (role, owners) ->
+          as_user ut (fun () -> check_vault t ~role ~owners u handler req)
+      | None, _ -> (
+          let*! r = run_token t req in
+          match r with
+          | Some r when run ->
+              Dream.set_field req run_field r;
+              Store.as_actor
+                ~access:(Store.proven_by ~now:t.now (Run_token r.id))
+                (run_actor r) (fun () -> handler req)
+          | Some _ ->
+              forbidden
+                "a run token can only create and revoke the sessions of its \
+                 agent"
+          | None -> unauthorized "an API token is required"))
+    handler
 
 (* The session of an agent's session token, set by [Agent] and
    [User_or_agent]. *)
@@ -560,18 +595,23 @@ let agent_actor (u : Store.usable) =
 
 (* A session token that the proxy would take, as the agent; else [other]. *)
 let agent_session t ~other handler req =
-  match bearer req with
-  | Some tok when Crypto.token_kind tok = Some Crypto.Proxy_session -> (
-      let*! usable =
-        Store.find_usable_session t.store ~token_hash:(Crypto.hash_token tok)
-          ~now:(t.now ())
-      in
-      match usable with
-      | Some u ->
-          Dream.set_field req session_field u;
-          Store.as_actor (agent_actor u) (fun () -> handler req)
-      | None -> unauthorized "the session is not valid")
-  | _ -> other req
+  rechecked ~otherwise:access_changed
+    (fun handler ->
+      match bearer req with
+      | Some tok when Crypto.token_kind tok = Some Crypto.Proxy_session -> (
+          let*! usable =
+            Store.find_usable_session t.store
+              ~token_hash:(Crypto.hash_token tok) ~now:(t.now ())
+          in
+          match usable with
+          | Some u ->
+              Dream.set_field req session_field u;
+              Store.as_actor
+                ~access:(Store.proven_by ~now:t.now (Session u.session_id))
+                (agent_actor u) (fun () -> handler req)
+          | None -> unauthorized "the session is not valid")
+      | _ -> other req)
+    handler
 
 (* Any user's API token, or a session token. A run token is 403, as
    elsewhere. *)
@@ -701,7 +741,7 @@ let new_link_url t ~created_by (u : Store.user) =
 
 let post_link_urls t req =
   let*! u = Store.get_user t.store (Dream.param req "id") in
-  let* r = new_link_url t ~created_by:(Some (current_user req).id) u in
+  let* r = new_link_url t ~created_by:(current_user req).id u in
   match r with
   | Ok (url, expires_at) ->
       json ~status:`Created
@@ -771,6 +811,28 @@ let password_user t req ~email ~password =
             Lwt.return (Ok u)
         | _ -> Lwt.return (Error `Wrong))
 
+(* The password that [password_user] checked, as long as it is the user's. *)
+let password_proof (u : Store.user) =
+  Store.Password { user_id = u.id; hash = u.password_hash }
+
+let password_changed = function
+  | Store.No_proof (Password _) -> true
+  | _ -> false
+
+(* For the user that [password_user] gave: [`Wrong] when the password was
+   changed since then. *)
+let change_password t (u : Store.user) ~keep_hash next =
+  let* hash = hash_password t next in
+  Lwt.catch
+    (fun () ->
+      Store.proving (password_proof u) (fun () ->
+          Lwt.map
+            (Result.map_error (fun e -> `Store e))
+            (Store.change_password t.store ~user_id:u.id ~keep_hash hash)))
+    (function
+      | Store.Refused r when password_changed r -> Lwt.return (Error `Wrong)
+      | e -> Lwt.reraise e)
+
 (* A failure is recorded as the user it was for. *)
 let record_failed_reauth t ~user_id reason =
   let+ r = Store.record_failed_reauth t.store ~user_id ~reason in
@@ -788,19 +850,20 @@ let put_password t req =
       let u = current_user req in
       (* As at the login, with its limit on failures. *)
       let* r = password_user t req ~email:u.email ~password:current in
+      let* r =
+        match r with
+        | Ok found when found.id = u.id ->
+            change_password t found ~keep_hash:None next
+        | Ok _ -> Lwt.return (Error `Wrong)
+        | Error _ as e -> Lwt.return e
+      in
       match r with
+      | Ok () -> no_content ()
       | Error (`Too_many m) ->
           let* () = record_failed_reauth t ~user_id:u.id "too_many_attempts" in
           error `Too_Many_Requests "too_many_attempts" m
       | Error (`Store e) -> store_error e
-      | Ok found when found.id = u.id ->
-          let* hash = hash_password t next in
-          let*! () = Store.set_password_hash t.store ~user_id:u.id hash in
-          let*! () =
-            Store.delete_other_ui_sessions t.store ~user_id:u.id ~keep_hash:""
-          in
-          no_content ()
-      | Ok _ | Error `Wrong ->
+      | Error `Wrong ->
           let* () = record_failed_reauth t ~user_id:u.id "wrong_password" in
           error `Forbidden "forbidden" "the current password is wrong")
 
@@ -833,13 +896,19 @@ let post_tokens t req =
   | Some _ when not t.password_login ->
       forbidden "logging in with a password is turned off; use an API token"
   | Some (email, password) -> (
+      let wrong () = unauthorized "wrong email or password" in
       let* r = password_user t req ~email ~password in
       match r with
       | Ok u ->
-          Store.as_actor (user_actor ~auth_kind:"password" u) (fun () ->
-              create_token t req u)
+          Lwt.catch
+            (fun () ->
+              Store.as_actor
+                ~access:(Store.proven_by ~now:t.now (password_proof u))
+                (user_actor ~auth_kind:"password" u)
+                (fun () -> create_token t req u))
+            (function Store.Refused _ -> wrong () | e -> Lwt.reraise e)
       | Error (`Too_many m) -> error `Too_Many_Requests "too_many_attempts" m
-      | Error `Wrong -> unauthorized "wrong email or password"
+      | Error `Wrong -> wrong ()
       | Error (`Store e) -> store_error e)
   | None ->
       authenticate ~need:(Need_instance Role.No_access) t
@@ -891,19 +960,21 @@ let post_vaults t req =
 let get_vault t req = vault_param t req (fun v -> json (vault_json v))
 
 let patch_vault t req =
+  vault_param t req @@ fun v ->
   body_json req vault_fields (fun j ->
       let*? name = field_string ~required:false "name" j in
       let*? policy = policy_field j in
       let*? proposals_enabled = bool_field "proposals_enabled" j in
       let*! v =
-        Store.update_vault t.store (Dream.param req "vault") ?name ?policy
+        Store.update_vault t.store ~vault_id:v.id ?name ?policy
           ?proposals_enabled ()
       in
       json (vault_json v))
 
 let delete_vault t req =
-  let*! () = Store.delete_vault t.store (Dream.param req "vault") in
-  no_content ()
+  vault_param t req (fun v ->
+      let*! () = Store.delete_vault t.store ~vault_id:v.id in
+      no_content ())
 
 (* Members of a vault. A user in a path is an ID or an email. *)
 
@@ -1113,6 +1184,7 @@ let connect_context key_hash = "keystile:oauth_connect:" ^ key_hash
 
 type connect_flow = {
   user_id : string;
+  session_hash : string;  (** Of the UI session that started it. *)
   vault_id : string;
   vault_name : string;
   flow_key : string;  (** The credential's. *)
@@ -1127,6 +1199,7 @@ let connect_flow_to_json f =
   `Assoc
     [
       ("user_id", `String f.user_id);
+      ("session_hash", `String f.session_hash);
       ("vault_id", `String f.vault_id);
       ("vault_name", `String f.vault_name);
       ("key", `String f.flow_key);
@@ -1151,6 +1224,8 @@ let connect_flow_of_json j =
       Ok
         {
           user_id = s "user_id";
+          (* None in a flow of an older version: it is started again. *)
+          session_hash = Option.value (o "session_hash") ~default:"";
           vault_id = s "vault_id";
           vault_name = s "vault_name";
           flow_key = s "key";
@@ -1169,7 +1244,8 @@ let connect_flow_of_json j =
 
 (* Checks what the owner typed, keeps the flow, and gives the key for the
    browser's cookie and the provider's URL to send it to. *)
-let connect_start t ~user_id ~(vault : Store.vault) (i : connect_input) =
+let connect_start t ~user_id ~session_hash ~(vault : Store.vault)
+    (i : connect_input) =
   let module Oauth = Keystile_oauth.Oauth in
   match t.connect_callback with
   | None -> Lwt.return (Error (`Invalid "connecting needs --public-url"))
@@ -1187,6 +1263,7 @@ let connect_start t ~user_id ~(vault : Store.vault) (i : connect_input) =
           let f =
             {
               user_id;
+              session_hash;
               vault_id = vault.id;
               vault_name = vault.name;
               flow_key = i.connect_key;
@@ -1285,57 +1362,68 @@ let connect_finish t ~flow query :
                    (if List.mem e authorization_errors then e else "other"))
           | _, None, (None | Some "") -> fail (`Provider "invalid_request")
           | _, None, Some code -> (
-              (* The user and the vault are read again: either may have
-                 gone while the browser was at the provider. *)
-              let* user = Store.get_user t.store f.user_id in
-              let* vault = Store.get_vault t.store f.vault_name in
-              let* role =
+              (* The user, their UI session, the vault and the role are read
+                 again: any may have gone while the browser was at the
+                 provider, and the write checks them once more. *)
+              let check k =
+                let* user = Store.get_user t.store f.user_id in
+                let* vault = Store.get_vault t.store f.vault_name in
                 match (user, vault) with
-                | Ok _, Ok v when v.id = f.vault_id ->
-                    Store.vault_role t.store ~vault_id:v.id ~user_id:f.user_id
-                | _ -> Lwt.return (Ok None)
+                | Ok u, Ok v when v.id = f.vault_id -> (
+                    let* session =
+                      Store.find_ui_session ~touch:false t.store
+                        ~token_hash:f.session_hash ~now:(t.now ())
+                    in
+                    let* role =
+                      Store.vault_role t.store ~vault_id:v.id ~user_id:u.id
+                    in
+                    match (session, role) with
+                    | Error e, _ | _, Error e -> fail (`Store e)
+                    | Ok (Some s), Ok (Some r)
+                      when s.id = u.id && Role.vault_at_least Role.Member r ->
+                        k u
+                    | Ok (Some s), _ when s.id = u.id -> fail `Not_allowed
+                    | Ok _, _ -> fail `No_flow)
+                | Error (Store.Not_found _), _
+                | _, Error (Store.Not_found _)
+                | Ok _, Ok _ ->
+                    fail `Gone
+                | Error e, _ | _, Error e -> fail (`Store e)
               in
-              match (user, vault) with
-              | Ok u, Ok v when v.id = f.vault_id -> (
-                  (* The role is read again too: the user may have lost it
-                     while the browser was at the provider. *)
-                  match role with
-                  | Error e -> fail (`Store e)
-                  | Ok r
-                    when not
-                           (Option.fold ~none:false
-                              ~some:(Role.vault_at_least Role.Member)
-                              r) ->
-                      fail `Not_allowed
-                  | Ok _ -> (
-                      let redirect_uri = Option.get t.connect_callback in
-                      let* r =
-                        Oauth.exchange_code t.oauth f.client ~code ~redirect_uri
-                          ~verifier:f.verifier
-                      in
-                      match r with
-                      | Error e -> fail (`Exchange (Oauth.failure_code e))
-                      | Ok { refresh_token = None; _ } -> fail `No_refresh_token
-                      | Ok ({ refresh_token = Some refresh_token; _ } as tokens)
-                        -> (
-                          (* Recorded as the user who started it: the session
-                         cookie does not come back from the provider. *)
-                          let* r =
-                            Store.as_actor
-                              (user_actor ~auth_kind:"ui_session" u) (fun () ->
-                                store_oauth_tokens t
-                                  ~authorize_url:f.flow_authorize_url
-                                  ~vault_id:f.vault_id ~key:f.flow_key f.client
-                                  ~refresh_token tokens)
-                          in
-                          match r with
-                          | Ok () -> Lwt.return (back, Ok f.flow_key)
-                          | Error e -> fail (`Store e))))
-              | Error (Store.Not_found _), _
-              | _, Error (Store.Not_found _)
-              | Ok _, Ok _ ->
-                  fail `Gone
-              | Error e, _ | _, Error e -> fail (`Store e))))
+              rechecked ~otherwise:(fun () -> fail `Not_allowed) check
+              @@ fun u ->
+              let redirect_uri = Option.get t.connect_callback in
+              let* r =
+                Oauth.exchange_code t.oauth f.client ~code ~redirect_uri
+                  ~verifier:f.verifier
+              in
+              match r with
+              | Error e -> fail (`Exchange (Oauth.failure_code e))
+              | Ok { refresh_token = None; _ } -> fail `No_refresh_token
+              | Ok ({ refresh_token = Some refresh_token; _ } as tokens) -> (
+                  (* Recorded as the user who started it: the session cookie
+                     does not come back from the provider. *)
+                  let* r =
+                    Store.as_actor
+                      ~access:
+                        (Store.proven_by ~now:t.now (Ui_session f.session_hash))
+                      (user_actor ~auth_kind:"ui_session" u) (fun () ->
+                        Store.requiring
+                          (Vault
+                             {
+                               vault_id = f.vault_id;
+                               role = Role.Member;
+                               owners = false;
+                             })
+                          (fun () ->
+                            store_oauth_tokens t
+                              ~authorize_url:f.flow_authorize_url
+                              ~vault_id:f.vault_id ~key:f.flow_key f.client
+                              ~refresh_token tokens))
+                  in
+                  match r with
+                  | Ok () -> Lwt.return (back, Ok f.flow_key)
+                  | Error e -> fail (`Store e)))))
 
 (* Approving a proposal with an OAuth slot: the person entered the client
    secret and approved, and confirmed it was them (ADR 044); the browser goes
@@ -1904,16 +1992,22 @@ let get_agents t req =
   in
   page req ~key:(fun (a : Store.agent) -> a.name) agent_json mine
 
-let managed_agent t req k =
-  let*! a = Store.get_agent t.store (Dream.param req "agent") in
-  let*! ok =
-    Store.manages_agent t.store ~user:(current_user req) ~agent_id:a.id
-  in
-  if ok then k a
-  else
+let managed_agent t req =
+  let not_managed () =
     forbidden
       "you do not manage this agent: it has access to a vault that you are not \
        a member or an admin of, or to none"
+  in
+  rechecked
+    ~only:(function Store.Lacks (Manages _) -> true | _ -> false)
+    ~otherwise:not_managed
+    (fun k ->
+      let*! a = Store.get_agent t.store (Dream.param req "agent") in
+      let*! ok =
+        Store.manages_agent t.store ~user:(current_user req) ~agent_id:a.id
+      in
+      if ok then Store.requiring (Manages a.id) (fun () -> k a)
+      else not_managed ())
 
 let agent_fields = [ "name"; "description" ]
 
@@ -1934,12 +2028,14 @@ let patch_agent t req =
   body_json req agent_fields (fun j ->
       let*? name = field_string ~required:false "name" j in
       let*? description = field_string ~required:false "description" j in
-      let*! a = Store.update_agent t.store a.name ?name ?description () in
+      let*! a =
+        Store.update_agent t.store ~agent_id:a.id ?name ?description ()
+      in
       json (agent_json a))
 
 let delete_agent t req =
   managed_agent t req @@ fun a ->
-  let*! () = Store.delete_agent t.store a.name in
+  let*! () = Store.delete_agent t.store ~agent_id:a.id in
   no_content ()
 
 (* The caller's roles on vaults, by the vault's ID: what is inside a vault
@@ -2025,6 +2121,19 @@ let my_vault_named t req name =
       Error resp
   | Ok roles -> my_vault t roles name
 
+(* The vault named in a body, for a write there. *)
+let in_my_vault t req name =
+  let unknown () = unprocessable ("no vault " ^ name) in
+  rechecked
+    ~only:(function Store.Lacks (Vault _) -> true | _ -> false)
+    ~otherwise:unknown
+    (fun k ->
+      let*% v = my_vault_named t req (Some name) in
+      let v = Option.get v in
+      Store.requiring
+        (Vault { vault_id = v.id; role = Role.Proxy; owners = false })
+        (fun () -> k v))
+
 let get_sessions t req =
   let*! roles = my_roles t req in
   let*% agent = lookup "agent" Store.get_agent t (Dream.query req "agent") in
@@ -2054,14 +2163,29 @@ let proxy_url t ~token ~vault =
       let host = if String.contains host ':' then "[" ^ host ^ "]" else host in
       `String (Printf.sprintf "http://%s:%s@%s:%d" token vault host port)
 
-(* A run token fixes the agent and the vault: the body may leave them out,
-   but cannot name others. *)
-let session_target req j k =
+type session_target = {
+  agent : string * string;  (** Its ID and its name. *)
+  vault : string * string;
+  maker : string option;  (** The user's ID. *)
+}
+
+(* A run token fixes the agent and the vault, by their IDs: the body may
+   leave them out, but cannot name others. [k] gets what looks them up. *)
+let session_target t req j k =
   match current_run req with
   | None ->
       let*? agent = required "agent" j in
       let*? vault = required "vault" j in
-      k (agent, vault)
+      k (fun go ->
+          let*% a = lookup "agent" Store.get_agent t (Some agent) in
+          let a = Option.get a in
+          in_my_vault t req vault (fun (v : Store.vault) ->
+              go
+                {
+                  agent = (a.id, a.name);
+                  vault = (v.id, v.name);
+                  maker = Some (current_user req).id;
+                }))
   | Some (r : Store.run_token) ->
       let*? agent = field_string ~required:false "agent" j in
       let*? vault = field_string ~required:false "vault" j in
@@ -2072,11 +2196,22 @@ let session_target req j k =
         forbidden
           (Printf.sprintf "this run token is for agent %s on vault %s"
              r.agent_name r.vault_name)
-      else k (r.agent_name, r.vault_name)
+      else
+        k (fun go ->
+            (* The names as they are now: the vault's is in the proxy URL. A
+               token that is gone by now is refused at the write. *)
+            let*! now = run_token t req in
+            let r = Option.value now ~default:r in
+            go
+              {
+                agent = (r.agent_id, r.agent_name);
+                vault = (r.vault_id, r.vault_name);
+                maker = r.created_by;
+              })
 
 let post_sessions t req =
   body_json req [ "agent"; "vault"; "ttl_seconds"; "label" ] (fun j ->
-      session_target req j @@ fun (agent, vault) ->
+      session_target t req j @@ fun look_up ->
       let*? ttl = field_int "ttl_seconds" j in
       let ttl = Option.value ttl ~default:default_ttl in
       let*? label = field_string ~required:false "label" j in
@@ -2092,54 +2227,47 @@ let post_sessions t req =
           (Printf.sprintf "ttl_seconds must be between %d and %d" min_ttl
              max_ttl)
       else
-        let*% a = lookup "agent" Store.get_agent t (Some agent) in
-        let*% v =
-          match current_run req with
-          | Some _ -> lookup "vault" Store.get_vault t (Some vault)
-          | None -> my_vault_named t req (Some vault)
-        in
-        let a = Option.get a and v = Option.get v in
+        look_up @@ fun { agent; vault; maker } ->
         let token = Crypto.new_token Crypto.Proxy_session in
         let now = t.now () in
         let expires_at =
           Option.get (Ptime.add_span now (Ptime.Span.of_int_s ttl))
         in
-        let run = current_run req in
-        let created_by =
-          match run with
-          | Some r -> r.created_by
-          | None -> Some (current_user req).id
-        in
         let*! s =
           Store.create_session t.store ?label
             ~max_active:t.max_sessions_per_agent
-            ?run_token_id:(Option.map (fun (r : Store.run_token) -> r.id) run)
-            ~agent_id:a.id ~vault_id:v.id ~token_hash:(Crypto.hash_token token)
-            ~created_by ~now ~expires_at
+            ?run_token_id:
+              (Option.map (fun (r : Store.run_token) -> r.id) (current_run req))
+            ~agent_id:(fst agent) ~vault_id:(fst vault)
+            ~token_hash:(Crypto.hash_token token) ~created_by:maker ~now
+            ~expires_at
         in
-        match
-          session_json ~agents:[ (a.id, a.name) ] ~vaults:[ (v.id, v.name) ] s
-        with
+        match session_json ~agents:[ agent ] ~vaults:[ vault ] s with
         | `Assoc fields ->
             json ~status:`Created
               (`Assoc
                  (fields
                  @ [
                      ("token", str token);
-                     ("proxy_url", proxy_url t ~token ~vault:v.name);
+                     ("proxy_url", proxy_url t ~token ~vault:(snd vault));
                    ]))
         | j -> json ~status:`Created j)
 
 (* What a user made on a vault, or anything there for its admins and
    members: a proxy revokes only its own sessions and run tokens. *)
-let may_revoke t req ~vault_id ~created_by k =
+let may_revoke t req ~what ~vault_id ~created_by k =
   let u = current_user req in
-  let*! role = Store.vault_role t.store ~vault_id ~user_id:u.id in
-  match role with
-  | None -> k `Unknown
-  | Some Role.Proxy when created_by <> Some u.id ->
-      forbidden "a proxy of the vault can revoke only what it made"
-  | Some _ -> k `Yes
+  rechecked
+    ~only:(function Store.Lacks (Revokes _) -> true | _ -> false)
+    ~otherwise:access_changed
+    (fun k ->
+      let*! role = Store.vault_role t.store ~vault_id ~user_id:u.id in
+      match role with
+      | None -> store_error (Store.Not_found what)
+      | Some role when not (Store.may_revoke role ~user_id:u.id ~created_by) ->
+          forbidden "a proxy of the vault can revoke only what it made"
+      | Some _ -> Store.requiring (Revokes { vault_id; created_by }) k)
+    k
 
 let delete_session t req =
   let id = Dream.param req "id" in
@@ -2149,11 +2277,10 @@ let delete_session t req =
   in
   match current_run req with
   | Some r -> revoke ~run_token_id:r.id ()
-  | None -> (
+  | None ->
       let*! s = Store.get_session t.store id in
-      may_revoke t req ~vault_id:s.vault_id ~created_by:s.created_by @@ function
-      | `Unknown -> store_error (Store.Not_found "session")
-      | `Yes -> revoke ())
+      may_revoke t req ~what:"session" ~vault_id:s.vault_id
+        ~created_by:s.created_by (fun () -> revoke ())
 
 (* Run tokens *)
 
@@ -2195,8 +2322,8 @@ let post_run_tokens t req =
         unprocessable "name must have 1 to 100 characters"
       else
         let*% a = lookup "agent" Store.get_agent t (Some agent) in
-        let*% v = my_vault_named t req (Some vault) in
-        let a = Option.get a and v = Option.get v in
+        let a = Option.get a in
+        in_my_vault t req vault @@ fun v ->
         let token = Crypto.new_token Crypto.Run in
         let*! r =
           Store.create_run_token t.store ~name ~agent_id:a.id ~vault_id:v.id
@@ -2213,10 +2340,9 @@ let delete_run_token t req =
   let*! tokens = Store.list_run_tokens t.store () in
   match List.find_opt (fun (r : Store.run_token) -> r.id = id) tokens with
   | None -> store_error (Store.Not_found "run token")
-  | Some r -> (
-      may_revoke t req ~vault_id:r.vault_id ~created_by:r.created_by @@ function
-      | `Unknown -> store_error (Store.Not_found "run token")
-      | `Yes ->
+  | Some r ->
+      may_revoke t req ~what:"run token" ~vault_id:r.vault_id
+        ~created_by:r.created_by (fun () ->
           let*! () = Store.delete_run_token t.store id ~now:(t.now ()) in
           no_content ())
 
@@ -2740,16 +2866,13 @@ let patch_settings t req =
       with
       | Some e -> unprocessable e
       | None ->
-          let rec apply = function
-            | [] -> Lwt.return (Ok ())
-            | Ok (k, n) :: rest -> (
-                let* r = Store.set_setting t.store k (string_of_int n) in
-                match r with
-                | Ok () -> apply rest
-                | Error e -> Lwt.return (Error e))
-            | Error _ :: rest -> apply rest
+          let*! () =
+            Store.set_settings t.store
+              (List.filter_map
+                 (function
+                   | Ok (k, n) -> Some (k, string_of_int n) | Error _ -> None)
+                 updates)
           in
-          let*! () = apply updates in
           get_settings t req)
 
 let healthz t _req =
@@ -2784,6 +2907,11 @@ let vault_proxies = Vault { role = Role.Proxy; owners = false }
    and add themselves to one. *)
 let vault_proxies_or_owners = Vault { role = Role.Proxy; owners = true }
 let vault_admins_or_owners = Vault { role = Role.Admin; owners = true }
+
+(* What the handler of a write checks besides, by itself. *)
+let managing auth = And_handler (auth, [ Store.An_agent ])
+let in_a_vault auth = And_handler (auth, [ Store.A_vault ])
+let revoking auth = And_handler (auth, [ Store.A_maker ])
 
 let table =
   [
@@ -2860,12 +2988,12 @@ let table =
     (`GET, "/api/v1/agents", members, get_agents);
     (`POST, "/api/v1/agents", members, post_agents);
     (`GET, "/api/v1/agents/{agent}", members, get_agent);
-    (`PATCH, "/api/v1/agents/{agent}", members, patch_agent);
-    (`DELETE, "/api/v1/agents/{agent}", members, delete_agent);
+    (`PATCH, "/api/v1/agents/{agent}", managing members, patch_agent);
+    (`DELETE, "/api/v1/agents/{agent}", managing members, delete_agent);
     (`GET, "/api/v1/agents/{agent}/vaults", members, get_agent_vaults);
     ( `PUT,
       "/api/v1/agents/{agent}/vaults/{vault}",
-      vault_members,
+      managing vault_members,
       put_agent_vault );
     ( `DELETE,
       "/api/v1/agents/{agent}/vaults/{vault}",
@@ -2875,11 +3003,11 @@ let table =
     (`POST, "/api/v1/agents/{agent}/tokens", owners, post_agent_tokens);
     (`DELETE, "/api/v1/agents/{agent}/tokens/{id}", owners, delete_agent_token);
     (`GET, "/api/v1/sessions", users, get_sessions);
-    (`POST, "/api/v1/sessions", Session, post_sessions);
-    (`DELETE, "/api/v1/sessions/{id}", Session, delete_session);
+    (`POST, "/api/v1/sessions", in_a_vault Session, post_sessions);
+    (`DELETE, "/api/v1/sessions/{id}", revoking Session, delete_session);
     (`GET, "/api/v1/run-tokens", users, get_run_tokens);
-    (`POST, "/api/v1/run-tokens", users, post_run_tokens);
-    (`DELETE, "/api/v1/run-tokens/{id}", users, delete_run_token);
+    (`POST, "/api/v1/run-tokens", in_a_vault users, post_run_tokens);
+    (`DELETE, "/api/v1/run-tokens/{id}", revoking users, delete_run_token);
     (`PUT, "/api/v1/master-password", owners, put_master_password);
     (`GET, "/api/v1/settings", owners, get_settings);
     (`PATCH, "/api/v1/settings", owners, patch_settings);
@@ -2908,20 +3036,24 @@ let dream_path path =
       else seg)
   |> String.concat "/"
 
+let rec with_auth t auth h =
+  match auth with
+  | Public -> h
+  | Instance need -> authenticate ~need:(Need_instance need) t h
+  | Vault { role; owners } -> authenticate ~need:(Need_vault (role, owners)) t h
+  | Session -> authenticate ~run:true ~need:(Need_instance Role.No_access) t h
+  | User_or_agent -> user_or_agent t h
+  | Agent -> agent_only t h
+  (* A run token fixes the agent and the vault: there is no role to check. *)
+  | And_handler (auth, expected) ->
+      with_auth t auth (fun req ->
+          if current_run req <> None then h req
+          else Store.expecting expected (fun () -> h req))
+
 let dream_routes t =
   List.map
     (fun (m, path, auth, h) ->
-      let h =
-        match auth with
-        | Public -> h t
-        | Instance need -> authenticate ~need:(Need_instance need) t (h t)
-        | Vault { role; owners } ->
-            authenticate ~need:(Need_vault (role, owners)) t (h t)
-        | Session ->
-            authenticate ~run:true ~need:(Need_instance Role.No_access) t (h t)
-        | User_or_agent -> user_or_agent t (h t)
-        | Agent -> agent_only t (h t)
-      in
+      let h = with_auth t auth (h t) in
       let path = dream_path path in
       match m with
       | `GET -> Dream.get path h

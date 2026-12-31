@@ -11,7 +11,10 @@ and what revokes them.
 
 Each user has a role on the instance, and a role on each vault they are in.
 keystile checks the roles on every request, for API tokens and the Web UI
-alike.
+alike. A change is checked again when it is saved, with the token, the UI
+session or the password it came with: it is judged by the access at that
+time, and refused if that is gone. See
+[ADR 052](https://github.com/getkeystile/keystile/blob/main/docs/adr/052-check-access-again-when-saving.md).
 
 The role on the instance:
 
@@ -202,10 +205,12 @@ action is done once, for the same UI session.
 Only an identity (issuer and subject) that is linked to a user logs in.
 keystile never matches users by email, and creates them only as below.
 
-A user links an identity from the account page. An owner can also give a
+A user links an identity from the account page, and stays logged in there
+until the provider sends the browser back. An owner can also give a
 user a link URL, `<public-url>/oidc/link#<code>`. It works once, for 24
-hours, and logs the user in. The code comes after `#` so that it stays out
-of the request log. Unlinking ends the user's UI sessions.
+hours, and logs the user in. It stops working when the owner who created it
+is deleted or is no longer an owner. The code comes after `#` so that it
+stays out of the request log. Unlinking ends the user's UI sessions.
 
 ### Creating users at their first login
 
@@ -344,7 +349,7 @@ stops working:
   shared agent then stops at once, so create its token as an owner that
   stays. The list of agent tokens shows who created each one, and the
   confirmation for deleting a user or taking the owner role away says how
-  many of their agent tokens go with it.
+  many of their agent tokens and unused link URLs go with it.
 
 It is for the proxy only. The Web API does not take it, so an agent with
 only an agent token cannot propose services. The
@@ -367,5 +372,5 @@ A session stops working when it expires, or when one of these happens:
   a vault does not outlive their place in it.
 
 Creating a session or a run token checks, in the same transaction, that its
-creator is still in the vault. So one created as the user leaves is refused
-with 403. Changing a role, on the vault or on the instance, revokes nothing.
+creator is still in the vault. So one created as the user leaves is
+refused. Changing a role, on the vault or on the instance, revokes nothing.

@@ -276,12 +276,13 @@ let vaults =
         in
         let* v' =
           ok "update"
-            (Store.update_vault db "main" ~name:"prod" ~policy:Passthrough ())
+            (Store.update_vault db ~vault_id:v.id ~name:"prod"
+               ~policy:Passthrough ())
         in
         Alcotest.(check string) "id kept" v.id v'.id;
         let* got = ok "get" (Store.get_vault db "prod") in
         Alcotest.(check bool) "policy" true (got.policy = Passthrough);
-        let* () = ok "delete" (Store.delete_vault db "prod") in
+        let* () = ok "delete" (Store.delete_vault db ~vault_id:v.id) in
         expect_error "gone" is_not_found (Store.get_vault db "prod"));
   ]
 
@@ -343,7 +344,7 @@ let credentials_and_services =
         let* _ =
           ok "in use again" (Store.create_service db ~vault_id:v.id svc)
         in
-        ok "delete the vault" (Store.delete_vault db "main"));
+        ok "delete the vault" (Store.delete_vault db ~vault_id:v.id));
     test "services keep their auth and substitutions" (fun db ->
         let* v = ok "vault" (Store.create_vault db ~name:"main" ~policy:Deny) in
         let* () =
@@ -652,7 +653,8 @@ let sessions =
                ~credentials:[ slot ] ~message:None ~now)
         in
         let* _ =
-          ok "off" (Store.update_vault db v.name ~proposals_enabled:false ())
+          ok "off"
+            (Store.update_vault db ~vault_id:v.id ~proposals_enabled:false ())
         in
         let* view =
           ok "view" (Store.view_proposal db ~vault_id:v.id p.id ~now)
@@ -1034,7 +1036,7 @@ let agent_tokens =
             "agent_token.create";
           ]
           (List.map (fun (e : Store.audit_event) -> e.event_action) events);
-        let* () = ok "delete agent" (Store.delete_agent db "bot") in
+        let* () = ok "delete agent" (Store.delete_agent db ~agent_id:a.id) in
         let+ tokens = ok "list" (Store.list_agent_tokens db ()) in
         Alcotest.(check int) "gone with the agent" 0 (List.length tokens));
   ]
@@ -1108,7 +1110,7 @@ let run_tokens =
         Alcotest.(check (list string))
           "left" [ expired.id ]
           (List.map (fun (r : Store.run_token) -> r.id) tokens);
-        let* () = ok "delete agent" (Store.delete_agent db "bot") in
+        let* () = ok "delete agent" (Store.delete_agent db ~agent_id:a.id) in
         let+ tokens = ok "tokens" (Store.list_run_tokens db ()) in
         Alcotest.(check int) "gone with the agent" 0 (List.length tokens));
   ]
@@ -1125,7 +1127,7 @@ let users =
         let* l =
           ok "create"
             (Store.create_link_url db ~user_id:a.id ~token_hash:"lh"
-               ~created_by:None ~expires_at:(at 3600.))
+               ~created_by:a.id ~expires_at:(at 3600.))
         in
         let* found = ok "find" (Store.find_link_url db ~token_hash:"lh" ~now) in
         Alcotest.(check (option string))
@@ -1149,7 +1151,7 @@ let users =
         let* old =
           ok "expired"
             (Store.create_link_url db ~user_id:a.id ~token_hash:"old"
-               ~created_by:None ~expires_at:(at (-1.)))
+               ~created_by:a.id ~expires_at:(at (-1.)))
         in
         let* none =
           ok "find expired" (Store.find_link_url db ~token_hash:"old" ~now)
@@ -1164,7 +1166,7 @@ let users =
         let* l2 =
           ok "create 2"
             (Store.create_link_url db ~user_id:a.id ~token_hash:"l2"
-               ~created_by:None ~expires_at:(at 3600.))
+               ~created_by:a.id ~expires_at:(at 3600.))
         in
         let* () =
           expect_error "linked already" is_conflict
@@ -1173,6 +1175,106 @@ let users =
         in
         let+ kept = ok "kept" (Store.find_link_url db ~token_hash:"l2" ~now) in
         Alcotest.(check bool) "kept" true (kept <> None));
+    test "link URLs end when their maker is no longer an owner" (fun db ->
+        let user email =
+          ok email
+            (Store.create_user db ~email ~password_hash:"h" ~instance_role:Owner)
+        in
+        let now = Ptime_clock.now () in
+        let* first = user "first@example.com" in
+        let* bob = user "bob@example.com" in
+        let create ?(expires = 3600.) maker hash =
+          ok hash
+            (Store.create_link_url db ~user_id:bob.id ~token_hash:hash
+               ~created_by:maker ~expires_at:(at expires))
+        in
+        let found hash =
+          let+ l = ok "find" (Store.find_link_url db ~token_hash:hash ~now) in
+          l <> None
+        in
+        let redeem ?(subject = "s") (l : Store.link_url) =
+          Store.redeem_link_url db ~id:l.id ~now ~issuer:"https://idp.example"
+            ~subject ~email:None
+        in
+        let sql query id (module C : Caqti_lwt.CONNECTION) =
+          C.exec
+            Caqti_request.Infix.((Caqti_type.string ->. Caqti_type.unit) query)
+            id
+        in
+        let demoted = "UPDATE users SET instance_role = 'member' WHERE id = ?"
+        and deleted = "DELETE FROM users WHERE id = ?" in
+        let raw query id = ok query (Store.in_transaction db (sql query id)) in
+        let role role id =
+          Lwt.map ignore (ok "role" (Store.set_instance_role db id role))
+        in
+        let* firsts = create first.id "first's" in
+        let ended what change =
+          let* maker = user (what ^ "@example.com") in
+          let* l = create maker.id what in
+          let* before = found what in
+          Alcotest.(check bool) (what ^ ": before") true before;
+          (* Still an owner: nothing ends. *)
+          let* () = role Owner maker.id in
+          let* before = found what in
+          Alcotest.(check bool) (what ^ ": still an owner") true before;
+          let* () = change maker.id in
+          let* after = found what in
+          Alcotest.(check bool) (what ^ ": after") false after;
+          let+ () = expect_error what is_not_found (redeem l) in
+          (maker, l)
+        in
+        let* maker, l = ended "demoted" (role Member) in
+        let* () = role Owner maker.id in
+        let* () = expect_error "an owner again" is_not_found (redeem l) in
+        let* _ =
+          ended "no-access" (fun id ->
+              let* _ = create ~expires:(-1.) id "expired" in
+              role No_access id)
+        in
+        let* _ =
+          ended "deleted" (fun id -> ok "delete" (Store.delete_user db id))
+        in
+        (* The role is gone, and the URL is still there. *)
+        let* _ = ended "left-demoted" (raw demoted) in
+        let* _ = ended "left-deleted" (raw deleted) in
+        (* Saved by another server first. *)
+        let* () =
+          Lwt_list.iter_s
+            (fun query ->
+              let* maker =
+                user (string_of_int (Hashtbl.hash query) ^ "@example.com")
+              in
+              let* l = create maker.id query in
+              expect_error query is_not_found
+                (Test_db.while_locked db (sql query maker.id) (fun () ->
+                     redeem l)))
+            [ demoted; deleted ]
+        in
+        let* n = ok "count" (Store.count_link_urls db ~now) in
+        Alcotest.(check (option int))
+          "the first owner's" (Some 1)
+          (List.assoc_opt first.id n);
+        let* i = ok "the first owner's" (redeem firsts) in
+        Alcotest.(check string) "linked to" bob.id i.user_id;
+        let+ events =
+          ok "audit"
+            (Store.list_audit db
+               {
+                 Store.audit_filter with
+                 audit_action = Some "user.link_url_delete";
+               })
+        in
+        Alcotest.(check (list (pair (option string) string)))
+          "recorded"
+          [
+            (Some bob.email, {|{"reason":"user.delete"}|});
+            (Some bob.email, {|{"reason":"user.role"}|});
+            (Some bob.email, {|{"reason":"user.role"}|});
+          ]
+          (List.map
+             (fun (e : Store.audit_event) ->
+               (e.event_target_name, Yojson.Safe.to_string e.event_changes))
+             events));
     test "unlinking ends the user's UI sessions" (fun db ->
         let* a =
           ok "a"
@@ -1541,9 +1643,10 @@ let concurrency =
             let one i =
               let* () = Lwt_unix.sleep (float_of_int i *. 0.0002) in
               let name = Printf.sprintf "vault-%d" i in
-              let* _ = ok "create" (Store.create_vault db ~name ~policy:Deny) in
+              let* v = ok "create" (Store.create_vault db ~name ~policy:Deny) in
               let* _ =
-                ok "update" (Store.update_vault db name ~policy:Passthrough ())
+                ok "update"
+                  (Store.update_vault db ~vault_id:v.id ~policy:Passthrough ())
               in
               let+ _ = ok "list" (Store.list_vaults db) in
               ()
@@ -1555,7 +1658,7 @@ let concurrency =
     Alcotest_lwt.test_case "two stores on one file" `Quick (fun _ () ->
         with_file (fun db path ->
             let* other = ok "open again" (Store.open_file path) in
-            let* _ =
+            let* v =
               ok "create" (Store.create_vault db ~name:"shared" ~policy:Deny)
             in
             let work db policy =
@@ -1563,7 +1666,8 @@ let concurrency =
                 if k = 0 then Lwt.return_unit
                 else
                   let* _ =
-                    ok "update" (Store.update_vault db "shared" ~policy ())
+                    ok "update"
+                      (Store.update_vault db ~vault_id:v.id ~policy ())
                   in
                   go (k - 1)
               in
@@ -1933,6 +2037,27 @@ let master_key =
     }
   in
   [
+    test "a master password replaces the one it was checked against" (fun db ->
+        let key n =
+          {
+            Store.kdf = "scrypt";
+            wrapped_dek = "dek " ^ n;
+            kdf_params = "params";
+            salt = "salt " ^ n;
+          }
+        in
+        let* first = ok "first" (Store.create_master_key db (key "1")) in
+        Alcotest.(check bool) "first" true first;
+        let* second =
+          ok "second" (Store.replace_master_key db ~old:(key "1") (key "2"))
+        in
+        Alcotest.(check bool) "second" true second;
+        let* third =
+          ok "third" (Store.replace_master_key db ~old:(key "1") (key "3"))
+        in
+        Alcotest.(check bool) "third" false third;
+        let+ k = ok "key" (Store.get_master_key db) in
+        Alcotest.(check bool) "the second" true (k = Some (key "2")));
     test "one of the keys written at once is kept" (fun db ->
         let one i =
           Test_db.with_second_store db (fun s ->
@@ -2158,7 +2283,7 @@ let fill db =
   let* _ =
     ok "link url"
       (Store.create_link_url db ~user_id:u.id ~token_hash:"link"
-         ~created_by:(Some u.id) ~expires_at:(at 60.))
+         ~created_by:u.id ~expires_at:(at 60.))
   in
   let* () =
     ok "oidc flow"
@@ -2447,7 +2572,7 @@ let audit =
         let* v = ok "vault" (Store.create_vault db ~name:"main" ~policy:Deny) in
         let* _ =
           ok "update"
-            (Store.update_vault db "main" ~policy:Passthrough
+            (Store.update_vault db ~vault_id:v.id ~policy:Passthrough
                ~proposals_enabled:false ())
         in
         let+ es =
@@ -2470,7 +2595,7 @@ let audit =
       (fun db ->
         let* v = ok "vault" (Store.create_vault db ~name:"main" ~policy:Deny) in
         let* () =
-          Store.as_actor alice (fun () ->
+          Store.as_actor ~access:Store.unchecked alice (fun () ->
               let* () =
                 ok "static"
                   (Store.set_credential db ~vault_id:v.id ~key:"A"
@@ -2497,7 +2622,7 @@ let audit =
                ~retry_at:None ~now:(at 0.))
         in
         let* () =
-          Store.as_actor alice (fun () ->
+          Store.as_actor ~access:Store.unchecked alice (fun () ->
               ok "static again"
                 (Store.set_credential db ~vault_id:v.id ~key:"A"
                    ~ciphertext:"sealed-marker"))
@@ -2580,11 +2705,11 @@ let audit =
           hidden);
     test "a write records itself, as its actor, or not at all" (fun db ->
         let* v =
-          Store.as_actor alice (fun () ->
+          Store.as_actor ~access:Store.unchecked alice (fun () ->
               ok "vault" (Store.create_vault db ~name:"main" ~policy:Deny))
         in
         let* () =
-          Store.as_actor alice (fun () ->
+          Store.as_actor ~access:Store.unchecked alice (fun () ->
               expect_error "again" is_conflict
                 (Store.create_vault db ~name:"main" ~policy:Deny))
         in
@@ -2626,7 +2751,7 @@ let audit =
         in
         Alcotest.(check int) "before" 1 (List.length page);
         (* The record stays when the vault goes. *)
-        let* () = ok "delete" (Store.delete_vault db "main") in
+        let* () = ok "delete" (Store.delete_vault db ~vault_id:v.id) in
         let* after =
           events db { Store.audit_filter with audit_vault_id = Some v.id }
         in
@@ -2689,7 +2814,7 @@ let audit =
             ddl
         in
         let* r =
-          Store.as_actor alice (fun () ->
+          Store.as_actor ~access:Store.unchecked alice (fun () ->
               Store.create_vault db ~name:"main" ~policy:Deny)
         in
         Alcotest.(check bool) "refused" true (Result.is_error r);
@@ -2708,7 +2833,7 @@ let audit =
         in
         let* v = ok "vault" (Store.create_vault db ~name:"main" ~policy:Deny) in
         let as_owner f =
-          Store.as_actor
+          Store.as_actor ~access:Store.unchecked
             {
               Store.actor_kind = "user";
               actor_id = Some o.id;
@@ -2855,7 +2980,7 @@ let audit =
           "no proposal_id"
           [ ("credential.set", None); ("proposal.approve", None) ]
           hidden;
-        let* () = ok "delete" (Store.delete_vault db v.name) in
+        let* () = ok "delete" (Store.delete_vault db ~vault_id:v.id) in
         let* shown = approval () in
         Alcotest.(check (list (pair string (option string))))
           "the proposal_id once the vault is deleted"
@@ -3232,6 +3357,407 @@ let stored_rows =
           found);
   ]
 
+(* Whom a change is made for, checked again when it is saved (ADR 052). *)
+
+type world = {
+  alice : Store.user;  (** An owner, and an admin of [vault]. *)
+  vault : Store.vault;
+  bot : Store.agent;  (** With access to [vault]. *)
+  api_token : string;
+  run_token : string;
+  session : string;
+  identity : string;
+}
+
+let world db =
+  let user email =
+    ok email
+      (Store.create_user db ~email ~password_hash:"h1" ~instance_role:Owner)
+  in
+  let* alice = user "alice@example.com" in
+  let* _ = user "owner@example.com" in
+  let* vault = ok "vault" (Store.create_vault db ~name:"main" ~policy:Deny) in
+  let* _ =
+    ok "member"
+      (Store.set_member db ~vault_id:vault.id ~user_id:alice.id ~role:Admin
+         ~created_by:None)
+  in
+  let* bot = ok "agent" (Store.create_agent db ~name:"bot" ~description:"") in
+  let* () = ok "grant" (Store.grant db ~agent_id:bot.id ~vault_id:vault.id) in
+  let* t =
+    ok "API token"
+      (Store.create_api_token db ~user_id:alice.id ~name:"t" ~token_hash:"t1"
+         ~expires_at:(Some (at 3600.)))
+  in
+  let* () =
+    ok "UI session"
+      (Store.create_ui_session db ~user_id:alice.id ~token_hash:"s1"
+         ~expires_at:(at 3600.))
+  in
+  let* r =
+    ok "run token"
+      (Store.create_run_token db ~name:"ci" ~agent_id:bot.id ~vault_id:vault.id
+         ~token_hash:"r1" ~created_by:(Some alice.id)
+         ~expires_at:(Some (at 3600.)))
+  in
+  let* s =
+    ok "session"
+      (Store.create_session db ~agent_id:bot.id ~vault_id:vault.id
+         ~token_hash:"p1" ~created_by:(Some alice.id) ~now:(at 0.)
+         ~expires_at:(at 3600.))
+  in
+  let+ i =
+    ok "identity"
+      (Store.link_identity db ~user_id:alice.id ~issuer:"https://idp.test"
+         ~subject:"alice" ~email:None)
+  in
+  {
+    alice;
+    vault;
+    bot;
+    api_token = t.id;
+    run_token = r.id;
+    session = s.id;
+    identity = i.id;
+  }
+
+let tester =
+  {
+    Store.actor_kind = "user";
+    actor_id = Some "u1";
+    actor_label = "the tester";
+    auth_kind = "api_token";
+    auth_id = None;
+  }
+
+(* Makes the vault [name] with this access. *)
+let write ?(now = fun () -> at 0.) ?(needs = []) db proof name =
+  Lwt.catch
+    (fun () ->
+      Store.as_actor ~access:(Store.proven_by ~now proof) tester (fun () ->
+          let create () =
+            Lwt.map
+              (fun _ -> None)
+              (ok name (Store.create_vault db ~name ~policy:Deny))
+          in
+          List.fold_left
+            (fun f need () -> Store.requiring need f)
+            create needs ()))
+    (function Store.Refused r -> Lwt.return_some r | e -> Lwt.reraise e)
+
+let written db =
+  let* vaults = ok "vaults" (Store.list_vaults db) in
+  let+ events =
+    ok "audit"
+      (Store.list_audit db
+         { Store.audit_filter with audit_actor = Some "the tester" })
+  in
+  ( List.filter_map
+      (fun (v : Store.vault) -> if v.name = "main" then None else Some v.name)
+      vaults
+    |> List.sort compare,
+    List.length events )
+
+let names = Alcotest.(pair (list string) int)
+
+(* A write goes through, and after [change] the same one is refused, for
+   [refusal], and leaves nothing. *)
+let refused_after ?now ?needs name proof refusal change =
+  test name (fun db ->
+      let* w = world db in
+      let proof = proof w in
+      let needs = match needs with Some f -> f w | None -> [] in
+      let* r = write ~needs db proof "before" in
+      Alcotest.(check bool) "before" true (r = None);
+      let* () = change db w in
+      let* r = write ?now ~needs db proof "after" in
+      Alcotest.(check bool) "refused" true (r = Some (refusal w));
+      let+ left = written db in
+      Alcotest.check names "left" ([ "before" ], 1) left)
+
+let kept_after ?(needs = fun _ -> []) name proof change =
+  test name (fun db ->
+      let* w = world db in
+      let* () = change db w in
+      let* r = write ~needs:(needs w) db (proof w) "after" in
+      Alcotest.(check bool) "saved" true (r = None);
+      let+ left = written db in
+      Alcotest.check names "left" ([ "after" ], 1) left)
+
+let set_role role db w =
+  let+ _ = ok "role" (Store.set_instance_role db w.alice.id role) in
+  ()
+
+let set_vault_role role db w =
+  let+ _ =
+    ok "vault role"
+      (Store.set_member db ~vault_id:w.vault.id ~user_id:w.alice.id ~role
+         ~created_by:None)
+  in
+  ()
+
+let leave db w =
+  ok "leave"
+    (Store.remove_member db ~vault_id:w.vault.id ~user_id:w.alice.id
+       ~now:(at 0.))
+
+let delete_alice db w = ok "delete" (Store.delete_user db w.alice.id)
+
+let new_password db w =
+  ok "password"
+    (Store.change_password db ~user_id:w.alice.id ~keep_hash:None "h2")
+
+let access =
+  let api_token w = Store.Api_token w.api_token in
+  let ui_session _ = Store.Ui_session "s1" in
+  let password w = Store.Password { user_id = w.alice.id; hash = "h1" } in
+  let identity w =
+    Store.Identity
+      { user_id = w.alice.id; issuer = "https://idp.test"; subject = "alice" }
+  in
+  let run_token w = Store.Run_token w.run_token in
+  let session w = Store.Session w.session in
+  let gone ?now name proof change =
+    refused_after ?now name proof (fun w -> No_proof (proof w)) change
+  in
+  let lacks name need change =
+    refused_after name api_token
+      ~needs:(fun w -> [ need w ])
+      (fun w -> Lacks (need w))
+      change
+  in
+  let owner _ = Store.Instance Owner in
+  let admin w =
+    Store.Vault { vault_id = w.vault.id; role = Admin; owners = false }
+  in
+  let admin_or_owner w =
+    Store.Vault { vault_id = w.vault.id; role = Admin; owners = true }
+  in
+  let manages w = Store.Manages w.bot.id in
+  let revokes_anyones w =
+    Store.Revokes { vault_id = w.vault.id; created_by = None }
+  in
+  let revokes_own w =
+    Store.Revokes { vault_id = w.vault.id; created_by = Some w.alice.id }
+  in
+  let revoke_grant db w =
+    ok "revoke the grant"
+      (Store.revoke_grant db ~agent_id:w.bot.id ~vault_id:w.vault.id
+         ~now:(at 0.))
+  in
+  let nothing _ _ = Lwt.return_unit in
+  let later () = at 7200. in
+  let both db w =
+    let* () = set_role Member db w in
+    leave db w
+  in
+  (* A write sees what another server saved before it. *)
+  let while_locked name sql expected =
+    test name (fun db ->
+        let* w = world db in
+        let* r =
+          Test_db.while_locked db
+            (fun (module C : Caqti_lwt.CONNECTION) ->
+              C.exec
+                Caqti_request.Infix.(
+                  (Caqti_type.string ->. Caqti_type.unit) sql)
+                w.alice.id)
+            (fun () ->
+              write db (api_token w) ~needs:[ Store.Instance Owner ] "after")
+        in
+        Alcotest.(check bool) "the answer" true (r = expected w);
+        let+ left = written db in
+        Alcotest.check names "left"
+          (if r = None then ([ "after" ], 1) else ([], 0))
+          left)
+  in
+  [
+    gone "API token: revoked" api_token (fun db w ->
+        ok "revoke" (Store.delete_api_token db ~user_id:w.alice.id w.api_token));
+    gone "API token: expired" ~now:later api_token nothing;
+    gone "API token: the user deleted" api_token delete_alice;
+    kept_after "API token: a new password keeps it" api_token new_password;
+    gone "UI session: logged out" ui_session (fun db _ ->
+        ok "log out" (Store.delete_ui_session db ~token_hash:"s1"));
+    gone "UI session: expired" ~now:later ui_session nothing;
+    gone "UI session: the user deleted" ui_session delete_alice;
+    gone "UI session: a new password elsewhere" ui_session new_password;
+    kept_after "UI session: a new password here" ui_session (fun db w ->
+        ok "password"
+          (Store.change_password db ~user_id:w.alice.id ~keep_hash:(Some "s1")
+             "h2"));
+    gone "password: changed" password new_password;
+    gone "password: the user deleted" password delete_alice;
+    kept_after "password: another role keeps it" password (set_role Member);
+    gone "identity: unlinked" identity (fun db w ->
+        ok "unlink" (Store.delete_identity db ~user_id:w.alice.id w.identity));
+    gone "identity: the user deleted" identity delete_alice;
+    gone "run token: deleted" run_token (fun db w ->
+        ok "delete" (Store.delete_run_token db w.run_token ~now:(at 0.)));
+    gone "run token: expired" ~now:later run_token nothing;
+    gone "run token: its maker left the vault" run_token leave;
+    gone "run token: the grant revoked" run_token revoke_grant;
+    gone "session: revoked" session (fun db w ->
+        ok "revoke" (Store.revoke_session db w.session ~now:(at 0.)));
+    gone "session: expired" ~now:later session nothing;
+    gone "session: the grant revoked" session revoke_grant;
+    lacks "the owner role: a member now" owner (set_role Member);
+    kept_after "the owner role: kept" api_token leave ~needs:(fun w ->
+        [ owner w ]);
+    lacks "a vault's admins: a member now" admin (set_vault_role Member);
+    lacks "a vault's admins: left" admin leave;
+    lacks "a vault's admins: the vault deleted" admin (fun db w ->
+        ok "delete" (Store.delete_vault db ~vault_id:w.vault.id));
+    kept_after "a vault's admins or owners: an owner who left" api_token leave
+      ~needs:(fun w -> [ admin_or_owner w ]);
+    lacks "a vault's admins or owners: neither" admin_or_owner both;
+    kept_after "managing an agent: an owner" api_token leave ~needs:(fun w ->
+        [ manages w ]);
+    lacks "managing an agent: neither owner nor member" manages both;
+    lacks "managing an agent: deleted" manages (fun db w ->
+        ok "delete" (Store.delete_agent db ~agent_id:w.bot.id));
+    lacks "revoking anyone's: a proxy now" revokes_anyones
+      (set_vault_role Proxy);
+    kept_after "revoking one's own: a proxy" api_token (set_vault_role Proxy)
+      ~needs:(fun w -> [ revokes_own w ]);
+    lacks "revoking one's own: left" revokes_own leave;
+    test "a write needs all its proofs and roles" (fun db ->
+        let* w = world db in
+        let both () =
+          Lwt.catch
+            (fun () ->
+              Store.as_actor
+                ~access:(Store.proven_by ~now:(fun () -> at 0.) (ui_session w))
+                tester
+                (fun () ->
+                  Store.proving (password w) (fun () ->
+                      let+ _ =
+                        ok "write"
+                          (Store.create_agent db ~name:"another" ~description:"")
+                      in
+                      None)))
+            (function
+              | Store.Refused r -> Lwt.return_some r | e -> Lwt.reraise e)
+        in
+        let* () =
+          ok "password"
+            (Store.change_password db ~user_id:w.alice.id ~keep_hash:(Some "s1")
+               "h2")
+        in
+        let+ r = both () in
+        Alcotest.(check bool) "refused" true (r = Some (No_proof (password w))));
+    test "settings are saved together" (fun db ->
+        let* w = world db in
+        let save () =
+          Store.as_actor
+            ~access:(Store.proven_by ~now:(fun () -> at 0.) (api_token w))
+            tester
+            (fun () ->
+              Store.requiring (owner w) (fun () ->
+                  ok "settings"
+                    (Store.set_settings db [ ("a", "1"); ("b", "2") ])))
+        in
+        let values () =
+          Lwt_list.map_s (fun k -> ok k (Store.get_setting db k)) [ "a"; "b" ]
+        in
+        let* () = set_role Member db w in
+        let* r = Lwt_result.catch save in
+        Alcotest.(check bool)
+          "refused" true
+          (r = Error (Store.Refused (Lacks (Instance Owner))));
+        let* l = values () in
+        Alcotest.(check (list (option string))) "neither" [ None; None ] l;
+        let* () = set_role Owner db w in
+        let* () = save () in
+        let+ l = values () in
+        Alcotest.(check (list (option string))) "both" [ Some "1"; Some "2" ] l);
+    while_locked "a write that waits for another role"
+      "UPDATE users SET instance_role = 'member' WHERE id = ?" (fun _ ->
+        Some (Store.Lacks (Instance Owner)));
+    while_locked "a write that waits for a token's revocation"
+      "DELETE FROM api_tokens WHERE user_id = ?" (fun w ->
+        Some (No_proof (api_token w)));
+    while_locked "a write that waits for something else"
+      "UPDATE users SET password_hash = 'h2' WHERE id = ?" (fun _ -> None);
+    test "a write without a need that is expected of it" (fun db ->
+        let* w = world db in
+        let needs = [ owner w; admin w; manages w; revokes_own w ] in
+        let expecting expected needs name =
+          Lwt.catch
+            (fun () ->
+              Store.as_actor
+                ~access:(Store.proven_by ~now:(fun () -> at 0.) (api_token w))
+                tester
+                (fun () ->
+                  Store.expecting expected
+                    (List.fold_left
+                       (fun f need () -> Store.requiring need f)
+                       (fun () ->
+                         Lwt.map
+                           (fun _ -> true)
+                           (ok name (Store.create_vault db ~name ~policy:Deny)))
+                       needs)))
+            (function Invalid_argument _ -> Lwt.return_false | e -> raise e)
+        in
+        let* () =
+          Lwt_list.iter_s
+            (fun (what, expected, its) ->
+              let others = List.filter (fun n -> n <> its) needs in
+              let* saved = expecting [ expected ] others (what ^ "-missing") in
+              Alcotest.(check bool) (what ^ ", missing") false saved;
+              let+ saved = expecting [ expected ] [ its ] what in
+              Alcotest.(check bool) what true saved)
+            [
+              ("vault", Store.A_vault, admin w);
+              ("agent", An_agent, manages w);
+              ("maker", A_maker, revokes_own w);
+            ]
+        in
+        let* saved =
+          expecting [ An_agent; A_maker ] [ manages w ] "one-of-two"
+        in
+        Alcotest.(check bool) "one of two" false saved;
+        let+ left = written db in
+        Alcotest.check names "left" ([ "agent"; "maker"; "vault" ], 3) left);
+    (* Writes and the role change meet in any order: all of them end, and
+       the record has none of alice's after the change. *)
+    test "writes of two servers while the role changes" (fun db ->
+        let* w = world db in
+        Test_db.with_second_store db @@ fun other ->
+        let store i = if i mod 2 = 0 then db else other in
+        let one i =
+          let+ r =
+            write (store i) (api_token w)
+              ~needs:[ owner w ]
+              (Printf.sprintf "v-%d" i)
+          in
+          r = None || r = Some (Lacks (Instance Owner))
+        in
+        let writes from = List.init 20 (fun i () -> one (from + i)) in
+        let role () =
+          let+ () = set_role Member other w in
+          true
+        in
+        let* l =
+          Lwt_unix.with_timeout 30. (fun () ->
+              Lwt_list.map_p (fun f -> f ()) (writes 0 @ (role :: writes 20)))
+        in
+        Alcotest.(check bool) "all ended" true (List.for_all Fun.id l);
+        let+ events =
+          ok "audit"
+            (Store.list_audit db { Store.audit_filter with audit_limit = 200 })
+        in
+        let rec after_role = function
+          | [] -> Alcotest.fail "no role change"
+          | (e : Store.audit_event) :: rest ->
+              if e.event_action = "user.role" then ()
+              else if e.actor.actor_label = "the tester" then
+                Alcotest.fail "a write after the role change"
+              else after_role rest
+        in
+        after_role events);
+  ]
+
 let () =
   Keystile_crypto.Crypto.init_rng ();
   Lwt_main.run
@@ -3253,6 +3779,7 @@ let () =
          ("log bytes", log_bytes);
          ("migrations", pinning);
          ("audit", audit);
+         ("access when saving", access);
          ("database URLs", database_urls);
          ("same schema", same_schema);
          ("cut off", cut_off);

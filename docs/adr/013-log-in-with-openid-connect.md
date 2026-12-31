@@ -31,3 +31,4 @@ API tokens included; restarting without it is the way back in.
 - Logging out ends only keystile's session, not the provider's.
 - The table of linked identities has an issuer column, so more providers can be added later.
 - [ADR 045](045-create-users-at-their-first-openid-connect-login.md) creates users at their first login, with a flag and a claim, still never by email.
+- [ADR 052](052-check-access-again-when-saving.md) ends a link URL when its maker is no longer an owner.

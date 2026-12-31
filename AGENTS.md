@@ -65,6 +65,7 @@ dependencies in [docs/dependencies.md](docs/dependencies.md).
 Promises that a change must keep:
 
 - Credential values never reach the agent, the request log, the record of changes, the logs, error messages or API responses ([request log](site/src/content/docs/how-it-works/request-log.md), [Web API](docs/architecture.md#web-api)).
+- A change is saved only if the token, UI session or password it came with, and the role it needs, still hold in the transaction that writes it ([users and roles](site/src/content/docs/how-it-works/authentication.md#users-and-roles)).
 - Every write of the store records itself in the same transaction, and a test checks that every route that writes leaves a record ([record of changes](site/src/content/docs/how-it-works/record-of-changes.md)).
 - Secrets at rest are encrypted with the data key, and tokens are stored only as SHA-256 hashes and shown once ([encryption](site/src/content/docs/how-it-works/encryption.md)).
 - Placeholders are replaced only in the headers and query parameters a service names, and in the body only when a substitution has `body` in `in`; anywhere else in the path, the query or the headers the request is refused ([services](site/src/content/docs/how-it-works/services.md)).
@@ -73,6 +74,6 @@ Promises that a change must keep:
 - The session is checked on every request, and removing an agent's access revokes its sessions and run tokens there, as removing a user from a vault (or deleting the user) revokes those the user made there ([proxy flow](site/src/content/docs/how-it-works/proxy-flow.md), [data model](site/src/content/docs/how-it-works/data-model.md)).
 - A proposal never takes a credential value, only an agent's session token sends one, and it is approved only in the Web UI, with no approval token; approving checks the page's version and every service again in one transaction ([proposals](site/src/content/docs/how-it-works/proposals.md)).
 - A run token only creates and revokes its own agent's sessions on its own vault; `keystile run` refuses API tokens ([run tokens](site/src/content/docs/how-it-works/authentication.md#run-tokens)).
-- OpenID Connect never matches users by email, creates them only with `--oidc-create-users` and its claim, as `no-access`, and codes and tokens are not logged ([OpenID Connect](site/src/content/docs/how-it-works/authentication.md#openid-connect)).
+- OpenID Connect never matches users by email, creates them only with `--oidc-create-users` and its claim, as `no-access`, codes and tokens are not logged, and a link URL works only while the owner who made it is one ([OpenID Connect](site/src/content/docs/how-it-works/authentication.md#openid-connect)).
 - Migrations in `lib/store/schema.ml` are only added, never edited ([storage](docs/architecture.md#storage)).
 - Every UI page works without JavaScript, and nothing is loaded from a CDN ([Web UI](site/src/content/docs/how-it-works/web-ui.md)).

@@ -23,9 +23,9 @@ let record (w : Crypto.wrapped_dek) : Store.master_key =
     wrapped_dek = w.sealed;
   }
 
-let store s w = store_r (Store.set_master_key s (record w))
 let create s w = store_r (Store.create_master_key s (record w))
 
+(* The key as it is stored, and as it is read. *)
 let load s =
   let*? m = store_r (Store.get_master_key s) in
   Lwt.return
@@ -38,20 +38,28 @@ let load s =
         | None -> Error (Printf.sprintf "invalid parameters %S" m.kdf_params)
         | Some params ->
             Ok
-              ({ params; salt = m.salt; sealed = m.wrapped_dek }
-                : Crypto.wrapped_dek)))
+              ( m,
+                ({ params; salt = m.salt; sealed = m.wrapped_dek }
+                  : Crypto.wrapped_dek) )))
 
 let unlock s ~master_password =
-  let*? w = load s in
+  let*? _, w = load s in
   Lwt.return (Crypto.unwrap_dek ~password:master_password w)
+
+let wrong = "wrong master password"
 
 let change ?scrypt s ~current ~next =
   match check_password "new master password" next with
   | Error e -> Lwt.return (Error e)
   | Ok () -> (
-      let*? w = load s in
+      let*? old, w = load s in
       match
         Crypto.rewrap_dek ?params:scrypt ~password:current ~new_password:next w
       with
       | Error e -> Lwt.return (Error e)
-      | Ok w -> store s w)
+      | Ok w ->
+          (* Changed since [load]: [current] is no longer the password. *)
+          let*? replaced =
+            store_r (Store.replace_master_key s ~old (record w))
+          in
+          Lwt.return (if replaced then Ok () else Error wrong))

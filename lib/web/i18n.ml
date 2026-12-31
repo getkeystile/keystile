@@ -316,6 +316,8 @@ type t = {
   created_by : string -> string;
   also_agent_tokens : int -> string;
   also_my_agent_tokens : int -> string;
+  also_link_urls : int -> string;
+  also_my_link_urls : int -> string;
   delete_agent : string;
   delete_agent_hint : string;
   delete_this_agent : string;
@@ -845,6 +847,18 @@ let en =
       (function
       | 1 -> "The agent token you created is revoked too."
       | n -> Printf.sprintf "The %d agent tokens you created are revoked too." n);
+    also_link_urls =
+      (function
+      | 1 -> "The unused link URL they created stops working too."
+      | n ->
+          Printf.sprintf
+            "The %d unused link URLs they created stop working too." n);
+    also_my_link_urls =
+      (function
+      | 1 -> "The unused link URL you created stops working too."
+      | n ->
+          Printf.sprintf "The %d unused link URLs you created stop working too."
+            n);
     delete_agent = "Delete agent";
     delete_agent_hint = "Its sessions, run tokens and agent tokens end too.";
     delete_this_agent = "Delete this agent";
@@ -1411,6 +1425,8 @@ let ja =
     created_by = Printf.sprintf "作成: %s";
     also_agent_tokens = Printf.sprintf "この人が作った agent トークン %d 件も失効します。";
     also_my_agent_tokens = Printf.sprintf "あなたが作った agent トークン %d 件も失効します。";
+    also_link_urls = Printf.sprintf "この人が作った未使用の結びつけ URL %d 件も使えなくなります。";
+    also_my_link_urls = Printf.sprintf "あなたが作った未使用の結びつけ URL %d 件も使えなくなります。";
     delete_agent = "Agent を削除";
     delete_agent_hint = "そのセッション、run トークン、agent トークンも使えなくなります。";
     delete_this_agent = "この agent を削除";

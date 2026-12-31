@@ -23,6 +23,8 @@ info:
     (`unauthorized`). A vault that the user is not a member of is 404, as one
     that does not exist, except where owners are let in: they see every
     vault's name and members, delete any vault, and add themselves to one.
+    A change is checked again when it is saved, and refused in the same way
+    if the token or the role is gone by then.
 servers:
   - url: http://127.0.0.1:14321
 security:
@@ -286,8 +288,10 @@ paths:
       summary: A one-time URL that links an identity to the user, returned once.
       description: |
         Whoever opens the URL and logs in with the OpenID Connect provider is
-        linked to the user, and logged in. It works once, for 24 hours. The
-        code is after `#`, so that it stays out of request logs.
+        linked to the user, and logged in. It works once, for 24 hours, and
+        stops working when the owner who created it is deleted or is no
+        longer an owner. The code is after `#`, so that it stays out of
+        request logs.
       responses:
         "201":
           description: The URL.
@@ -1072,7 +1076,7 @@ paths:
                       token:
                         type: string
         "403":
-          description: The caller stopped being an owner meanwhile.
+          description: The caller is not an owner.
           content:
             application/json:
               schema:
@@ -1167,8 +1171,7 @@ paths:
         "403":
           description: >-
             A run token for another agent or vault, or one whose maker is not
-            a member of the vault, or the caller stopped being a member of it
-            meanwhile.
+            a member of the vault.
           content:
             application/json:
               schema:
@@ -1262,7 +1265,7 @@ paths:
                       token:
                         type: string
         "403":
-          description: The caller stopped being a member of the vault meanwhile.
+          description: The token is a run token.
           content:
             application/json:
               schema:

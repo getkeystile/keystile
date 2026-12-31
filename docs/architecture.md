@@ -21,10 +21,17 @@ Each route names the least role that may call it, in the route table of
 `lib/web/api.ml` (see [Users and roles](https://getkeystile.github.io/keystile/how-it-works/authentication/#users-and-roles)): a role on the
 instance, or a role on the vault in its path (with or without owners). The
 routes of sessions and run tokens take any user, and check the role on the
-vault named in the body or of the object. A test calls every route with each
+vault named in the body or of the object. A role that the handler of a write
+checks by itself is in the table too (`And_handler`), and a write without
+that check fails. A test calls every route with each
 role on the instance and on a vault, a run token, a session token and no
 token. The pages of the Web UI have a table of their own, tested the same
 way.
+
+A change is judged by the access at the time it is saved: the transaction
+that writes it checks the token or the UI session and the role again. If
+they no longer hold, it writes nothing, and the answer is the one of a
+request without them (401, 403, 404, or 422 for a vault named in the body) ([ADR 052](adr/052-check-access-again-when-saving.md)).
 
 | Method and path | What it does |
 |---|---|
@@ -36,7 +43,7 @@ way.
 | `GET, POST /api/v1/users`; `GET, PATCH, DELETE /api/v1/users/{id}` | Users. `POST` takes `instance_role` (`no-access` if left out), and `PATCH` changes it. The last owner cannot be deleted or given another role. `GET /api/v1/users/{id}` lists the user's identities. |
 | `GET /api/v1/me/identities`; `DELETE /api/v1/me/identities/{id}` | The caller's identities at the OpenID Connect provider. Linking needs a browser. |
 | `DELETE /api/v1/users/{id}/identities/{identity}` | Unlink a user's identity; ends the user's UI sessions. |
-| `POST /api/v1/users/{id}/link-urls` | A one-time link URL for the user, returned once; 409 without a provider. |
+| `POST /api/v1/users/{id}/link-urls` | A one-time link URL for the user, returned once; 409 without a provider. It works while the caller is an owner. |
 | `PUT /api/v1/me/password` | Change one's own password. Revokes the user's other UI sessions; API tokens and run tokens stay valid. Wrong passwords are limited as for logins. |
 | `GET, POST /api/v1/tokens`; `DELETE /api/v1/tokens/{id}` | The caller's API tokens. `POST` takes `name` and `expires_in_seconds`, and returns the token once. It also accepts a user's email and password with HTTP Basic, so that the first token can be made without the Web UI; wrong passwords are limited as for logins, and Basic is refused with `--no-password-login`. Left out or null, `expires_in_seconds` means no expiry; 0, a negative number, or an expiry after the year 9999 gets 422, here and for the other tokens. |
 | `GET, POST /api/v1/vaults`; `GET, PATCH, DELETE /api/v1/vaults/{vault}` | Vaults, including `unmatched_host_policy` and `proposals_enabled`. `GET /api/v1/vaults` lists every vault for an owner, and the vaults the user is a member of for the others. |
@@ -102,7 +109,7 @@ to READ COMMITTED in libpq's options, whatever the server's default. Write
 transactions take one advisory lock (`pg_advisory_xact_lock`) when they
 begin, so that they run one at a time as on SQLite, on any number of
 connections: the checks that read, then write (the most active sessions, the
-last owner) stay true. They begin and end with caqti's own calls, so that a
+last owner, the access of [ADR 052](adr/052-check-access-again-when-saving.md)) stay true. They begin and end with caqti's own calls, so that a
 lost connection fails the transaction instead of being reconnected in the
 middle of it. Migrations take another advisory lock (`pg_advisory_lock`):
 of the servers that start together, one applies them, and the others wait
