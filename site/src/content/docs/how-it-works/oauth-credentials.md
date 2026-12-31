@@ -60,9 +60,10 @@ only once. At most 10 flows wait for each user, and 20,000 in all. Past
 either, the oldest is dropped.
 
 The UI session's cookie is `Strict`, so it does not come back with the
-browser. The flow names the user who started it instead. Starting needs the
-`member` role on the vault, and the callback checks again that the user
-still has it. The credential is recorded as set by that user.
+browser. The flow names the user and the UI session that started it instead.
+Starting needs the `member` role on the vault. The callback, and then the
+write of the credential, check again that the user still has it and that the
+UI session has not ended. The credential is recorded as set by that user.
 
 Only the provider's error code is shown: one of RFC 6749, section 4.1.2.1,
 or else `other`. Its text, the code and the tokens are not logged.

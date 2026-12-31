@@ -65,6 +65,7 @@ dependencies in [docs/dependencies.md](docs/dependencies.md).
 Promises that a change must keep:
 
 - Credential values never reach the agent, the request log, the record of changes, the logs, error messages or API responses ([request log](site/src/content/docs/how-it-works/request-log.md), [Web API](docs/architecture.md#web-api)).
+- A change is saved only if the token, UI session or password it came with, and the role it needs, still hold in the transaction that writes it ([users and roles](site/src/content/docs/how-it-works/authentication.md#users-and-roles)).
 - Every write of the store records itself in the same transaction, and a test checks that every route that writes leaves a record ([record of changes](site/src/content/docs/how-it-works/record-of-changes.md)).
 - Secrets at rest are encrypted with the data key, and tokens are stored only as SHA-256 hashes and shown once ([encryption](site/src/content/docs/how-it-works/encryption.md)).
 - Placeholders are replaced only in the headers and query parameters a service names, and in the body only when a substitution has `body` in `in`; anywhere else in the path, the query or the headers the request is refused ([services](site/src/content/docs/how-it-works/services.md)).
