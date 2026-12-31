@@ -5871,37 +5871,23 @@ let post_settings_audit (t : t) req =
       @@ fun () -> settings_page t ~message:(msgs req).saved req
   | _ -> settings_page t ~error:(msgs req).audit_days_range req
 
-(* The current master password is tried under the limits of the login, on
-   a key of its own for each user, and a wrong one is recorded. *)
 let post_master_password (t : t) req =
   let* fields = form_fields req in
   let fields = Option.value fields ~default:[] in
   let next = field_or fields "new" in
-  let current = field_or fields "current" in
-  let u = current_user req in
-  let keys =
-    Limiter.keys ~client:(Dream.client req) ~email:("master password:" ^ u.email)
-  in
+  let m = msgs req in
   match password_error req next with
   | Some e -> settings_page t ~error:e req
-  | None when not (Limiter.reserve t.limiter ~now:(t.now ()) keys) ->
-      let* () = Api.record_failed_reauth t ~user_id:u.id "too_many_attempts" in
-      settings_page t ~error:(msgs req).too_many_attempts req
   | None -> (
-      let* unlocked = Master_key.unlock t.store ~master_password:current in
-      match unlocked with
-      | Error e ->
-          let* () =
-            Api.record_failed_reauth t ~user_id:u.id "wrong_master_password"
-          in
-          settings_page t ~error:e req
-      | Ok _ -> (
-          Limiter.succeeded t.limiter keys;
-          let* r = Master_key.change ~scrypt:t.scrypt t.store ~current ~next in
-          match r with
-          | Ok () ->
-              settings_page t ~message:(msgs req).master_password_changed req
-          | Error e -> settings_page t ~error:e req))
+      let* r =
+        Api.change_master_password t req (current_user req)
+          ~current:(field_or fields "current")
+          ~next
+      in
+      match r with
+      | Ok () -> settings_page t ~message:m.master_password_changed req
+      | Error (`Too_many _) -> settings_page t ~error:m.too_many_attempts req
+      | Error (`Wrong e | `Other e) -> settings_page t ~error:e req)
 
 (* Confirming it is you: the page that asks, the gate in front of the
    sensitive routes, and the routes that answer the page. *)

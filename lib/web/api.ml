@@ -786,11 +786,13 @@ let dummy_hash t =
       dummy := Some (t.scrypt, hash);
       hash
 
+let too_many_attempts = "too many failed attempts; try again later"
+
 let password_user t req ~email ~password =
   let keys = Limiter.keys ~client:(Dream.client req) ~email in
   (* The attempt counts as failed until it succeeds. *)
   if not (Limiter.reserve t.limiter ~now:(t.now ()) keys) then
-    Lwt.return (Error (`Too_many "too many failed attempts; try again later"))
+    Lwt.return (Error (`Too_many too_many_attempts))
   else
     let* r = Store.find_user_by_email t.store email in
     match r with
@@ -2798,16 +2800,41 @@ let get_catalog _t _req =
 
 (* Instance *)
 
+(* The current master password is tried under the limits of the login, on a key
+   of its own for each user, and a failure is recorded. *)
+let change_master_password t req (u : Store.user) ~current ~next =
+  let keys =
+    Limiter.keys ~client:(Dream.client req) ~email:("master password:" ^ u.email)
+  in
+  let failed reason e =
+    let+ () = record_failed_reauth t ~user_id:u.id reason in
+    Error e
+  in
+  match Master_key.check_password "new master password" next with
+  | Error m -> Lwt.return (Error (`Other m))
+  | Ok () when not (Limiter.reserve t.limiter ~now:(t.now ()) keys) ->
+      failed "too_many_attempts" (`Too_many too_many_attempts)
+  | Ok () -> (
+      let* r = Master_key.change ~scrypt:t.scrypt t.store ~current ~next in
+      match r with
+      | Ok () ->
+          Limiter.succeeded t.limiter keys;
+          Lwt.return (Ok ())
+      | Error ("wrong master password" as m) ->
+          failed "wrong_master_password" (`Wrong m)
+      | Error m -> Lwt.return (Error (`Other m)))
+
 let put_master_password t req =
   body_json req [ "current"; "new" ] (fun j ->
       let*? current = required "current" j in
       let*? next = required "new" j in
-      let* r = Master_key.change ~scrypt:t.scrypt t.store ~current ~next in
+      let* r = change_master_password t req (current_user req) ~current ~next in
       match r with
       | Ok () -> no_content ()
-      | Error "wrong master password" ->
+      | Error (`Too_many m) -> error `Too_Many_Requests "too_many_attempts" m
+      | Error (`Wrong _) ->
           error `Forbidden "forbidden" "the current master password is wrong"
-      | Error m -> unprocessable m)
+      | Error (`Other m) -> unprocessable m)
 
 let settings_keys =
   [ "log_retention_days"; "log_max_rows_per_vault"; "audit_retention_days" ]

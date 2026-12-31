@@ -290,6 +290,19 @@ val record_failed_reauth : t -> user_id:string -> string -> unit Lwt.t
 (** {!Keystile_store.Store.record_failed_reauth} with the reason. An error of
     the store is only logged. *)
 
+val change_master_password :
+  t ->
+  Dream.request ->
+  Keystile_store.Store.user ->
+  current:string ->
+  next:string ->
+  (unit, [ `Too_many of string | `Wrong of string | `Other of string ]) result
+  Lwt.t
+(** {!Master_key.change} by the user, with the limits of {!Limiter} on failed
+    attempts, counted apart from the user's logins. Records [`Too_many] and
+    [`Wrong] with {!record_failed_reauth}. A new password that is too short is
+    [`Other], and no attempt. *)
+
 val new_link_url :
   t ->
   created_by:string ->

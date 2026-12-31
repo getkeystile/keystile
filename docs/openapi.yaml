@@ -1293,6 +1293,10 @@ paths:
   /api/v1/master-password:
     put:
       summary: Change the master password. Credentials are not re-encrypted.
+      description: |
+        A wrong current master password is recorded as `user.reauth_fail`, and
+        counted together with those given to the Web UI, with the limits of
+        `POST /api/v1/tokens`.
       requestBody:
         required: true
         content:
@@ -1306,6 +1310,8 @@ paths:
           description: The current master password is wrong.
         "422":
           $ref: "#/components/responses/Invalid"
+        "429":
+          description: Too many wrong master passwords.
   /api/v1/settings:
     get:
       summary: Instance settings.

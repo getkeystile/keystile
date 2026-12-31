@@ -59,7 +59,7 @@ request without them (401, 403, 404, or 422 for a vault named in the body) ([ADR
 | `GET, POST /api/v1/sessions`; `DELETE /api/v1/sessions/{id}` | Proxy sessions of the vaults the user is a member of; `POST` takes `agent`, `vault` and `ttl_seconds` and returns the token once with the proxy URL. `GET` filters by `agent` and `vault`. `POST` and `DELETE` also take a run token, for its own agent, vault and sessions. |
 | `GET, POST /api/v1/agents/{agent}/tokens`; `DELETE /api/v1/agents/{agent}/tokens/{id}` | Agent tokens, for owners only. `POST` takes `name` and `expires_in_seconds`, and returns the token once. The Web API does not take an agent token. |
 | `GET, POST /api/v1/run-tokens`; `DELETE /api/v1/run-tokens/{id}` | Run tokens of the vaults the user is a member of. `POST` takes `name`, `agent`, `vault` and `expires_in_seconds`, and returns the token once. `GET` filters by `agent`. `DELETE` also revokes the active sessions that the token created. |
-| `PUT /api/v1/master-password` | Change the master password (current and new). |
+| `PUT /api/v1/master-password` | Change the master password (current and new). Wrong master passwords are limited as in the Web UI. |
 | `GET, PATCH /api/v1/settings` | Log retention, the record's retention (`audit_retention_days`) and other instance settings. |
 
 **OpenAPI**: `docs/openapi.yaml` (OpenAPI 3.1), written by hand and changed

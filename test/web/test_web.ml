@@ -8717,33 +8717,6 @@ let reauth_tests =
             in
             Alcotest.(check int) "to the provider" 303 p.status;
             check_contains "authorize" (Option.get p.location) "/authorize"));
-    test "the master password is limited, and a wrong one recorded" (fun env ->
-        let* session, csrf = log_in env in
-        let attempt current =
-          ui env ~session ~csrf `POST "/settings/master-password"
-            ~form:[ ("current", current); ("new", "another master 1") ]
-            ()
-        in
-        let* p = attempt "wrong password!" in
-        check_contains "refused" p.text "error";
-        let* () =
-          check_record "recorded" env
-            ("user.reauth_fail", "wrong_master_password")
-        in
-        let rec wrong n =
-          if n = 0 then Lwt.return_unit
-          else
-            let* _ = attempt "wrong password!" in
-            wrong (n - 1)
-        in
-        let* () = wrong 5 in
-        let* p = attempt master in
-        check_contains "limited" p.text "Too many failed attempts";
-        let* () =
-          check_record "limited" env ("user.reauth_fail", "too_many_attempts")
-        in
-        let+ r = Master_key.unlock env.store ~master_password:master in
-        Alcotest.(check bool) "unchanged" true (Result.is_ok r));
     test "one's own password in the UI is limited, and a wrong one recorded"
       (fun env ->
         let* session, csrf = log_in env in
@@ -9925,6 +9898,225 @@ let oauth_proposal_tests =
         check_contains "refused" p.text "connecting needs --public-url";
         nothing_saved "no public URL" env id);
   ]
+
+(* The master password, changed by an owner in the API and in the UI: what
+   came of it, and the reasons recorded meanwhile. *)
+
+type change = Changed | Wrong | Limited | Too_short | Unreadable_key
+
+let change_t =
+  Alcotest.testable
+    (Fmt.of_to_string (function
+      | Changed -> "changed"
+      | Wrong -> "wrong"
+      | Limited -> "limited"
+      | Too_short -> "too short"
+      | Unreadable_key -> "unreadable key"))
+    ( = )
+
+let another_master = "another master 1"
+
+type attempt = ?client:string -> ?next:string -> string -> change Lwt.t
+
+let change_in_api ?client ?(next = another_master) env token current =
+  let+ status, j =
+    call_json env ~auth:(Token token) ?client `PUT "/api/v1/master-password"
+      ~body:(`Assoc [ ("current", `String current); ("new", `String next) ])
+      ()
+  in
+  match (status, j) with
+  | 204, _ -> Changed
+  | 403, _ -> Wrong
+  | 422, j when contains (to_string (member "message" j)) "at least 12" ->
+      Too_short
+  | 422, j when contains (to_string (member "message" j)) "unreadable" ->
+      Unreadable_key
+  | 429, j when member "error" j = `String "too_many_attempts" -> Limited
+  | _ -> Alcotest.failf "answered %d %s" status (Yojson.Safe.to_string j)
+
+let change_in_ui ?client ?(next = another_master) env (session, csrf) current =
+  let+ p =
+    ui env ?client ~session ~csrf `POST "/settings/master-password"
+      ~form:[ ("current", current); ("new", next) ]
+      ()
+  in
+  match
+    List.find_opt
+      (fun (text, _) -> contains p.text text)
+      [
+        ("The master password was changed.", Changed);
+        (">wrong master password<", Wrong);
+        ("Too many failed attempts", Limited);
+        ("must have at least 12 characters.", Too_short);
+        ("invalid parameters", Unreadable_key);
+      ]
+  with
+  | Some (_, c) -> c
+  | None -> Alcotest.failf "answered %d %s" p.status p.text
+
+(* In the API, and in the UI, for the owner of [env]. *)
+let both_changes env : (attempt * attempt) Lwt.t =
+  let+ session = log_in env in
+  let api ?client ?next c = change_in_api ?client ?next env env.token c in
+  let ui ?client ?next c = change_in_ui ?client ?next env session c in
+  (api, ui)
+
+(* The answer, and the one record of an attempt. Without an attempt there is
+   none. *)
+let changes env what expected f =
+  let* c, events = events_of env f in
+  Alcotest.check change_t what expected c;
+  let* () =
+    match expected with
+    | Wrong ->
+        check_record what env ("user.reauth_fail", "wrong_master_password")
+    | Limited -> check_record what env ("user.reauth_fail", "too_many_attempts")
+    | Changed -> check_record what env ("master_password.set", "")
+    | Too_short | Unreadable_key -> Lwt.return_unit
+  in
+  Alcotest.(check int)
+    (what ^ ": records")
+    (match expected with Too_short | Unreadable_key -> 0 | _ -> 1)
+    (List.length events);
+  Lwt.return_unit
+
+let times n f = Lwt_list.iter_s (fun _ -> f ()) (List.init n Fun.id)
+let wrong_master = "wrong password!"
+
+let master_password_tests =
+  let each name (f : env -> attempt -> unit Lwt.t) =
+    [
+      test (name ^ ", in the API") (fun env ->
+          let* api, _ = both_changes env in
+          f env api);
+      test (name ^ ", in the UI") (fun env ->
+          let* _, ui = both_changes env in
+          f env ui);
+    ]
+  in
+  each "five wrong ones, then none is tried" (fun env change ->
+      (* A new one that is too short is not an attempt. *)
+      let* () =
+        times 6 (fun () ->
+            changes env "too short" Too_short (fun () ->
+                change ~next:"short" wrong_master))
+      in
+      let* () =
+        times 5 (fun () ->
+            changes env "wrong" Wrong (fun () -> change wrong_master))
+      in
+      let* () =
+        changes env "too short still" Too_short (fun () ->
+            change ~next:"short" master)
+      in
+      let* () = changes env "limited" Limited (fun () -> change master) in
+      let* r = Master_key.unlock env.store ~master_password:master in
+      Alcotest.(check bool) "unchanged" true (Result.is_ok r);
+      (* Nor is the key read, without which nothing can be computed. *)
+      let* k = Store.get_master_key env.store in
+      let k = Option.get (Result.get_ok k) in
+      let* r =
+        Store.set_master_key env.store { k with kdf_params = "unreadable" }
+      in
+      Result.get_ok r;
+      let* () = changes env "not read" Limited (fun () -> change master) in
+      changes env "read for another address" Unreadable_key (fun () ->
+          change ~client:"192.0.2.9:1234" master))
+  @ each "the right one starts the count again" (fun env change ->
+      let wrong n =
+        times n (fun () ->
+            changes env "wrong" Wrong (fun () -> change wrong_master))
+      in
+      let* () = wrong 4 in
+      let* () = changes env "changed" Changed (fun () -> change master) in
+      let* () = wrong 5 in
+      changes env "limited" Limited (fun () -> change another_master))
+  @ [
+      test "the API and the UI count together, apart from the login" (fun env ->
+          let* api, ui = both_changes env in
+          let wrong what f =
+            changes env what Wrong (fun () -> f wrong_master)
+          in
+          let* () = times 3 (fun () -> wrong "UI" ui) in
+          let* () = times 2 (fun () -> wrong "API" api) in
+          let* () = changes env "UI limited" Limited (fun () -> ui master) in
+          let* () = changes env "API limited" Limited (fun () -> api master) in
+          let log_in ?client password =
+            call_json env ?client
+              ~auth:(Basic ("owner@example.com", password))
+              `POST "/api/v1/tokens"
+              ~body:(`Assoc [ ("name", `String "cli") ])
+              ()
+          in
+          let* r = log_in owner_password in
+          let _ = expect "the login is not limited" 201 r in
+          (* From another address, where the login is limited first. *)
+          let client = "192.0.2.9:1234" in
+          let* () =
+            times 5 (fun () ->
+                let+ r = log_in ~client wrong_master in
+                ignore (expect "wrong login" 401 r))
+          in
+          let* r = log_in ~client owner_password in
+          let _ = expect "the login is limited" 429 r in
+          changes env "the master password is not" Changed (fun () ->
+              api ~client master));
+      test "one that reaches the limit in one place is refused in the other"
+        (fun env ->
+          let* api, ui = both_changes env in
+          let reach f client =
+            times 5 (fun () ->
+                changes env "wrong" Wrong (fun () -> f client wrong_master))
+          in
+          let api client c = api ~client c and ui client c = ui ~client c in
+          let a = "192.0.2.1:1" and b = "192.0.2.2:1" in
+          let* () = reach api a in
+          let* () =
+            changes env "API, then UI" Limited (fun () -> ui a master)
+          in
+          let* () = reach ui b in
+          changes env "UI, then API" Limited (fun () -> api b master));
+      test "the limit ends after 15 minutes" (fun env ->
+          let clock = ref (Ptime_clock.now ()) in
+          let env =
+            { env with api = { env.api with now = (fun () -> !clock) } }
+          in
+          let* api, ui = both_changes env in
+          let after seconds =
+            clock :=
+              Option.get (Ptime.add_span !clock (Ptime.Span.of_int_s seconds))
+          in
+          let* () =
+            times 5 (fun () ->
+                changes env "wrong" Wrong (fun () -> api wrong_master))
+          in
+          after (15 * 60);
+          let* () = changes env "API, before" Limited (fun () -> api master) in
+          let* () = changes env "UI, before" Limited (fun () -> ui master) in
+          after 1;
+          let* () = changes env "UI, after" Wrong (fun () -> ui wrong_master) in
+          changes env "API, after" Changed (fun () -> api master));
+      test "one owner's failures do not limit another" (fun env ->
+          let* api, ui = both_changes env in
+          let* _, token, password =
+            add_user env ~email:"bob@example.com" Owner
+          in
+          let* session = ui_session env ~email:"bob@example.com" ~password in
+          let* () =
+            times 5 (fun () ->
+                changes env "wrong" Wrong (fun () -> api wrong_master))
+          in
+          let* () = changes env "limited" Limited (fun () -> ui master) in
+          let* () =
+            changes env "another owner, in the API" Changed (fun () ->
+                change_in_api env token master)
+          in
+          let* () =
+            changes env "another owner, in the UI" Changed (fun () ->
+                change_in_ui env ~next:master session another_master)
+          in
+          changes env "limited still" Limited (fun () -> api master));
+    ]
 
 (* Passwords are hashed and checked in a thread, one at a time (ADR 051). *)
 
@@ -11265,6 +11457,10 @@ let access_tests =
             (fun () -> put "the first new one")
         in
         let _ = expect "another key" 403 answer in
+        let* () =
+          check_record "recorded" env
+            ("user.reauth_fail", "wrong_master_password")
+        in
         let+ k = Store.get_master_key env.store in
         Alcotest.(check string)
           "the other key is kept" "another" (Option.get (stored "key" k)).salt);
@@ -11293,6 +11489,7 @@ let () =
          ("approving proposals", approval_tests);
          ("OAuth slots", oauth_proposal_tests);
          ("confirming", reauth_tests);
+         ("master password", master_password_tests);
          ("agent tokens", agent_token_tests);
          ("token expiries", token_expiry_tests);
          ("scrypt", slot_tests);
