@@ -194,10 +194,13 @@ val list_users : t -> user list r
 
 val delete_user : t -> string -> unit r
 (** Refuses to delete the last owner. Revokes the active sessions that the user
-    made and deletes their run tokens, in the same transaction. *)
+    made and deletes their run tokens, agent tokens and unused link URLs, in the
+    same transaction. *)
 
 val set_instance_role : t -> string -> Role.instance -> user r
-(** By ID. Refuses to take the owner role from the last owner. *)
+(** By ID. Refuses to take the owner role from the last owner. A user who stops
+    being an owner loses the agent tokens and the unused link URLs that they
+    made, in the same transaction. *)
 
 val change_password :
   t -> user_id:string -> keep_hash:string option -> string -> unit r
@@ -281,12 +284,16 @@ val create_link_url :
   t ->
   user_id:string ->
   token_hash:string ->
-  created_by:string option ->
+  created_by:string ->
   expires_at:Ptime.t ->
   link_url r
 
 val find_link_url : t -> token_hash:string -> now:Ptime.t -> link_url option r
-(** One that has not expired. *)
+(** One that has not expired, and whose maker is still an owner. *)
+
+val count_link_urls : t -> now:Ptime.t -> (string * int) list r
+(** How many unused ones that have not expired each user made, by the user's ID.
+*)
 
 val redeem_link_url :
   t ->
@@ -297,7 +304,7 @@ val redeem_link_url :
   email:string option ->
   identity r
 (** Links the identity to the URL's user and deletes the URL, in one
-    transaction. [Not_found] if the URL was used or expired. *)
+    transaction. [Not_found] if {!find_link_url} would not find the URL. *)
 
 type api_token = {
   id : string;

@@ -1000,6 +1000,29 @@ let revoke_agent_tokens_of (module C : Caqti_lwt.CONNECTION) ~user_id ~reason =
     ((T.string ->. T.unit) "DELETE FROM agent_tokens WHERE created_by = ?")
     user_id
 
+(* The link URLs that the user made and nobody has used: [usable_link_url]
+   refuses them already, and they stay refused if the user is an owner again.
+   Those that expired are no loss to record. *)
+let revoke_link_urls_of (module C : Caqti_lwt.CONNECTION) ~user_id ~reason =
+  let*? urls =
+    C.collect_list
+      ((T.t2 T.string time ->* T.t2 T.string T.string)
+         {|SELECT u.id, u.email FROM identity_link_urls l
+           JOIN users u ON u.id = l.user_id
+           WHERE l.created_by = ? AND l.expires_at > ?
+           ORDER BY l.created_at, l.id|})
+      (user_id, now ())
+  in
+  List.iter
+    (fun (id, email) ->
+      record "user.link_url_delete" ~target_kind:"user" ~target_id:id
+        ~target_name:email
+        ~changes:[ ("reason", `String reason) ])
+    urls;
+  C.exec
+    ((T.string ->. T.unit) "DELETE FROM identity_link_urls WHERE created_by = ?")
+    user_id
+
 let delete_user pool id =
   use pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       transaction
@@ -1032,6 +1055,9 @@ let delete_user pool id =
             let*? () =
               revoke_agent_tokens_of c ~user_id:id ~reason:"user.delete"
             in
+            let*? () =
+              revoke_link_urls_of c ~user_id:id ~reason:"user.delete"
+            in
             C.exec ((T.string ->. T.unit) "DELETE FROM users WHERE id = ?") id)))
 
 let set_instance_role pool id role =
@@ -1056,7 +1082,10 @@ let set_instance_role pool id role =
                   ];
             let*? () =
               if u.instance_role = Role.Owner && role <> Role.Owner then
-                revoke_agent_tokens_of c ~user_id:id ~reason:"user.role"
+                let*? () =
+                  revoke_agent_tokens_of c ~user_id:id ~reason:"user.role"
+                in
+                revoke_link_urls_of c ~user_id:id ~reason:"user.role"
               else Lwt.return (Ok ())
             in
             let+? () =
@@ -1374,32 +1403,42 @@ let create_link_url pool ~user_id ~token_hash ~created_by ~expires_at =
         ?target_name:email
         ~changes:[ ("expires_at", time_json expires_at) ];
       C.exec
-        ((T.t4 link_url_t T.string (T.option T.string) time ->. T.unit)
+        ((T.t4 link_url_t T.string T.string time ->. T.unit)
            {|INSERT INTO identity_link_urls (id, user_id, expires_at, token_hash, created_by, created_at)
              VALUES (?, ?, ?, ?, ?, ?)|})
         (l, token_hash, created_by, now ()))
   |> Lwt_result.map (fun () -> l)
 
+(* One that has not expired, of a user who is still an owner: not one whose
+   maker is deleted, which has no [created_by]. *)
+let usable_link_url (module C : Caqti_lwt.CONNECTION) ~by value ~now =
+  let column = match by with `Id -> "l.id" | `Hash -> "l.token_hash" in
+  C.find_opt
+    ((T.t2 T.string time ->? link_url_t)
+       ({|SELECT l.id, l.user_id, l.expires_at FROM identity_link_urls l
+          JOIN users c ON c.id = l.created_by AND c.instance_role = 'owner'
+          WHERE |}
+      ^ column ^ " = ? AND l.expires_at > ?"))
+    (value, now)
+
 let find_link_url pool ~token_hash ~now =
+  use pool (fun c -> usable_link_url c ~by:`Hash token_hash ~now)
+
+let count_link_urls pool ~now =
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
-      C.find_opt
-        ((T.t2 T.string time ->? link_url_t)
-           {|SELECT id, user_id, expires_at FROM identity_link_urls
-             WHERE token_hash = ? AND expires_at > ?|})
-        (token_hash, now))
+      C.collect_list
+        ((time ->* T.t2 T.string T.int)
+           {|SELECT created_by, count(*) FROM identity_link_urls
+             WHERE created_by IS NOT NULL AND expires_at > ?
+             GROUP BY created_by|})
+        now)
 
 let redeem_link_url pool ~id ~now ~issuer ~subject ~email =
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
       transaction
         (module C)
         (fun () ->
-          let*? l =
-            C.find_opt
-              ((T.t2 T.string time ->? link_url_t)
-                 {|SELECT id, user_id, expires_at FROM identity_link_urls
-                   WHERE id = ? AND expires_at > ?|})
-              (id, now)
-          in
+          let*? l = usable_link_url (module C) ~by:`Id id ~now in
           match l with
           | None -> fail (Not_found "link URL")
           | Some l ->

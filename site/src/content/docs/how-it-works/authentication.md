@@ -208,8 +208,9 @@ keystile never matches users by email, and creates them only as below.
 A user links an identity from the account page, and stays logged in there
 until the provider sends the browser back. An owner can also give a
 user a link URL, `<public-url>/oidc/link#<code>`. It works once, for 24
-hours, and logs the user in. The code comes after `#` so that it stays out
-of the request log. Unlinking ends the user's UI sessions.
+hours, and logs the user in. It stops working when the owner who created it
+is deleted or is no longer an owner. The code comes after `#` so that it
+stays out of the request log. Unlinking ends the user's UI sessions.
 
 ### Creating users at their first login
 
@@ -348,7 +349,7 @@ stops working:
   shared agent then stops at once, so create its token as an owner that
   stays. The list of agent tokens shows who created each one, and the
   confirmation for deleting a user or taking the owner role away says how
-  many of their agent tokens go with it.
+  many of their agent tokens and unused link URLs go with it.
 
 It is for the proxy only. The Web API does not take it, so an agent with
 only an agent token cannot propose services. The

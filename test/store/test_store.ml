@@ -1127,7 +1127,7 @@ let users =
         let* l =
           ok "create"
             (Store.create_link_url db ~user_id:a.id ~token_hash:"lh"
-               ~created_by:None ~expires_at:(at 3600.))
+               ~created_by:a.id ~expires_at:(at 3600.))
         in
         let* found = ok "find" (Store.find_link_url db ~token_hash:"lh" ~now) in
         Alcotest.(check (option string))
@@ -1151,7 +1151,7 @@ let users =
         let* old =
           ok "expired"
             (Store.create_link_url db ~user_id:a.id ~token_hash:"old"
-               ~created_by:None ~expires_at:(at (-1.)))
+               ~created_by:a.id ~expires_at:(at (-1.)))
         in
         let* none =
           ok "find expired" (Store.find_link_url db ~token_hash:"old" ~now)
@@ -1166,7 +1166,7 @@ let users =
         let* l2 =
           ok "create 2"
             (Store.create_link_url db ~user_id:a.id ~token_hash:"l2"
-               ~created_by:None ~expires_at:(at 3600.))
+               ~created_by:a.id ~expires_at:(at 3600.))
         in
         let* () =
           expect_error "linked already" is_conflict
@@ -1175,6 +1175,106 @@ let users =
         in
         let+ kept = ok "kept" (Store.find_link_url db ~token_hash:"l2" ~now) in
         Alcotest.(check bool) "kept" true (kept <> None));
+    test "link URLs end when their maker is no longer an owner" (fun db ->
+        let user email =
+          ok email
+            (Store.create_user db ~email ~password_hash:"h" ~instance_role:Owner)
+        in
+        let now = Ptime_clock.now () in
+        let* first = user "first@example.com" in
+        let* bob = user "bob@example.com" in
+        let create ?(expires = 3600.) maker hash =
+          ok hash
+            (Store.create_link_url db ~user_id:bob.id ~token_hash:hash
+               ~created_by:maker ~expires_at:(at expires))
+        in
+        let found hash =
+          let+ l = ok "find" (Store.find_link_url db ~token_hash:hash ~now) in
+          l <> None
+        in
+        let redeem ?(subject = "s") (l : Store.link_url) =
+          Store.redeem_link_url db ~id:l.id ~now ~issuer:"https://idp.example"
+            ~subject ~email:None
+        in
+        let sql query id (module C : Caqti_lwt.CONNECTION) =
+          C.exec
+            Caqti_request.Infix.((Caqti_type.string ->. Caqti_type.unit) query)
+            id
+        in
+        let demoted = "UPDATE users SET instance_role = 'member' WHERE id = ?"
+        and deleted = "DELETE FROM users WHERE id = ?" in
+        let raw query id = ok query (Store.in_transaction db (sql query id)) in
+        let role role id =
+          Lwt.map ignore (ok "role" (Store.set_instance_role db id role))
+        in
+        let* firsts = create first.id "first's" in
+        let ended what change =
+          let* maker = user (what ^ "@example.com") in
+          let* l = create maker.id what in
+          let* before = found what in
+          Alcotest.(check bool) (what ^ ": before") true before;
+          (* Still an owner: nothing ends. *)
+          let* () = role Owner maker.id in
+          let* before = found what in
+          Alcotest.(check bool) (what ^ ": still an owner") true before;
+          let* () = change maker.id in
+          let* after = found what in
+          Alcotest.(check bool) (what ^ ": after") false after;
+          let+ () = expect_error what is_not_found (redeem l) in
+          (maker, l)
+        in
+        let* maker, l = ended "demoted" (role Member) in
+        let* () = role Owner maker.id in
+        let* () = expect_error "an owner again" is_not_found (redeem l) in
+        let* _ =
+          ended "no-access" (fun id ->
+              let* _ = create ~expires:(-1.) id "expired" in
+              role No_access id)
+        in
+        let* _ =
+          ended "deleted" (fun id -> ok "delete" (Store.delete_user db id))
+        in
+        (* The role is gone, and the URL is still there. *)
+        let* _ = ended "left-demoted" (raw demoted) in
+        let* _ = ended "left-deleted" (raw deleted) in
+        (* Saved by another server first. *)
+        let* () =
+          Lwt_list.iter_s
+            (fun query ->
+              let* maker =
+                user (string_of_int (Hashtbl.hash query) ^ "@example.com")
+              in
+              let* l = create maker.id query in
+              expect_error query is_not_found
+                (Test_db.while_locked db (sql query maker.id) (fun () ->
+                     redeem l)))
+            [ demoted; deleted ]
+        in
+        let* n = ok "count" (Store.count_link_urls db ~now) in
+        Alcotest.(check (option int))
+          "the first owner's" (Some 1)
+          (List.assoc_opt first.id n);
+        let* i = ok "the first owner's" (redeem firsts) in
+        Alcotest.(check string) "linked to" bob.id i.user_id;
+        let+ events =
+          ok "audit"
+            (Store.list_audit db
+               {
+                 Store.audit_filter with
+                 audit_action = Some "user.link_url_delete";
+               })
+        in
+        Alcotest.(check (list (pair (option string) string)))
+          "recorded"
+          [
+            (Some bob.email, {|{"reason":"user.delete"}|});
+            (Some bob.email, {|{"reason":"user.role"}|});
+            (Some bob.email, {|{"reason":"user.role"}|});
+          ]
+          (List.map
+             (fun (e : Store.audit_event) ->
+               (e.event_target_name, Yojson.Safe.to_string e.event_changes))
+             events));
     test "unlinking ends the user's UI sessions" (fun db ->
         let* a =
           ok "a"
@@ -2183,7 +2283,7 @@ let fill db =
   let* _ =
     ok "link url"
       (Store.create_link_url db ~user_id:u.id ~token_hash:"link"
-         ~created_by:(Some u.id) ~expires_at:(at 60.))
+         ~created_by:u.id ~expires_at:(at 60.))
   in
   let* () =
     ok "oidc flow"

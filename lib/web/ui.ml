@@ -5204,6 +5204,7 @@ let users_page (t : t) ?error ?form_error req =
   let me = current_user req in
   ok req (Store.list_identities t.store) (fun ids ->
       ok req (Store.list_agent_tokens t.store ()) @@ fun agent_tokens ->
+      ok req (Store.count_link_urls t.store ~now:(t.now ())) @@ fun link_urls ->
       ok req (Store.list_users t.store) (fun users ->
           let ids_of (u : Store.user) =
             List.filter (fun (i : Store.identity) -> i.user_id = u.id) ids
@@ -5211,18 +5212,23 @@ let users_page (t : t) ?error ?form_error req =
           (* What deleting the user or taking the owner role away also
              revokes. *)
           let with_tokens (u : Store.user) text =
-            match
+            let mine = u.id = me.id in
+            let tokens =
               List.length
                 (List.filter
                    (fun (k : Store.agent_token) -> k.created_by = Some u.id)
                    agent_tokens)
-            with
-            | 0 -> text
-            | n ->
-                text ^ " "
-                ^
-                if u.id = me.id then m.also_my_agent_tokens n
-                else m.also_agent_tokens n
+            and urls =
+              Option.value (List.assoc_opt u.id link_urls) ~default:0
+            in
+            let also n f = if n = 0 then [] else [ f n ] in
+            String.concat " "
+              (text
+               :: also tokens
+                    (if mine then m.also_my_agent_tokens
+                     else m.also_agent_tokens)
+              @ also urls
+                  (if mine then m.also_my_link_urls else m.also_link_urls))
           in
           render req ~place:(Outside Users) m.users
             [
@@ -5430,7 +5436,7 @@ let post_user_link_url (t : t) req =
   ok req
     (Store.get_user t.store (Dream.param req "id"))
     (fun u ->
-      let* r = Api.new_link_url t ~created_by:(Some (current_user req).id) u in
+      let* r = Api.new_link_url t ~created_by:(current_user req).id u in
       match r with
       | Error `No_provider -> Dream.empty `Not_Found
       | Error (`Store e) -> store_error req e

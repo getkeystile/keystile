@@ -741,7 +741,7 @@ let new_link_url t ~created_by (u : Store.user) =
 
 let post_link_urls t req =
   let*! u = Store.get_user t.store (Dream.param req "id") in
-  let* r = new_link_url t ~created_by:(Some (current_user req).id) u in
+  let* r = new_link_url t ~created_by:(current_user req).id u in
   match r with
   | Ok (url, expires_at) ->
       json ~status:`Created

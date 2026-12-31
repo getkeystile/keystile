@@ -9,7 +9,7 @@ keystile checks who sends a request, and their role, when the request arrives. T
 
 ## Decision
 
-A change is judged by the access at the time it is saved. `Store.as_actor` takes what the request showed (a token, a UI session, a password, an identity), the routes add the role they need, and `Store.transaction` checks both after it takes the write lock, before it writes. All that is checked changes only under that lock, so it holds until the commit. If the check fails, nothing is written or recorded, and the request is answered as if it had arrived without the access.
+A change is judged by the access at the time it is saved. `Store.as_actor` takes what the request showed (a token, a UI session, a password, an identity), the routes add the role they need, and `Store.transaction` checks both after it takes the write lock, before it writes. All that is checked changes only under that lock, so it holds until the commit. If the check fails, nothing is written or recorded, and the request is answered as if it had arrived without the access. A link URL is used by someone who is not logged in, so it is judged by its maker, who must still be an owner; deleting them, or taking the role away, also deletes their unused link URLs.
 
 ## Alternatives
 

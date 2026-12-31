@@ -2996,13 +2996,108 @@ let link_tests =
             Alcotest.(check int) "unknown" 410 p.status;
             let+ p = oidc_login env api idp ~subject:"bob-at-idp" in
             Alcotest.(check int) "bob logs in" 200 p.status));
+    test "a link URL ends when its maker is no longer an owner" (fun env ->
+        with_idp env (fun idp api ->
+            let* bob = add_user env "bob@example.com" in
+            let sql query (u : Store.user) (module C : Caqti_lwt.CONNECTION) =
+              C.exec
+                Caqti_request.Infix.(
+                  (Caqti_type.string ->. Caqti_type.unit) query)
+                u.id
+            in
+            let demoted =
+              "UPDATE users SET instance_role = 'member' WHERE id = ?"
+            and deleted = "DELETE FROM users WHERE id = ?" in
+            let now f request =
+              let* () = f in
+              request ()
+            in
+            let get r = Lwt.map (fun r -> ignore (Result.get_ok r)) r in
+            (* [change] is saved before what [request] saves. *)
+            let changes =
+              [
+                ( "demoted",
+                  fun (u : Store.user) request ->
+                    now
+                      (get (Store.set_instance_role env.store u.id Member))
+                      request );
+                ( "deleted",
+                  fun u request ->
+                    now (get (Store.delete_user env.store u.id)) request );
+                (* The role is gone, and the URL is still there. *)
+                ( "demoted, with the URL left",
+                  fun u request ->
+                    now
+                      (get (Store.in_transaction env.store (sql demoted u)))
+                      request );
+                ( "deleted, with the URL left",
+                  fun u request ->
+                    now
+                      (get (Store.in_transaction env.store (sql deleted u)))
+                      request );
+                ( "demoted by another server",
+                  fun u request ->
+                    Test_db.while_locked env.store (sql demoted u) request );
+                ( "deleted by another server",
+                  fun u request ->
+                    Test_db.while_locked env.store (sql deleted u) request );
+              ]
+            in
+            let new_code maker =
+              let+ url = Api.new_link_url api ~created_by:maker bob in
+              List.nth (String.split_on_char '#' (fst (Result.get_ok url))) 1
+            in
+            let open_url code =
+              go env api `POST "/oidc/link" ~form:[ ("code", code) ] ()
+            in
+            let identities () =
+              let+ l = Store.list_identities ~user_id:bob.id env.store in
+              List.length (Result.get_ok l)
+            in
+            let refused what (p : page) =
+              Alcotest.(check int) what 410 p.status;
+              Alcotest.(check (option string))
+                (what ^ ": no session") None p.cookie;
+              check_contains what p.text
+                "This link URL has been used or has expired."
+            in
+            let* first = owner_id env in
+            let* others = new_code first in
+            let* () =
+              Lwt_list.iteri_s
+                (fun i (what, change) ->
+                  let* maker =
+                    add_user env (Printf.sprintf "maker%d@example.com" i)
+                  in
+                  let* opened = new_code maker.id in
+                  let* unopened = new_code maker.id in
+                  let* p = open_url opened in
+                  Alcotest.(check int) "to the provider" 303 p.status;
+                  let* p =
+                    change maker (fun () ->
+                        callback env api idp ~subject:"bob-at-idp" p)
+                  in
+                  refused (what ^ ", at the provider") p;
+                  let* p = open_url unopened in
+                  refused (what ^ ", not opened yet") p;
+                  let+ n = identities () in
+                  Alcotest.(check int) (what ^ ": not linked") 0 n)
+                changes
+            in
+            (* Another owner's URL for the same user is as good as before. *)
+            let* p = open_url others in
+            let* p = callback env api idp ~subject:"bob-at-idp" p in
+            Alcotest.(check int) "another owner's" 200 p.status;
+            let+ n = identities () in
+            Alcotest.(check int) "linked" 1 n));
     test "an expired link URL is refused" (fun env ->
         with_idp env (fun _ api ->
             let* bob = add_user env "bob@example.com" in
+            let* maker = owner_id env in
             let* _ =
               Store.create_link_url env.store ~user_id:bob.id
                 ~token_hash:(Crypto.hash_token "old-code")
-                ~created_by:None
+                ~created_by:maker
                 ~expires_at:
                   (Option.get
                      (Ptime.sub_span (Ptime_clock.now ())
@@ -3016,7 +3111,8 @@ let link_tests =
         with_idp env (fun idp api ->
             let* _ = link env idp "alice" in
             let* bob = add_user env "bob@example.com" in
-            let* url = Api.new_link_url api ~created_by:None bob in
+            let* maker = owner_id env in
+            let* url = Api.new_link_url api ~created_by:maker bob in
             let code =
               let u, _ = Result.get_ok url in
               List.nth (String.split_on_char '#' u) 1
@@ -3303,6 +3399,14 @@ let add_user env ~email role =
       ~token_hash:(Crypto.hash_token token) ~expires_at:None
   in
   (u, token, password)
+
+let ui_session env ~email ~password =
+  let+ p =
+    ui env `POST "/login" ~form:[ ("email", email); ("password", password) ] ()
+  in
+  Alcotest.(check int) ("login " ^ email) 303 p.status;
+  let s = Option.get p.cookie in
+  (s, Ui.csrf_of_token s)
 
 (* The three kinds of tokens that may have an expiry. Each takes the body and
    the form of a token named "t", without the expiry, and counts its tokens. *)
@@ -3617,6 +3721,43 @@ let agent_token_tests =
         Alcotest.(check int)
           "revoked with the role" 0
           (List.length (Result.get_ok tokens)));
+    test "removing an owner warns of the link URLs they made" (fun env ->
+        let* session, _ = log_in env in
+        let* second, _, password =
+          add_user env ~email:"second@example.com" Owner
+        in
+        let* theirs, _ = ui_session env ~email:second.email ~password in
+        let users ?lang session =
+          let+ p = ui env ~session ?lang `GET "/users" () in
+          p.text
+        in
+        let make hash seconds =
+          Lwt.map
+            (fun r -> ignore (Result.get_ok r))
+            (Store.create_link_url env.store ~user_id:second.id ~token_hash:hash
+               ~created_by:second.id
+               ~expires_at:
+                 (Option.get
+                    (Ptime.add_span (Ptime_clock.now ())
+                       (Ptime.Span.of_int_s seconds))))
+        in
+        let* () = make "expired" (-1) in
+        let* text = users session in
+        if contains text "unused link URL" then
+          Alcotest.fail "a warning without a usable link URL";
+        let* () = make "one" 60 in
+        let* text = users session in
+        check_contains "one" text
+          "The unused link URL they created stops working too.";
+        let* () = make "two" 60 in
+        let* text = users session in
+        check_contains "two" text
+          "The 2 unused link URLs they created stop working too.";
+        let* text = users ~lang:"ja" session in
+        check_contains "ja" text "この人が作った未使用の結びつけ URL 2 件も使えなくなります。";
+        let+ text = users theirs in
+        check_contains "mine" text
+          "The 2 unused link URLs you created stop working too.");
     test "an agent token is made and revoked on the agent's page" (fun env ->
         let* session, csrf = log_in env in
         let post target form = ui env ~session ~csrf `POST target ~form () in
@@ -6438,7 +6579,8 @@ let login_record_tests =
       (fun env ->
         with_idp env (fun idp api ->
             let* bob, _, _ = add_user env ~email:"bob@example.com" Member in
-            let* url = Api.new_link_url api ~created_by:None bob in
+            let* maker = owner_id env in
+            let* url = Api.new_link_url api ~created_by:maker bob in
             let code =
               let u, _ = Result.get_ok url in
               List.nth (String.split_on_char '#' u) 1
@@ -6493,7 +6635,8 @@ let login_record_tests =
             check_events "nothing for a used code" [] events;
             (* An identity linked to another user. *)
             let* carol, _, _ = add_user env ~email:"carol@example.com" Member in
-            let* url = Api.new_link_url api ~created_by:None carol in
+            let* maker = owner_id env in
+            let* url = Api.new_link_url api ~created_by:maker carol in
             let code =
               let u, _ = Result.get_ok url in
               List.nth (String.split_on_char '#' u) 1
@@ -10126,14 +10269,6 @@ let new_user email =
       ("password", `String "a long password 1");
       ("instance_role", `String "owner");
     ]
-
-let ui_session env ~email ~password =
-  let+ p =
-    ui env `POST "/login" ~form:[ ("email", email); ("password", password) ] ()
-  in
-  Alcotest.(check int) ("login " ^ email) 303 p.status;
-  let s = Option.get p.cookie in
-  (s, Ui.csrf_of_token s)
 
 let users env =
   let+ l = Store.list_users env.store in

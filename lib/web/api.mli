@@ -292,7 +292,7 @@ val record_failed_reauth : t -> user_id:string -> string -> unit Lwt.t
 
 val new_link_url :
   t ->
-  created_by:string option ->
+  created_by:string ->
   Keystile_store.Store.user ->
   ( string * Ptime.t,
     [ `No_provider | `Store of Keystile_store.Store.error ] )

@@ -288,8 +288,10 @@ paths:
       summary: A one-time URL that links an identity to the user, returned once.
       description: |
         Whoever opens the URL and logs in with the OpenID Connect provider is
-        linked to the user, and logged in. It works once, for 24 hours. The
-        code is after `#`, so that it stays out of request logs.
+        linked to the user, and logged in. It works once, for 24 hours, and
+        stops working when the owner who created it is deleted or is no
+        longer an owner. The code is after `#`, so that it stays out of
+        request logs.
       responses:
         "201":
           description: The URL.
