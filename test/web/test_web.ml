@@ -9983,6 +9983,9 @@ let changes env what expected f =
 let times n f = Lwt_list.iter_s (fun _ -> f ()) (List.init n Fun.id)
 let wrong_master = "wrong password!"
 
+(* An email of a login that names the owner's master password. *)
+let like_master = "master password:owner@example.com"
+
 let master_password_tests =
   let each name (f : env -> attempt -> unit Lwt.t) =
     [
@@ -10061,6 +10064,28 @@ let master_password_tests =
           let _ = expect "the login is limited" 429 r in
           changes env "the master password is not" Changed (fun () ->
               api ~client master));
+      test "a login that succeeds does not start the count again" (fun env ->
+          let* api, _ = both_changes env in
+          let* _, _, password = add_user env ~email:like_master No_access in
+          let wrong () =
+            changes env "wrong" Wrong (fun () -> api wrong_master)
+          in
+          let* () = times 4 wrong in
+          let* _ = ui_session env ~email:like_master ~password in
+          let* () = wrong () in
+          changes env "limited" Limited (fun () -> api master));
+      test "logins that fail are not in the count" (fun env ->
+          let* api, _ = both_changes env in
+          let* () =
+            times 5 (fun () ->
+                let+ p =
+                  ui env `POST "/login"
+                    ~form:[ ("email", like_master); ("password", wrong_master) ]
+                    ()
+                in
+                Alcotest.(check int) "wrong login" 401 p.status)
+          in
+          changes env "changed" Changed (fun () -> api master));
       test "one that reaches the limit in one place is refused in the other"
         (fun env ->
           let* api, ui = both_changes env in

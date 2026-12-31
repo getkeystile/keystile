@@ -789,7 +789,7 @@ let dummy_hash t =
 let too_many_attempts = "too many failed attempts; try again later"
 
 let password_user t req ~email ~password =
-  let keys = Limiter.keys ~client:(Dream.client req) ~email in
+  let keys = Limiter.keys Login ~client:(Dream.client req) ~email in
   (* The attempt counts as failed until it succeeds. *)
   if not (Limiter.reserve t.limiter ~now:(t.now ()) keys) then
     Lwt.return (Error (`Too_many too_many_attempts))
@@ -2803,9 +2803,7 @@ let get_catalog _t _req =
 (* The current master password is tried under the limits of the login, on a key
    of its own for each user, and a failure is recorded. *)
 let change_master_password t req (u : Store.user) ~current ~next =
-  let keys =
-    Limiter.keys ~client:(Dream.client req) ~email:("master password:" ^ u.email)
-  in
+  let keys = Limiter.keys Master ~client:(Dream.client req) ~email:u.email in
   let failed reason e =
     let+ () = record_failed_reauth t ~user_id:u.id reason in
     Error e
