@@ -10086,6 +10086,30 @@ let master_password_tests =
                 Alcotest.(check int) "wrong login" 401 p.status)
           in
           changes env "changed" Changed (fun () -> api master));
+      test "one address has one limit for logins and the master password"
+        (fun env ->
+          let* api, change_ui = both_changes env in
+          let client = "192.0.2.9:1234" in
+          let* () =
+            Lwt_list.iter_s
+              (fun i ->
+                let email = Printf.sprintf "user-%d@example.com" i in
+                let+ p =
+                  ui env ~client `POST "/login"
+                    ~form:[ ("email", email); ("password", wrong_master) ]
+                    ()
+                in
+                Alcotest.(check int) "wrong login" 401 p.status)
+              (List.init 100 Fun.id)
+          in
+          let* () =
+            changes env "API limited" Limited (fun () -> api ~client master)
+          in
+          let* () =
+            changes env "UI limited" Limited (fun () ->
+                change_ui ~client master)
+          in
+          changes env "another address" Changed (fun () -> api master));
       test "one that reaches the limit in one place is refused in the other"
         (fun env ->
           let* api, ui = both_changes env in
