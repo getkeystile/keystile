@@ -96,7 +96,11 @@ type master_key = {
 val get_master_key : t -> master_key option r
 
 val set_master_key : t -> master_key -> unit r
-(** Writes the key, or replaces it: for a new master password. *)
+(** Writes the key, or replaces it, whatever it was. *)
+
+val replace_master_key : t -> old:master_key -> master_key -> bool r
+(** For a new master password: [false], and nothing is written, when the key is
+    no longer [old]. *)
 
 val create_master_key : t -> master_key -> bool r
 (** Writes the key if there is none, in one statement. [false] when there is one

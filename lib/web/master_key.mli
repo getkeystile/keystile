@@ -10,8 +10,6 @@ val min_password_length : int
 val check_password : string -> string -> (unit, string) result
 (** [check_password what password]. *)
 
-val store : Store.t -> Crypto.wrapped_dek -> (unit, string) result Lwt.t
-
 val create : Store.t -> Crypto.wrapped_dek -> (bool, string) result Lwt.t
 (** Stores the key if there is none. [false] when there is one already. *)
 

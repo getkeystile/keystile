@@ -1933,6 +1933,27 @@ let master_key =
     }
   in
   [
+    test "a master password replaces the one it was checked against" (fun db ->
+        let key n =
+          {
+            Store.kdf = "scrypt";
+            wrapped_dek = "dek " ^ n;
+            kdf_params = "params";
+            salt = "salt " ^ n;
+          }
+        in
+        let* first = ok "first" (Store.create_master_key db (key "1")) in
+        Alcotest.(check bool) "first" true first;
+        let* second =
+          ok "second" (Store.replace_master_key db ~old:(key "1") (key "2"))
+        in
+        Alcotest.(check bool) "second" true second;
+        let* third =
+          ok "third" (Store.replace_master_key db ~old:(key "1") (key "3"))
+        in
+        Alcotest.(check bool) "third" false third;
+        let+ k = ok "key" (Store.get_master_key db) in
+        Alcotest.(check bool) "the second" true (k = Some (key "2")));
     test "one of the keys written at once is kept" (fun db ->
         let one i =
           Test_db.with_second_store db (fun s ->

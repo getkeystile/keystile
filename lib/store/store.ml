@@ -599,25 +599,33 @@ let master_key_t =
   @@ T.proj T.octets (fun m -> m.wrapped_dek)
   @@ T.proj_end
 
-let get_master_key pool =
-  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
-      C.find_opt
-        ((T.unit ->? master_key_t)
-           "SELECT kdf, kdf_params, salt, wrapped_dek FROM master_key WHERE id \
-            = 1")
-        ())
+let find_master_key (module C : Caqti_lwt.CONNECTION) =
+  C.find_opt
+    ((T.unit ->? master_key_t)
+       "SELECT kdf, kdf_params, salt, wrapped_dek FROM master_key WHERE id = 1")
+    ()
 
-let set_master_key pool m =
-  write pool (fun (module C : Caqti_lwt.CONNECTION) ->
-      record "master_password.set" ~target_kind:"instance";
-      C.exec
-        ((T.t2 master_key_t time ->. T.unit)
-           {|INSERT INTO master_key (id, kdf, kdf_params, salt, wrapped_dek, created_at)
-             VALUES (1, ?, ?, ?, ?, ?)
-             ON CONFLICT (id) DO UPDATE SET
-               kdf = excluded.kdf, kdf_params = excluded.kdf_params,
-               salt = excluded.salt, wrapped_dek = excluded.wrapped_dek|})
-        (m, now ()))
+let write_master_key (module C : Caqti_lwt.CONNECTION) m =
+  record "master_password.set" ~target_kind:"instance";
+  C.exec
+    ((T.t2 master_key_t time ->. T.unit)
+       {|INSERT INTO master_key (id, kdf, kdf_params, salt, wrapped_dek, created_at)
+         VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           kdf = excluded.kdf, kdf_params = excluded.kdf_params,
+           salt = excluded.salt, wrapped_dek = excluded.wrapped_dek|})
+    (m, now ())
+
+let get_master_key pool = use pool find_master_key
+let set_master_key pool m = write pool (fun c -> write_master_key c m)
+
+let replace_master_key pool ~old m =
+  write pool (fun c ->
+      let*? current = find_master_key c in
+      if current <> Some old then Lwt.return (Ok false)
+      else
+        let+? () = write_master_key c m in
+        true)
 
 (* One statement, so that of inits run at once only one writes the key;
    only that one is recorded. *)

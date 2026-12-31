@@ -44,10 +44,10 @@ let with_env f =
   let raw_dek = Crypto.random 32 in
   let dek = Result.get_ok (Crypto.key_of_string raw_dek) in
   let* r =
-    Master_key.store store
+    Master_key.create store
       (Crypto.wrap_dek ~params:fast ~password:master raw_dek)
   in
-  Result.get_ok r;
+  Alcotest.(check bool) "the master key" true (Result.get_ok r);
   let* _ = Ca.load_or_create store dek in
   let* u =
     Store.create_user store ~email:"owner@example.com"
