@@ -9,9 +9,14 @@ val create : unit -> t
 
 type key
 
-val keys : client:string -> email:string -> key list
+type password =
+  | Login  (** a user's own password *)
+  | Master  (** the master password, as a user gives it *)
+
+val keys : password -> client:string -> email:string -> key list
 (** The keys of an attempt: its email, its client address (from [Dream.client])
-    and email together, and its client address. *)
+    and email together, and its client address. Each password has its own keys
+    of the first two, and all share that of the address. *)
 
 val reserve : t -> now:Ptime.t -> key list -> bool
 (** Whether an attempt may go on. If so, it is counted as failed at once, so

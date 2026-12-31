@@ -97,7 +97,9 @@ keystile does not have.
 keystile limits failed logins within 15 minutes. The same limits, with
 the same counts, apply to the password given to `POST /api/v1/tokens` or
 `PUT /api/v1/me/password`, and to the user's own password when the Web UI
-asks for it again.
+asks for it again. The current master password, given to the Web UI or to
+`PUT /api/v1/master-password`, has the same limits, with counts of its own
+except that of one address.
 
 | Counted per | Failures allowed in 15 minutes |
 |---|---|

@@ -41,12 +41,21 @@ let network client =
 let client_key client = "client:" ^ network client
 
 type key = { name : string; limit : int }
+type password = Login | Master
 
-let keys ~client ~email =
+(* The password is in the names before the email, which a login gives as it
+   likes, so no email gives the name of another password. *)
+let keys password ~client ~email =
   let email = String.lowercase_ascii email in
+  let of_password =
+    match password with Login -> "" | Master -> "master-password-"
+  in
   [
-    { name = "email:" ^ email; limit = max_email_failures };
-    { name = "pair:" ^ network client ^ "\000" ^ email; limit = max_failures };
+    { name = of_password ^ "email:" ^ email; limit = max_email_failures };
+    {
+      name = of_password ^ "pair:" ^ network client ^ "\000" ^ email;
+      limit = max_failures;
+    };
     { name = client_key client; limit = max_client_failures };
   ]
 
