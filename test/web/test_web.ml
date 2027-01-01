@@ -3173,6 +3173,51 @@ let link_tests =
             Alcotest.(check int) "unlinked" 303 p.status;
             let+ p = ui env ~session `GET "/vaults" () in
             Alcotest.(check int) "still logged in" 200 p.status));
+    test
+      "the menu names the account to unlink, and the dialog's button does not"
+      (fun env ->
+        let* bob = add_user env "bob@example.com" in
+        let* ids =
+          Lwt_list.map_s
+            (fun email ->
+              Lwt.map Result.get_ok
+                (Store.link_identity env.store ~user_id:bob.id
+                   ~issuer:"https://idp.test" ~subject:("sub of " ^ email)
+                   ~email:(Some email)))
+            [ "bob@idp.example"; "bob.at.work@idp.example" ]
+        in
+        let* session, _ = log_in env in
+        Lwt_list.iter_s
+          (fun (lang, unlink, question) ->
+            let+ p = ui env ~session ~lang `GET "/users" () in
+            List.iter
+              (fun (i : Store.identity) ->
+                let email = Option.get i.email in
+                let form =
+                  let start =
+                    find_from p.text 0
+                      (Printf.sprintf
+                         {|action="/users/%s/identities/%s/delete"|} bob.id i.id)
+                  in
+                  String.sub p.text start
+                    (find_from p.text start "</form>" - start)
+                in
+                let check what =
+                  check_contains
+                    (Printf.sprintf "%s, %s, %s" lang email what)
+                    form
+                in
+                check "the menu's item"
+                  (Printf.sprintf ">%s: %s</button>" unlink email);
+                check "the dialog's question"
+                  (Printf.sprintf {|data-hx-confirm="%s|} (question email));
+                check "the dialog's button"
+                  (Printf.sprintf {|data-confirm-label="%s"|} unlink))
+              ids)
+          [
+            ("en", "Unlink", Printf.sprintf "Unlink %s?");
+            ("ja", "結びつけを外す", Printf.sprintf "%s の結びつけを外しますか？");
+          ]);
     test "identities and link URLs in the API" (fun env ->
         with_idp env (fun idp api ->
             let env' = { env with api } in

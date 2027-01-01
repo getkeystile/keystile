@@ -649,9 +649,13 @@ let row_menu (m : I18n.t) items =
         ];
     ]
 
-let menu_post req ?confirm ?(danger = false) ?(fields = []) path label =
+(* The button of the confirmation says [label], or [confirm_label] when
+   [label] has a name in it, which the question says too. *)
+let menu_post req ?confirm ?confirm_label ?(danger = false) ?(fields = []) path
+    label =
   post_form req ?confirm
-    ?confirm_label:(Option.map (fun _ -> label) confirm)
+    ?confirm_label:
+      (Option.map (fun _ -> Option.value confirm_label ~default:label) confirm)
     path
     (List.map
        (fun (k, v) -> input [ type_ "hidden"; name "%s" k; value "%s" v ])
@@ -5374,6 +5378,7 @@ let users_page (t : t) ?error ?form_error req =
                                                m.confirm_unlink_mine
                                              else m.confirm_unlink)
                                               shown))
+                                      ~confirm_label:m.unlink
                                       (Printf.sprintf
                                          "/users/%s/identities/%s/delete" u.id
                                          i.id)

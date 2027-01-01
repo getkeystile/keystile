@@ -413,6 +413,11 @@ table.list { width: 100%; border-collapse: separate; border-spacing: 0; }
   background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer; text-align: left;
   white-space: nowrap;
 }
+/* As wide as its longest item, up to the room on the left of the ⋯: the
+   screen's, or on a wide one the page's, which has a width of its own. An
+   item that is longer, such as one with an email, takes more lines. */
+.rowmenu .menu { width: max-content; max-width: min(calc(100vw - 72px), 960px); }
+.rowmenu .menu a, .rowmenu .menu button { padding: 6px 10px; white-space: normal; overflow-wrap: anywhere; }
 .menu a:hover, .menu button:hover { background: var(--bg-page); text-decoration: none; }
 .menu .danger { color: var(--danger); }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
