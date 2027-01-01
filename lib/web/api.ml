@@ -736,19 +736,42 @@ let new_link_url t ~created_by (u : Store.user) =
           (String.length callback - String.length "/callback")
       in
       Result.map
-        (fun (l : Store.link_url) -> (base ^ "/link#" ^ code, l.expires_at))
+        (fun l -> (base ^ "/link#" ^ code, l))
         (Result.map_error (fun e -> `Store e) r)
+
+let link_url_fields (l : Store.link_url) =
+  [
+    ("id", str l.id);
+    ("user_id", str l.user_id);
+    ("email", str l.email);
+    ("created_by", str l.created_by_email);
+    ("created_at", time l.created_at);
+    ("expires_at", time l.expires_at);
+  ]
 
 let post_link_urls t req =
   let*! u = Store.get_user t.store (Dream.param req "id") in
   let* r = new_link_url t ~created_by:(current_user req).id u in
   match r with
-  | Ok (url, expires_at) ->
-      json ~status:`Created
-        (`Assoc [ ("url", str url); ("expires_at", time expires_at) ])
+  | Ok (url, l) ->
+      json ~status:`Created (`Assoc (link_url_fields l @ [ ("url", str url) ]))
   | Error `No_provider ->
       error `Conflict "conflict" "the server has no OpenID Connect provider"
   | Error (`Store e) -> store_error e
+
+let get_link_urls t req =
+  let*! urls = Store.list_link_urls t.store ~now:(t.now ()) in
+  page req
+    ~key:(fun (l : Store.link_url) ->
+      Ptime.to_rfc3339 ~frac_s:6 l.created_at ^ l.id)
+    (fun l -> `Assoc (link_url_fields l))
+    urls
+
+let delete_link_url t req =
+  let*! () =
+    Store.delete_link_url t.store ~now:(t.now ()) (Dream.param req "id")
+  in
+  no_content ()
 
 let delete_user t req =
   let*! () = Store.delete_user t.store (Dream.param req "id") in
@@ -2956,6 +2979,8 @@ let table =
       owners,
       delete_user_identity );
     (`POST, "/api/v1/users/{id}/link-urls", owners, post_link_urls);
+    (`GET, "/api/v1/link-urls", owners, get_link_urls);
+    (`DELETE, "/api/v1/link-urls/{id}", owners, delete_link_url);
     (`GET, "/api/v1/me/identities", users, get_my_identities);
     (`DELETE, "/api/v1/me/identities/{id}", users, delete_my_identity);
     (`PUT, "/api/v1/me/password", users, put_password);
