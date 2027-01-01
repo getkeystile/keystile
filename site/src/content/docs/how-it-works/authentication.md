@@ -241,7 +241,9 @@ keystile never matches users by email, and creates them only as below.
 A user links an identity from the account page, and stays logged in there
 until the provider sends the browser back. An owner can also give a
 user a link URL, `<public-url>/oidc/link#<code>`. It works once, for 24
-hours, and logs the user in. It stops working when the owner who created it
+hours, and logs the user in. Until the link URL is used, every owner sees on
+the user's page who created it and when it expires, and can revoke it there
+or in the Web API. It also stops working when the owner who created it
 changes their password, has an identity unlinked, is deleted or is no longer
 an owner. The code comes after `#` so that it stays out of the request log.
 Unlinking ends the user's UI sessions and the unused link URLs they created.

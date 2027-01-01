@@ -115,7 +115,7 @@ from the checks shared with the Web API, are shown in English.
 | Vault | The tabs below. |
 | Service form | Host, port (empty or 443 means HTTPS on 443 only), path prefix, the auth type and its fields, substitutions and where they apply, and whether it is enabled. Credential keys are chosen from the vault's keys. A new service can start from a template, which fills the form and links the provider's document. |
 | Agents | Agents, their vaults and active sessions. Create, delete, create a session (the token and the environment are shown once), revoke one, and create or revoke run tokens (shown once). Owners also create or revoke agent tokens (shown once), and see who created each. |
-| Users | Users, their roles and their linked accounts. Create one with a role, change the role, delete, create a link URL (shown once), unlink. |
+| Users | Users, their roles, their linked accounts and how many unused link URLs each has. Create one with a role, change the role, delete. On a user's page, also unlink an account, create or revoke link URLs (shown once), and see who created each. |
 | Account | [Change the password](/keystile/how-it-works/authentication/#changing-a-password). Create API tokens (shown once) and revoke them. Link and unlink accounts. |
 | Audit | The record of changes, filtered by who, what and on what. |
 | Settings | Change the master password, the log's retention and the record's retention. Download the CA certificate. |
