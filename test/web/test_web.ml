@@ -3141,6 +3141,11 @@ let link_tests =
             let* session, csrf = log_in env in
             let* p = ui ~api_of:(fun _ -> api) env ~session `GET "/users" () in
             check_contains "listed" p.text "bob@idp.example";
+            let page = "/users/" ^ bob.id in
+            check_contains "the user's page" p.text
+              (Printf.sprintf {|href="%s"|} page);
+            let* p = ui ~api_of:(fun _ -> api) env ~session `GET page () in
+            check_contains "listed there" p.text "bob@idp.example";
             check_contains "link URL" p.text "Create link URL";
             let* p =
               ui
@@ -3150,18 +3155,21 @@ let link_tests =
                 ~form:[] ()
             in
             Alcotest.(check int) "unlinked" 303 p.status;
+            Alcotest.(check (option string)) "back" (Some page) p.location;
             let* p = ui env ~session:bob_session `GET "/vaults" () in
             Alcotest.(check (option string))
               "bob is out" (Some "/login") p.location;
             let+ p = oidc_login env api idp ~subject:"bob-at-idp" in
             Alcotest.(check int) "and cannot log in" 403 p.status));
-    test "an owner unlinking themselves from the users page stays logged in"
+    test "an owner unlinking themselves from their user page stays logged in"
       (fun env ->
         with_idp env (fun idp api ->
             let* u = owner env in
             let* i = link env idp "alice" in
             let* session, csrf = log_in env in
-            let* p = ui ~api_of:(fun _ -> api) env ~session `GET "/users" () in
+            let* p =
+              ui ~api_of:(fun _ -> api) env ~session `GET ("/users/" ^ u.id) ()
+            in
             check_contains "own confirmation" p.text "Your other sessions";
             let* p =
               ui
@@ -3174,8 +3182,8 @@ let link_tests =
             let+ p = ui env ~session `GET "/vaults" () in
             Alcotest.(check int) "still logged in" 200 p.status));
     test
-      "the menu names the account to unlink, and the dialog's button does not"
-      (fun env ->
+      "the question names the account to unlink, and the dialog's button does \
+       not" (fun env ->
         let* bob = add_user env "bob@example.com" in
         let* ids =
           Lwt_list.map_s
@@ -3189,7 +3197,7 @@ let link_tests =
         let* session, _ = log_in env in
         Lwt_list.iter_s
           (fun (lang, unlink, question) ->
-            let+ p = ui env ~session ~lang `GET "/users" () in
+            let+ p = ui env ~session ~lang `GET ("/users/" ^ bob.id) () in
             List.iter
               (fun (i : Store.identity) ->
                 let email = Option.get i.email in
@@ -3207,8 +3215,7 @@ let link_tests =
                     (Printf.sprintf "%s, %s, %s" lang email what)
                     form
                 in
-                check "the menu's item"
-                  (Printf.sprintf ">%s: %s</button>" unlink email);
+                check "the menu's item" (Printf.sprintf ">%s</button>" unlink);
                 check "the dialog's question"
                   (Printf.sprintf {|data-hx-confirm="%s|} (question email));
                 check "the dialog's button"
@@ -3907,6 +3914,8 @@ let expected_api_routes =
     ("DELETE", "/api/v1/users/{id}", "owner");
     ("DELETE", "/api/v1/users/{id}/identities/{identity}", "owner");
     ("POST", "/api/v1/users/{id}/link-urls", "owner");
+    ("GET", "/api/v1/link-urls", "owner");
+    ("DELETE", "/api/v1/link-urls/{id}", "owner");
     ("GET", "/api/v1/me/identities", "no-access");
     ("DELETE", "/api/v1/me/identities/{id}", "no-access");
     ("PUT", "/api/v1/me/password", "no-access");
@@ -4016,9 +4025,11 @@ let expected_ui_routes =
     ("POST", "/agents/:agent/delete", "member, manages the agent");
     ("GET", "/users", "owner");
     ("POST", "/users", "owner");
+    ("GET", "/users/:id", "owner");
     ("POST", "/users/:id/role", "owner");
     ("POST", "/users/:id/delete", "owner");
     ("POST", "/users/:id/link-url", "owner");
+    ("POST", "/users/:id/link-urls/:link/delete", "owner");
     ("POST", "/users/:id/identities/:identity/delete", "owner");
     ("GET", "/account", "no-access");
     ("POST", "/account/password", "no-access");
@@ -4285,8 +4296,8 @@ let role_tests =
                 (if deletes route then List.rev callers else callers))
             routes
         in
-        (* 57 routes that need a token, by 10 callers. *)
-        Alcotest.(check int) "calls" 570 !checked;
+        (* 59 routes that need a token, by 10 callers. *)
+        Alcotest.(check int) "calls" 590 !checked;
         Lwt.return_unit);
     test "a new user has no access unless given a role" (fun env ->
         let create email extra =
@@ -4485,8 +4496,8 @@ let role_tests =
                 users)
             routes
         in
-        (* 63 pages by 7 users. *)
-        Alcotest.(check int) "calls" 441 !checked;
+        (* 65 pages by 7 users. *)
+        Alcotest.(check int) "calls" 455 !checked;
         Lwt.return_unit);
     test "the UI shows each role only what it can do" (fun env ->
         let* _, _, member_password =
@@ -5938,11 +5949,17 @@ let audit_tests =
         in
         let* () =
           with_idp env (fun _ api ->
-              let+ _ =
+              let* j =
                 call_r ~api
                   ("POST", "/api/v1/users/{id}/link-urls")
                   (Printf.sprintf "/api/v1/users/%s/link-urls" two)
                   201
+              in
+              let+ _ =
+                call_r
+                  ("DELETE", "/api/v1/link-urls/{id}")
+                  ("/api/v1/link-urls/" ^ to_string (member "id" j))
+                  204
               in
               ())
         in
@@ -6451,6 +6468,17 @@ let audit_tests =
                     Alcotest.(check bool) "link URL" true (p.status < 400))
               in
               ())
+        in
+        let* urls =
+          Lwt.map Result.get_ok
+            (Store.list_link_urls ~user_id:two env.store
+               ~now:(Ptime_clock.now ()))
+        in
+        let* _ =
+          post "/users/:id/link-urls/:link/delete"
+            (Printf.sprintf "/users/%s/link-urls/%s/delete" two
+               (List.hd urls : Store.link_url).id)
+            []
         in
         let* _ = post "/users/:id/delete" ("/users/" ^ two ^ "/delete") [] in
         let* _ =
@@ -10930,9 +10958,9 @@ let unlink_link_url_tests =
         `Self,
         `Ui,
         page (fun _ -> Printf.sprintf "/account/identities/%s") );
-      ("their own, on the users page", `Self, `Ui, page users);
+      ("their own, on their user page", `Self, `Ui, page users);
       ("another owner, in the API", `Other, `Api, api `Other api_users);
-      ("another owner, on the users page", `Other, `Ui, page users);
+      ("another owner, on the user's page", `Other, `Ui, page users);
     ]
   @ [
       test "the confirmation of unlinking counts the link URLs" (fun env ->
@@ -10964,8 +10992,8 @@ let unlink_link_url_tests =
                   p.text
                   (Printf.sprintf {|data-hx-confirm="%s"|} text))
               [
-                ("/users", session, theirs);
-                ("/users", own, mine);
+                ("/users/" ^ u.id, session, theirs);
+                ("/users/" ^ u.id, own, mine);
                 ("/account", own, mine);
               ]
           in
@@ -10998,6 +11026,832 @@ let unlink_link_url_tests =
                この人が作った未使用の結びつけ URL（2 件）も使えなくなります。"
             "maker-at-idp の結びつけを外しますか？ほかの Web UI のセッションは終わります。 あなたが作った未使用の結びつけ \
              URL（2 件）も使えなくなります。");
+    ]
+
+(* A user's page, and revoking there the unused link URLs for the user. *)
+let bob_email = "bob@example.com"
+
+let new_link_url env ?(seconds = 3600) ~code created_by (u : Store.user) =
+  Lwt.map (stored "link URL")
+    (Store.create_link_url env.store ~user_id:u.id
+       ~token_hash:(Crypto.hash_token code) ~created_by
+       ~expires_at:
+         (Option.get
+            (Ptime.add_span (Ptime_clock.now ()) (Ptime.Span.of_int_s seconds))))
+
+let revoke_path (l : Store.link_url) =
+  Printf.sprintf "/users/%s/link-urls/%s/delete" l.user_id l.id
+
+let usable env code =
+  let+ l =
+    Store.find_link_url env.store ~token_hash:(Crypto.hash_token code)
+      ~now:(Ptime_clock.now ())
+  in
+  stored "link URL" l <> None
+
+let check_absent what text sub =
+  if contains text sub then Alcotest.failf "%s: %S in the page" what sub
+
+let no_longer = "This link URL was already used or revoked, or it expired."
+
+let user_page_tests =
+  [
+    test "only an owner opens a user's page" (fun env ->
+        let* bob, _, bobs = add_user env ~email:bob_email Member in
+        let* _, _, anns = add_user env ~email:"ann@example.com" No_access in
+        let path = "/users/" ^ bob.id in
+        let* bob_session, _ = ui_session env ~email:bob_email ~password:bobs in
+        let* ann_session, _ =
+          ui_session env ~email:"ann@example.com" ~password:anns
+        in
+        let* session, _ = log_in env in
+        let* () =
+          Lwt_list.iter_s
+            (fun (what, session, path, status) ->
+              let+ p = ui env ~session `GET path () in
+              Alcotest.(check int) what status p.status;
+              if session = ann_session then check_absent what p.text bob_email)
+            [
+              ("an owner", session, path, 200);
+              ("an owner, no such user", session, "/users/nobody", 404);
+              ("another user", ann_session, path, 403);
+              ("a member, no such user", bob_session, "/users/nobody", 403);
+            ]
+        in
+        let* p = ui env ~session:bob_session `GET path () in
+        Alcotest.(check int) "the user" 403 p.status;
+        let+ p = ui env `GET path () in
+        Alcotest.(check int) "not logged in" 303 p.status;
+        Alcotest.(check bool)
+          "to log in" true
+          (String.starts_with ~prefix:"/login" (Option.get p.location)));
+    test "without a provider, a user's page has what is left of one" (fun env ->
+        let* bob, _, _ = add_user env ~email:bob_email Member in
+        let* owner = owner_id env in
+        let* session, csrf = log_in env in
+        let path = "/users/" ^ bob.id in
+        let* p = ui env ~session `GET path () in
+        List.iter
+          (check_absent "nothing left" p.text)
+          [ " accounts</h2>"; "Unused link URLs"; "Create link URL" ];
+        List.iter
+          (check_contains "the rest" p.text)
+          [ "Change the role to Owner"; "Delete this user" ];
+        let* _ =
+          Lwt.map (stored "link")
+            (Store.link_identity env.store ~user_id:bob.id
+               ~issuer:"https://idp.test" ~subject:"bob-at-idp" ~email:None)
+        in
+        let* l = new_link_url env ~code:"left" owner bob in
+        let* p = ui env ~session `GET path () in
+        List.iter
+          (check_contains "left" p.text)
+          [
+            "OIDC accounts</h2>";
+            "bob-at-idp";
+            "Unused link URLs</h2>";
+            revoke_path l;
+          ];
+        check_absent "left" p.text "Create link URL";
+        let* p = ui env ~session ~csrf `POST (revoke_path l) ~form:[] () in
+        Alcotest.(check int) "revoked" 303 p.status;
+        let* there = usable env "left" in
+        Alcotest.(check bool) "gone" false there;
+        let+ p = ui env ~session `GET path () in
+        check_absent "after" p.text "Unused link URLs");
+    test "an owner's own page" (fun env ->
+        let* ann, _, password = add_user env ~email:"ann@example.com" Owner in
+        let* session, csrf = ui_session env ~email:ann.email ~password in
+        let path = "/users/" ^ ann.id in
+        let* p = ui env ~session `GET path () in
+        check_contains "you" p.text {|<span class="tag">You</span>|};
+        check_contains "the question" p.text
+          {|data-hx-confirm="Give up the owner role?|};
+        check_absent "does not delete oneself" p.text (path ^ "/delete");
+        let* other = owner_id env in
+        let* p = ui env ~session `GET ("/users/" ^ other) () in
+        check_absent "another's" p.text {|<span class="tag">You</span>|};
+        check_contains "another's" p.text ("/users/" ^ other ^ "/delete");
+        let+ p =
+          ui env ~session ~csrf `POST (path ^ "/role")
+            ~form:[ ("instance_role", "member"); ("from", "user") ]
+            ()
+        in
+        Alcotest.(check (option string))
+          "without the role" (Some "/vaults") p.location);
+    test "a user's page has only their rows, and asks what Users asks"
+      (fun env ->
+        let* bob, _, _ = add_user env ~email:bob_email Member in
+        let* ann, _, _ = add_user env ~email:"ann@example.com" Owner in
+        let link (u : Store.user) subject =
+          Lwt.map (stored "link")
+            (Store.link_identity env.store ~user_id:u.id
+               ~issuer:"https://idp.test" ~subject ~email:None)
+        in
+        let* _ = link bob "bob-at-idp" in
+        let* _ = link ann "ann-at-idp" in
+        let* bobs = new_link_url env ~code:"bob's" ann.id bob in
+        let* anns = new_link_url env ~code:"ann's" ann.id ann in
+        let* session, _ = log_in env in
+        let+ p = ui env ~session `GET ("/users/" ^ ann.id) () in
+        let also = "The 2 unused link URLs they created stop working too." in
+        List.iter
+          (check_contains "ann's" p.text)
+          [
+            "Role: Owner";
+            "ann-at-idp";
+            revoke_path anns;
+            {|data-hx-confirm="Take the owner role from ann@example.com?|};
+            "vaults and agents. " ^ also;
+            {|data-hx-confirm="Delete the user ann@example.com? |} ^ also;
+          ];
+        List.iter (check_absent "bob's" p.text) [ "bob-at-idp"; bobs.id ]);
+    test "Users counts the unused link URLs for each user" (fun env ->
+        let* bob, _, _ = add_user env ~email:bob_email Member in
+        let* ann, _, _ = add_user env ~email:"ann@example.com" Owner in
+        let* owner = owner_id env in
+        let* session, _ = log_in env in
+        let check what ?lang expected =
+          let+ p = ui env ~session ?lang `GET "/users" () in
+          Alcotest.(check int) (what ^ ": status") 200 p.status;
+          Alcotest.(check int)
+            (what ^ ": in one row")
+            (if expected = None then 0 else 1)
+            (List.fold_left
+               (fun n text -> n + count_of p.text text)
+               0
+               [ "unused link URL<"; "unused link URLs<"; " 件<" ]);
+          Option.iter
+            (fun n ->
+              (* From bob's row to the next. *)
+              let row = find_from p.text 0 ("/users/" ^ bob.id) in
+              let row =
+                String.sub p.text row (find_from p.text row "</tr>" - row)
+              in
+              check_contains what row (">" ^ n ^ "<"))
+            expected
+        in
+        let* () = check "none" None in
+        let* _ = new_link_url env ~code:"expired" ~seconds:(-1) owner bob in
+        let* _ = new_link_url env ~code:"ann's" ann.id bob in
+        let* () = check "by ann" (Some "1 unused link URL") in
+        let* _ =
+          Lwt.map (stored "role")
+            (Store.set_instance_role env.store ann.id Member)
+        in
+        let* () = check "ann is a member" None in
+        let* _ = new_link_url env ~code:"one" owner bob in
+        let* () = check "one" (Some "1 unused link URL") in
+        let* _ = new_link_url env ~code:"two" owner bob in
+        let* () = check "two" (Some "2 unused link URLs") in
+        check "Japanese" ~lang:"ja" (Some "未使用の結びつけ URL 2 件"));
+    test "what is done on a user's page comes back to it" (fun env ->
+        with_idp env (fun _ api ->
+            let* bob, _, _ = add_user env ~email:bob_email Member in
+            let* session, csrf = log_in env in
+            let path = "/users/" ^ bob.id in
+            let get path =
+              let+ p = ui ~api_of:(fun _ -> api) env ~session `GET path () in
+              Alcotest.(check int) path 200 p.status;
+              p.text
+            and post path form =
+              ui ~api_of:(fun _ -> api) env ~session ~csrf `POST path ~form ()
+            in
+            let back what (p : page) =
+              Alcotest.(check int) what 303 p.status;
+              Alcotest.(check (option string)) what (Some path) p.location
+            in
+            let* text = get path in
+            check_contains "none" text "No unused link URLs.";
+            let* p = post (path ^ "/link-url") [] in
+            Alcotest.(check int) "created" 200 p.status;
+            check_contains "back" p.text
+              (Printf.sprintf {|href="%s">Back to the user</a>|} path);
+            let code = link_code p.text in
+            let* l =
+              Lwt.map (stored "list")
+                (Store.list_link_urls env.store ~now:(Ptime_clock.now ()))
+            in
+            let l = List.hd l in
+            let* text = get path in
+            List.iter
+              (check_contains "listed" text)
+              [
+                Printf.sprintf {|action="%s"|} (revoke_path l);
+                "by owner@example.com<";
+                "data-hx-confirm=\"Revoke the link URL that expires at 20";
+                {|data-confirm-label="Revoke"|};
+              ];
+            let* p = post (revoke_path l) [] in
+            back "revoked" p;
+            let* text = get path in
+            check_contains "none again" text "No unused link URLs.";
+            let* p =
+              go env api `POST "/oidc/link" ~form:[ ("code", code) ] ()
+            in
+            Alcotest.(check int) "no longer works" 410 p.status;
+            (* The users page has the form of the role too. *)
+            check_contains "the form" text
+              {|<input type="hidden" name="from" value="user">|};
+            let* p =
+              post (path ^ "/role")
+                [ ("instance_role", "no-access"); ("from", "user") ]
+            in
+            back "the role" p;
+            let* p = post (path ^ "/role") [ ("instance_role", "member") ] in
+            Alcotest.(check (option string))
+              "the role, on the users page" (Some "/users") p.location;
+            let* owner = owner_id env in
+            let* () =
+              Lwt_list.iter_s
+                (fun (from, title) ->
+                  let+ p =
+                    post
+                      ("/users/" ^ owner ^ "/role")
+                      (("instance_role", "member") :: from)
+                  in
+                  Alcotest.(check int) title 200 p.status;
+                  check_contains title p.text
+                    "the last owner cannot stop being an owner";
+                  check_contains title p.text ("<title>" ^ title))
+                [ ([ ("from", "user") ], "owner@example.com"); ([], "Users") ]
+            in
+            let+ p = post (path ^ "/delete") [] in
+            Alcotest.(check (option string))
+              "deleted" (Some "/users") p.location));
+    test "a link URL that no longer works is not revoked" (fun env ->
+        let* bob, _, _ = add_user env ~email:bob_email Member in
+        let* ann, _, _ = add_user env ~email:"ann@example.com" Member in
+        let* owner = owner_id env in
+        let* session, csrf = log_in env in
+        let now = Ptime_clock.now () in
+        let revoke path =
+          events_of env (fun () -> ui env ~session ~csrf `POST path ~form:[] ())
+        in
+        let* used = new_link_url env ~code:"used" owner bob in
+        let* _ =
+          Lwt.map (stored "use")
+            (Store.redeem_link_url env.store ~id:used.id ~now
+               ~issuer:"https://idp.test" ~subject:"bob" ~email:None)
+        in
+        let* expired = new_link_url env ~code:"old" ~seconds:(-1) owner bob in
+        let* revoked = new_link_url env ~code:"revoked" owner bob in
+        let* p, events = revoke (revoke_path revoked) in
+        Alcotest.(check int) "revoked" 303 p.status;
+        check_events "revoked"
+          [
+            "user.link_url_delete owner@example.com ui_session user "
+            ^ bob_email;
+          ]
+          events;
+        let* anns = new_link_url env ~code:"ann's" owner ann in
+        let* () =
+          Lwt_list.iter_s
+            (fun (what, l) ->
+              let+ p, events = revoke (revoke_path l) in
+              Alcotest.(check int) what 200 p.status;
+              check_contains what p.text no_longer;
+              check_contains what p.text ("<title>" ^ bob_email);
+              check_events what [] events)
+            [
+              ("used", used);
+              ("expired", expired);
+              ("revoked twice", revoked);
+              ("another user's", { anns with user_id = bob.id });
+              ("unknown", { revoked with id = "unknown" });
+            ]
+        in
+        let* p, events =
+          revoke (revoke_path { anns with user_id = "nobody" })
+        in
+        Alcotest.(check int) "no such user" 404 p.status;
+        check_events "no such user" [] events;
+        let+ there = usable env "ann's" in
+        Alcotest.(check bool) "ann's still works" true there);
+    (* Another owner revokes it just before, or takes the role away. *)
+    test "revoking needs the link URL, the role and the CSRF token at the save"
+      (fun env ->
+        let* ann, _, password = add_user env ~email:"ann@example.com" Owner in
+        let* bob, _, _ = add_user env ~email:bob_email Member in
+        let* owner = owner_id env in
+        let* l = new_link_url env ~code:"bob's" owner bob in
+        let* session, csrf = ui_session env ~email:ann.email ~password in
+        let* _, others = log_in env in
+        let* () =
+          Lwt_list.iter_s
+            (fun (what, csrf) ->
+              let* p, events =
+                events_of env (fun () ->
+                    ui env ~session ?csrf `POST (revoke_path l) ~form:[] ())
+              in
+              Alcotest.(check int) what 403 p.status;
+              check_events what [] events;
+              let+ there = usable env "bob's" in
+              Alcotest.(check bool) (what ^ ": still works") true there)
+            [
+              ("no CSRF token", None);
+              ("the CSRF token of another session", Some others);
+            ]
+        in
+        let after sql id =
+          made_by env ann.email (fun () ->
+              Test_db.while_locked env.store
+                (fun (module C : Caqti_lwt.CONNECTION) ->
+                  C.exec
+                    Caqti_request.Infix.(
+                      (Caqti_type.string ->. Caqti_type.unit) sql)
+                    id)
+                (ui env ~session ~csrf `POST (revoke_path l) ~form:[]))
+        in
+        let role =
+          Printf.sprintf "UPDATE users SET instance_role = '%s' WHERE id = ?"
+        in
+        let* p, made = after (role "member") ann.id in
+        Alcotest.(check int) "a member now" 403 p.status;
+        Alcotest.check actions "a member now: recorded" [] made;
+        let* there = usable env "bob's" in
+        Alcotest.(check bool) "still works" true there;
+        let* _ =
+          Lwt.map (stored "role")
+            (Store.set_instance_role env.store ann.id Owner)
+        in
+        let* p, made =
+          after "DELETE FROM identity_link_urls WHERE id = ?" l.id
+        in
+        Alcotest.(check int) "revoked meanwhile" 200 p.status;
+        check_contains "revoked meanwhile" p.text no_longer;
+        Alcotest.check actions "revoked meanwhile: recorded" [] made;
+        let* _ = new_link_url env ~code:"next" owner bob in
+        let* next =
+          Lwt.map (stored "list")
+            (Store.list_link_urls env.store ~now:(Ptime_clock.now ()))
+        in
+        let+ p =
+          ui env ~session ~csrf `POST (revoke_path (List.hd next)) ~form:[] ()
+        in
+        Alcotest.(check int) "an owner again" 303 p.status);
+    test "the menus of a list say whose row they are in" (fun env ->
+        with_idp env (fun _ api ->
+            let* bob, _, _ = add_user env ~email:bob_email Member in
+            let* owner = owner_id env in
+            let link (u : string) subject =
+              done_ "link"
+                (Store.link_identity env.store ~user_id:u
+                   ~issuer:"https://idp.test" ~subject ~email:None)
+            in
+            let* () = link bob.id "bob-at-idp" in
+            let* () = link owner "owner-at-idp" in
+            let* l = new_link_url env ~code:"bob's" owner bob in
+            let expires =
+              let rfc3339 = Ptime.to_rfc3339 ~tz_offset_s:0 l.expires_at in
+              String.sub rfc3339 0 10 ^ " " ^ String.sub rfc3339 11 5
+            in
+            let* session, _ = log_in env in
+            let users = "/users" and bobs = "/users/" ^ bob.id in
+            Lwt_list.iter_s
+              (fun (lang, path, names) ->
+                let+ p =
+                  ui ~api_of:(fun _ -> api) env ~session ~lang `GET path ()
+                in
+                List.iter
+                  (fun name ->
+                    check_contains path p.text
+                      (Printf.sprintf {|aria-label="%s"|} name))
+                  names)
+              [
+                ( "en",
+                  users,
+                  [ "Actions: owner@example.com"; "Actions: " ^ bob_email ] );
+                ( "en",
+                  bobs,
+                  [ "Actions: bob-at-idp"; "Actions: Expires " ^ expires ] );
+                ("en", "/account", [ "Actions: owner-at-idp" ]);
+                ("ja", users, [ "操作: " ^ bob_email ]);
+                ("ja", bobs, [ "操作: bob-at-idp"; "操作: 期限 " ^ expires ]);
+              ]));
+  ]
+
+(* The unused link URLs in the Web API. *)
+let link_url_api_tests =
+  let revoke env ?(auth = Token env.token) id =
+    call_json env ~auth `DELETE ("/api/v1/link-urls/" ^ id) ()
+  in
+  let id j = to_string (member "id" j) in
+  [
+    test "link URLs are listed in pages, oldest first" (fun env ->
+        with_idp env (fun _ api ->
+            let env = { env with api } in
+            let* bob, _, _ = add_user env ~email:bob_email Member in
+            let* ann, anns, _ = add_user env ~email:"ann@example.com" Owner in
+            let create ?auth (u : Store.user) =
+              let* () = Lwt_unix.sleep 0.002 in
+              let+ r =
+                call_json env ?auth `POST
+                  (Printf.sprintf "/api/v1/users/%s/link-urls" u.id)
+                  ()
+              in
+              expect "create" 201 r
+            in
+            let* owner = owner_id env in
+            let* first = create bob in
+            let* second = create ~auth:(Token anns) ann in
+            let* _ = new_link_url env ~code:"expired" ~seconds:(-1) owner bob in
+            let* third = create bob in
+            let fields j = Yojson.Safe.Util.keys j |> List.sort compare in
+            Alcotest.(check (list string))
+              "created"
+              [
+                "created_at";
+                "created_by";
+                "email";
+                "expires_at";
+                "id";
+                "url";
+                "user_id";
+              ]
+              (fields first);
+            Alcotest.(check (list string))
+              "whose and by whom"
+              [ ann.id; "ann@example.com"; "ann@example.com" ]
+              (List.map
+                 (fun k -> to_string (member k second))
+                 [ "user_id"; "email"; "created_by" ]);
+            Alcotest.(check (list string))
+              "by the other owner"
+              [ bob.id; bob_email; "owner@example.com" ]
+              (List.map
+                 (fun k -> to_string (member k first))
+                 [ "user_id"; "email"; "created_by" ]);
+            let time k j =
+              match Ptime.of_rfc3339 (to_string (member k j)) with
+              | Ok (x, _, _) -> x
+              | Error _ -> Alcotest.failf "%s is not a time" k
+            in
+            Alcotest.(check (float 1.))
+              "for a day" 86400.
+              (Ptime.Span.to_float_s
+                 (Ptime.diff (time "expires_at" first) (time "created_at" first)));
+            (* As created, without the URL. *)
+            let without_url = function
+              | `Assoc l -> `Assoc (List.remove_assoc "url" l)
+              | j -> j
+            in
+            let listed what query expected =
+              let+ r = call_json env `GET ("/api/v1/link-urls" ^ query) () in
+              let j = expect what 200 r in
+              Alcotest.(check (list string))
+                what
+                (List.map
+                   (fun j -> Yojson.Safe.to_string (without_url j))
+                   expected)
+                (List.map Yojson.Safe.to_string (items j));
+              member "next_cursor" j
+            in
+            let* next = listed "all" "" [ first; second; third ] in
+            Alcotest.(check bool) "no more" true (next = `Null);
+            let* next = listed "first page" "?limit=2" [ first; second ] in
+            (* Revoked between two pages. *)
+            let* r = revoke env (id second) in
+            ignore (expect "revoke" 204 r);
+            let* next =
+              listed "next page" ("?limit=2&cursor=" ^ to_string next) [ third ]
+            in
+            Alcotest.(check bool) "the last page" true (next = `Null);
+            let* _ =
+              Lwt.map (stored "role")
+                (Store.set_instance_role env.store ann.id Member)
+            in
+            let+ _ = listed "after" "" [ first; third ] in
+            ()));
+    test "a link URL is revoked once in the API" (fun env ->
+        let* bob, _, _ = add_user env ~email:bob_email Member in
+        let* ann, anns, password =
+          add_user env ~email:"ann@example.com" Owner
+        in
+        let* owner = owner_id env in
+        let not_found what r =
+          let j = expect what 404 r in
+          Alcotest.(check (pair string string))
+            what ("not_found", "link URL")
+            (to_string (member "error" j), to_string (member "message" j))
+        in
+        let* l = new_link_url env ~code:"one" owner bob in
+        let* r, events = events_of env (fun () -> revoke env l.id) in
+        ignore (expect "revoke" 204 r);
+        check_events "recorded"
+          [
+            "user.link_url_delete owner@example.com api_token user " ^ bob_email;
+          ]
+          events;
+        let* expired = new_link_url env ~code:"old" ~seconds:(-1) owner bob in
+        let* used = new_link_url env ~code:"used" owner bob in
+        let* _ =
+          Lwt.map (stored "use")
+            (Store.redeem_link_url env.store ~id:used.id
+               ~now:(Ptime_clock.now ()) ~issuer:"https://idp.test"
+               ~subject:"bob" ~email:None)
+        in
+        let* () =
+          Lwt_list.iter_s
+            (fun (what, id) ->
+              let+ r, events = events_of env (fun () -> revoke env id) in
+              not_found what r;
+              check_events what [] events)
+            [
+              ("twice", l.id);
+              ("expired", expired.id);
+              ("used", used.id);
+              ("unknown", "unknown");
+            ]
+        in
+        (* Two owners at once, in the API and on the user's page. *)
+        let* session, csrf = ui_session env ~email:ann.email ~password in
+        let in_api auth (l : Store.link_url) =
+          let+ status, _ = revoke env ~auth l.id in
+          status = 204
+        and in_ui l =
+          let+ p = ui env ~session ~csrf `POST (revoke_path l) ~form:[] () in
+          p.status = 303
+        in
+        Lwt_list.iter_s
+          (fun (what, one, other) ->
+            let* l = new_link_url env ~code:what owner bob in
+            let+ (a, b), events =
+              events_of env (fun () -> Lwt.both (one l) (other l))
+            in
+            Alcotest.(check int)
+              (what ^ ": one succeeds") 1
+              (List.length (List.filter Fun.id [ a; b ]));
+            Alcotest.(check int) (what ^ ": one record") 1 (List.length events))
+          [
+            ("both in the API", in_api (Token env.token), in_api (Token anns));
+            ("in the API and on the page", in_api (Token env.token), in_ui);
+          ]);
+    test "link URLs answer as agent tokens do to who may not revoke them"
+      (fun env ->
+        let* _, anns, _ = add_user env ~email:"ann@example.com" Member in
+        let* bob, _, _ = add_user env ~email:bob_email Member in
+        let* owner = owner_id env in
+        let* l = new_link_url env ~code:"bob's" owner bob in
+        let token = Crypto.new_token Crypto.Agent in
+        let* agent =
+          Lwt.map (stored "agent")
+            (Store.create_agent env.store ~name:"bot" ~description:"")
+        in
+        let* k =
+          Lwt.map (stored "agent token")
+            (Store.create_agent_token env.store ~agent_id:agent.id ~name:"prod"
+               ~token_hash:(Crypto.hash_token token) ~created_by:owner
+               ~expires_at:None)
+        in
+        let* () =
+          Lwt_list.iter_s
+            (fun (who, auth) ->
+              Lwt_list.iter_s
+                (fun (meth, mine, like) ->
+                  let* answer = call_json env ~auth meth mine () in
+                  let+ expected = call_json env ~auth meth like () in
+                  Alcotest.(check (pair int string))
+                    (who ^ ", " ^ mine)
+                    (fst expected, Yojson.Safe.to_string (snd expected))
+                    (fst answer, Yojson.Safe.to_string (snd answer));
+                  Alcotest.(check bool)
+                    who true
+                    (List.mem (fst answer) [ 401; 403 ]))
+                [
+                  (`GET, "/api/v1/link-urls", "/api/v1/agents/bot/tokens");
+                  ( `DELETE,
+                    "/api/v1/link-urls/" ^ l.id,
+                    "/api/v1/agents/bot/tokens/" ^ k.id );
+                ])
+            [
+              ("a member", Token anns);
+              ("nobody", Anonymous);
+              ("an agent token", Token token);
+              ("a made-up token", Token "made up");
+            ]
+        in
+        let* there = usable env "bob's" in
+        Alcotest.(check bool) "still works" true there;
+        let* mine = revoke env "unknown" in
+        let+ like =
+          call_json env `DELETE "/api/v1/agents/bot/tokens/unknown" ()
+        in
+        Alcotest.(check (pair int string))
+          "no such one"
+          (fst like, to_string (member "error" (snd like)))
+          (fst mine, to_string (member "error" (snd mine))));
+    (* Saved by another server just before. *)
+    test "revoking in the API needs the role and the link URL at the save"
+      (fun env ->
+        let* ann, token, _ = add_user env ~email:"ann@example.com" Owner in
+        let* bob, _, _ = add_user env ~email:bob_email Member in
+        let* owner = owner_id env in
+        let* l = new_link_url env ~code:"bob's" owner bob in
+        let after sql id =
+          made_by env ann.email (fun () ->
+              Test_db.while_locked env.store
+                (fun (module C : Caqti_lwt.CONNECTION) ->
+                  C.exec
+                    Caqti_request.Infix.(
+                      (Caqti_type.string ->. Caqti_type.unit) sql)
+                    id)
+                (fun () -> revoke env ~auth:(Token token) l.id))
+        in
+        let refused what status (r, made) =
+          ignore (expect what status r);
+          Alcotest.check actions (what ^ ": recorded") [] made;
+          let+ there = usable env "bob's" in
+          Alcotest.(check bool) (what ^ ": still works") true there
+        in
+        let* r =
+          after "UPDATE users SET instance_role = 'member' WHERE id = ?" ann.id
+        in
+        let* () = refused "a member now" 403 r in
+        let* _ =
+          Lwt.map (stored "role")
+            (Store.set_instance_role env.store ann.id Owner)
+        in
+        let* r, made =
+          after "DELETE FROM identity_link_urls WHERE id = ?" l.id
+        in
+        ignore (expect "revoked meanwhile" 404 r);
+        Alcotest.check actions "revoked meanwhile: recorded" [] made;
+        Lwt.return_unit);
+  ]
+
+(* Revoking an unused link URL, on the user's page and in the API. *)
+let revoke_link_url_tests =
+  List.concat_map
+    (fun (name, auth, revoke) ->
+      [
+        test ("a revoked link URL links nobody, " ^ name) (fun env ->
+            with_idp env (fun idp api ->
+                let* bob, _, _ = add_user env ~email:bob_email Member in
+                let* owner = owner_id env in
+                let* opened = new_link_url env ~code:"opened" owner bob in
+                let* unopened = new_link_url env ~code:"unopened" owner bob in
+                let* _ = new_link_url env ~code:"kept" owner bob in
+                let open_url code =
+                  go env api `POST "/oidc/link" ~form:[ ("code", code) ] ()
+                in
+                let* at_provider = open_url "opened" in
+                Alcotest.(check int) "to the provider" 303 at_provider.status;
+                let* revoke = revoke env in
+                let* () =
+                  Lwt_list.iter_s
+                    (fun (l : Store.link_url) ->
+                      let+ (), events = events_of env (fun () -> revoke l) in
+                      check_events "recorded"
+                        [
+                          Printf.sprintf
+                            "user.link_url_delete owner@example.com %s user %s"
+                            auth bob_email;
+                        ]
+                        events;
+                      let e : Store.audit_event = List.hd events in
+                      Alcotest.(check (option string))
+                        "the user" (Some bob.id) e.event_target_id;
+                      Alcotest.(check string)
+                        "what it says"
+                        (Printf.sprintf {|{"expires_at":"%s"}|}
+                           (Ptime.to_rfc3339 ~tz_offset_s:0 l.expires_at))
+                        (Yojson.Safe.to_string e.event_changes))
+                    [ opened; unopened ]
+                in
+                let refused what (p : page) =
+                  Alcotest.(check int) what 410 p.status;
+                  Alcotest.(check (option string))
+                    (what ^ ": no session") None p.cookie;
+                  check_contains what p.text "This link URL no longer works."
+                in
+                let* p =
+                  callback env api idp ~subject:"bob-at-idp" at_provider
+                in
+                refused "at the provider" p;
+                let* p = open_url "unopened" in
+                refused "not opened yet" p;
+                let* ids =
+                  Lwt.map (stored "identities")
+                    (Store.list_identities ~user_id:bob.id env.store)
+                in
+                Alcotest.(check int) "not linked" 0 (List.length ids);
+                let* p = open_url "kept" in
+                let+ p = callback env api idp ~subject:"bob-at-idp" p in
+                Alcotest.(check int) "another one" 200 p.status));
+      ])
+    [
+      ( "on the user's page",
+        "ui_session",
+        fun env ->
+          let+ session, csrf = log_in env in
+          fun l ->
+            let+ p = ui env ~session ~csrf `POST (revoke_path l) ~form:[] () in
+            Alcotest.(check int) "revoked" 303 p.status );
+      ( "in the API",
+        "api_token",
+        fun env ->
+          Lwt.return (fun (l : Store.link_url) ->
+              let+ r = call_json env `DELETE ("/api/v1/link-urls/" ^ l.id) () in
+              ignore (expect "revoked" 204 r)) );
+    ]
+  @ [
+      test "the code of a link URL is shown once, and written nowhere"
+        (fun env ->
+          with_idp env (fun _ api ->
+              let* bob, _, _ = add_user env ~email:bob_email Member in
+              let* ((code, texts), events), logs =
+                logged (fun () ->
+                    events_of env (fun () ->
+                        let* session, csrf = log_in env in
+                        let ui = ui ~api_of:(fun _ -> api) env ~session in
+                        let* p =
+                          ui ~csrf `POST
+                            (Printf.sprintf "/users/%s/link-url" bob.id)
+                            ~form:[] ()
+                        in
+                        let code = link_code p.text in
+                        let pages () =
+                          Lwt_list.map_s
+                            (fun path ->
+                              let+ p = ui `GET path () in
+                              Alcotest.(check int) path 200 p.status;
+                              p.text)
+                            [ "/users"; "/users/" ^ bob.id; "/audit" ]
+                        in
+                        let* before = pages () in
+                        let* l =
+                          Lwt.map (stored "list")
+                            (Store.list_link_urls env.store
+                               ~now:(Ptime_clock.now ()))
+                        in
+                        let* p =
+                          ui ~csrf `POST (revoke_path (List.hd l)) ~form:[] ()
+                        in
+                        Alcotest.(check int) "revoked" 303 p.status;
+                        let+ after = pages () in
+                        (code, before @ after)))
+              in
+              let secrets = [ code; Crypto.hash_token code ] in
+              check_no_secrets "record" secrets events;
+              Alcotest.(check bool)
+                "both are recorded" true
+                (List.for_all
+                   (fun action ->
+                     List.exists
+                       (fun (e : Store.audit_event) -> e.event_action = action)
+                       events)
+                   [ "user.link_url"; "user.link_url_delete" ]);
+              check_contains "logs" logs "user.link_url_delete";
+              List.iter
+                (fun s ->
+                  List.iter (fun text -> check_absent "page" text s) texts;
+                  check_absent "logs" logs s)
+                secrets;
+              Lwt.return_unit));
+      test "the code of a link URL is only in the answer that creates it"
+        (fun env ->
+          with_idp env (fun _ api ->
+              let env = { env with api } in
+              let* bob, _, _ = add_user env ~email:bob_email Member in
+              let* ((code, answers), events), logs =
+                logged (fun () ->
+                    events_of env (fun () ->
+                        let* r =
+                          call_json env `POST
+                            (Printf.sprintf "/api/v1/users/%s/link-urls" bob.id)
+                            ()
+                        in
+                        let j = expect "create" 201 r in
+                        let url = to_string (member "url" j) in
+                        let code = List.nth (String.split_on_char '#' url) 1 in
+                        let answer (meth, path) =
+                          let+ status, text = call env meth path () in
+                          Alcotest.(check bool) path true (status < 300);
+                          text
+                        in
+                        let+ answers =
+                          Lwt_list.map_s answer
+                            [
+                              (`GET, "/api/v1/link-urls");
+                              (`GET, "/api/v1/users/" ^ bob.id);
+                              ( `DELETE,
+                                "/api/v1/link-urls/" ^ to_string (member "id" j)
+                              );
+                              (`GET, "/api/v1/audit");
+                            ]
+                        in
+                        (code, answers)))
+              in
+              let secrets = [ code; Crypto.hash_token code ] in
+              check_no_secrets "record" secrets events;
+              check_contains "logs" logs "user.link_url_delete";
+              List.iter
+                (fun s ->
+                  List.iter (fun text -> check_absent "answer" text s) answers;
+                  check_absent "logs" logs s)
+                secrets;
+              Lwt.return_unit));
     ]
 
 let new_user email =
@@ -12041,5 +12895,8 @@ let () =
          ("scrypt", slot_tests);
          ("passwords and link URLs", password_link_url_tests);
          ("unlinking and link URLs", unlink_link_url_tests);
+         ("users' pages", user_page_tests);
+         ("link URLs in the API", link_url_api_tests);
+         ("revoking link URLs", revoke_link_url_tests);
          ("access when saving", access_tests);
        ])

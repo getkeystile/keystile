@@ -230,6 +230,8 @@ h1 .count { margin-left: 8px; font-weight: 400; color: var(--text-3); }
 .box-body > * + * { margin-top: 16px; }
 .box-body + .box-body { border-top: 1px solid var(--border); }
 .actions { display: flex; gap: 12px; align-items: center; }
+/* Buttons that do not fit in one row of a narrow screen. */
+.actions.wraps { flex-wrap: wrap; }
 .box-body form > * + * { margin-top: 16px; }
 /* The hidden token of a form takes no room. */
 form > input[type="hidden"] + * { margin-top: 0 !important; }
@@ -463,7 +465,7 @@ dialog.confirm::backdrop { background: rgb(0 0 0 / .6); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) dialog.confirm { background: var(--bg-raised); border-color: var(--border-strong); } }
 dialog.confirm form { margin: 0; }
 dialog.confirm .q { padding: 20px 20px 0; font-weight: 500; overflow-wrap: anywhere; }
-dialog.confirm .actions { display: flex; justify-content: flex-end; gap: 8px; padding: 20px; }
+dialog.confirm .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 20px; }
 
 /* Narrow screens: the side bar opens from the menu button (a checkbox, so
    no JavaScript is needed). */

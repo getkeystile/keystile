@@ -307,12 +307,13 @@ val new_link_url :
   t ->
   created_by:string ->
   Keystile_store.Store.user ->
-  ( string * Ptime.t,
+  ( string * Keystile_store.Store.link_url,
     [ `No_provider | `Store of Keystile_store.Store.error ] )
   result
   Lwt.t
 (** A one-time URL, valid for 24 hours, that links the identity of whoever opens
-    it to the user: [<public URL>/oidc/link#<code>], and when it expires. *)
+    it to the user: [<public URL>/oidc/link#<code>], and what is stored of it.
+*)
 
 val routes : (string * string) list
 (** Every route as a method in upper case and a path with [{param}], as in

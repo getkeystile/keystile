@@ -59,7 +59,8 @@ Saving a setting unchanged records nothing.
   in no vault. Deleting a user, or taking an owner's role away, records
   `agent_token.delete` for each agent token that the user created, with a
   `reason`.
-- Creating a link URL is recorded as `user.link_url`, on the user it is for.
+- Link URLs are recorded as `user.link_url` and `user.link_url_delete`, with
+  their expiry, on the user they are for.
   Deleting a user, taking an owner's role away, changing one's own password,
   or unlinking a user's account records `user.link_url_delete` for each unused
   link URL that the user created and that has not expired, with a `reason`.

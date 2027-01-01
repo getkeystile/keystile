@@ -285,25 +285,26 @@ paths:
         schema:
           type: string
     post:
-      summary: A one-time URL that links an identity to the user, returned once.
+      summary: Create a link URL for the user, returned once. Owners only.
       description: |
         Whoever opens the URL and logs in with the OpenID Connect provider is
-        linked to the user, and logged in. It works once, for 24 hours, and
-        stops working when the owner who created it changes their password, has
-        an identity unlinked, is deleted or is no longer an owner. The code is
-        after `#`, so that it stays out of request logs.
+        linked to the user, and logged in. It works once, for 24 hours. It
+        stops working when it is revoked, and when the owner who created it
+        changes their password, has an identity unlinked, is deleted or is no
+        longer an owner. The code is after `#`, so that it stays out of request
+        logs.
       responses:
         "201":
-          description: The URL.
+          description: The link URL, with the URL itself in `url`.
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  url:
-                    type: string
-                  expires_at:
-                    $ref: "#/components/schemas/Time"
+                allOf:
+                  - $ref: "#/components/schemas/LinkUrl"
+                  - type: object
+                    properties:
+                      url:
+                        type: string
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -312,6 +313,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /api/v1/link-urls:
+    get:
+      summary: The unused link URLs for all users, oldest first. Owners only.
+      description: |
+        A link URL that was used or revoked, or that expired, is not listed.
+        `url` is returned only when the link URL is created.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: A page of link URLs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkUrlPage"
+  /api/v1/link-urls/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Revoke an unused link URL. Owners only.
+      description: |
+        Whoever opened the URL and has not logged in with the provider yet is
+        not linked. A URL that was already used or revoked, or that expired,
+        gets 404.
+      responses:
+        "204":
+          description: Revoked.
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/me/identities:
     get:
       summary: >-
@@ -1579,6 +1614,33 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Time"
             - type: "null"
+    LinkUrl:
+      type: object
+      properties:
+        id:
+          type: string
+        user_id:
+          type: string
+          description: The user that the URL links an identity to.
+        email:
+          type: string
+          description: The email of that user.
+        created_by:
+          type: string
+          description: The email of the owner who created the URL.
+        created_at:
+          $ref: "#/components/schemas/Time"
+        expires_at:
+          $ref: "#/components/schemas/Time"
+    LinkUrlPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LinkUrl"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
     TokenPage:
       type: object
       properties:

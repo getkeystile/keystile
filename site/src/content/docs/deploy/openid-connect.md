@@ -57,8 +57,9 @@ a user cannot log in. Link each user in one of two ways:
 
 - The user logs in with their password, and selects
   **Link a Google account** on their **Account** page.
-- An owner selects **Create link URL** for the user on the **Users** page,
-  and sends them the URL. It works once, for 24 hours, and stops working when
+- An owner opens the user's page from the **Users** page, selects
+  **Create link URL**, and sends the user the URL. It works once, for 24
+  hours. It stops working when an owner revokes it on the same page, and when
   whoever created it changes their password, has an account unlinked or is no
   longer an owner.
 
@@ -92,8 +93,9 @@ a user.
   their user. Deleted first, the user is created again at their next login.
 - If users can change their own email at the provider, and its ID tokens
   have no `email_verified`, someone on the team can take a teammate's email
-  first. Before you add a created user to a vault, check their linked
-  account (issuer and subject) on the **Users** page.
+  first. Before you add a created user to a vault, open their page from the
+  **Users** page and check that the subject, under the email of their linked
+  account, is your teammate's at the provider.
 
 The value may have spaces and letters other than ASCII, such as
 `"groups=開発チーム"`, but no control characters. It must match the claim

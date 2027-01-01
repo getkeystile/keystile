@@ -330,6 +330,9 @@ type t = {
   instance_role : string;
   instance_role_hint : string;
   make_role : string -> string;
+  delete_user : string;
+  delete_user_hint : string;
+  delete_this_user : string;
   not_allowed : string;
   no_vaults_not_member : string;
   no_vaults_member : string;
@@ -370,7 +373,13 @@ type t = {
   create_link_url : string;
   link_url_created : string -> string;
   link_url_lede : string -> string;
-  back_to_users : string;
+  back_to_user : string;
+  unused_link_urls : string;
+  no_unused_link_urls : string;
+  count_unused_link_urls : int -> string;
+  creator : string;
+  confirm_revoke_link_url : string -> string;
+  link_url_gone : string;
   link_title : string;
   link_lede : string -> string;
   link_code : string;
@@ -875,6 +884,9 @@ let en =
        also create vaults and agents. Everyone sees the vaults they are \
        members of.";
     make_role = Printf.sprintf "Change the role to %s";
+    delete_user = "Delete user";
+    delete_user_hint = "Their sessions and tokens end too.";
+    delete_this_user = "Delete this user";
     not_allowed = "Your role does not allow this page. An owner can change it.";
     no_vaults_not_member = "An owner or a vault's admin can add you to a vault.";
     no_vaults_member = "You are not a member of any vault";
@@ -941,7 +953,17 @@ let en =
       Printf.sprintf
         "It works once, for 24 hours: whoever opens it and logs in with %s is \
          linked to this user. Send it only to them.";
-    back_to_users = "Back to Users";
+    back_to_user = "Back to the user";
+    unused_link_urls = "Unused link URLs";
+    no_unused_link_urls = "No unused link URLs.";
+    count_unused_link_urls =
+      (function
+      | 1 -> "1 unused link URL"
+      | n -> Printf.sprintf "%d unused link URLs" n);
+    creator = "Created by";
+    confirm_revoke_link_url =
+      Printf.sprintf "Revoke the link URL that expires at %s?";
+    link_url_gone = "This link URL was already used or revoked, or it expired.";
     link_title = "Link your account";
     link_lede =
       Printf.sprintf
@@ -1451,6 +1473,9 @@ let ja =
       "オーナーはユーザーと設定を管理し、すべての vault の名前を見ます。メンバーは vault と agent \
        も作ります。誰でも、参加している vault を見ます。";
     make_role = Printf.sprintf "ロールを%sに変える";
+    delete_user = "ユーザーを削除";
+    delete_user_hint = "この人のセッションとトークンも使えなくなります。";
+    delete_this_user = "このユーザーを削除";
     not_allowed = "このページは、あなたのロールでは開けません。オーナーならロールを変えられます。";
     no_vaults_not_member = "オーナーか vault の管理者が、あなたを vault に加えられます。";
     no_vaults_member = "参加している vault はありません";
@@ -1504,7 +1529,13 @@ let ja =
     link_url_lede =
       Printf.sprintf
         "24 時間、1 回だけ使えます。開いて %s でログインした人が、このユーザーに結びつきます。本人にだけ送ってください。";
-    back_to_users = "ユーザーに戻る";
+    back_to_user = "ユーザーに戻る";
+    unused_link_urls = "未使用の結びつけ URL";
+    no_unused_link_urls = "未使用の結びつけ URL はありません。";
+    count_unused_link_urls = Printf.sprintf "未使用の結びつけ URL %d 件";
+    creator = "作成した人";
+    confirm_revoke_link_url = Printf.sprintf "期限が %s の結びつけ URL を失効させますか？";
+    link_url_gone = "この結びつけ URL は、もう使われたか、失効したか、期限が切れています。";
     link_title = "アカウントを結びつける";
     link_lede = Printf.sprintf "%s でログインすると、そのアカウントが keystile のユーザーに結びつきます。";
     link_code = "コード";

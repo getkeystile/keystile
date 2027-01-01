@@ -554,9 +554,9 @@ let notice_opt = function
   | Some msg -> div [ class_ "notice"; role `status ] [ txt "%s" msg ]
   | None -> null []
 
-(* The head of a page: where it is, the title (with a count for a list), a
-   sentence, and the page's one main action. *)
-let page_head ?(ctx = []) ?count ?lede ?(extra = []) ?action title_text =
+(* The head of a page: where it is, the title (with a count for a list, or a
+   tag), a sentence, and the page's one main action. *)
+let page_head ?(ctx = []) ?count ?tag ?lede ?(extra = []) ?action title_text =
   div
     [ class_ "page-head" ]
     [
@@ -568,6 +568,9 @@ let page_head ?(ctx = []) ?count ?lede ?(extra = []) ?action title_text =
                 txt "%s" title_text;
                 (match count with
                 | Some n -> span [ class_ "count" ] [ txt "%d" n ]
+                | None -> null []);
+                (match tag with
+                | Some t -> span [ class_ "tag" ] [ txt "%s" t ]
                 | None -> null []);
               ];
             (match lede with
@@ -630,8 +633,9 @@ let post_form req ?(attrs = []) ?confirm ?confirm_label path fields =
     @ attrs)
     (csrf_input req :: fields)
 
-(* The menu at the end of a row: [⋯], with links and POST forms. *)
-let row_menu (m : I18n.t) items =
+(* The menu at the end of a row: [⋯], with links and POST forms. [of_] is the
+   row it is for, as a screen reader says it. *)
+let row_menu (m : I18n.t) ?of_ items =
   td
     [ class_ "col-menu" ]
     [
@@ -641,7 +645,9 @@ let row_menu (m : I18n.t) items =
           summary
             [
               class_ "btn-icon";
-              Aria.label "%s" m.actions;
+              (match of_ with
+              | Some row -> Aria.label "%s: %s" m.actions row
+              | None -> Aria.label "%s" m.actions);
               title_ "%s" m.actions;
             ]
             [ icon "more" ];
@@ -649,13 +655,10 @@ let row_menu (m : I18n.t) items =
         ];
     ]
 
-(* The button of the confirmation says [label], or [confirm_label] when
-   [label] has a name in it, which the question says too. *)
-let menu_post req ?confirm ?confirm_label ?(danger = false) ?(fields = []) path
-    label =
+(* The button of the confirmation says [label]. *)
+let menu_post req ?confirm ?(danger = false) ?(fields = []) path label =
   post_form req ?confirm
-    ?confirm_label:
-      (Option.map (fun _ -> Option.value confirm_label ~default:label) confirm)
+    ?confirm_label:(Option.map (fun _ -> label) confirm)
     path
     (List.map
        (fun (k, v) -> input [ type_ "hidden"; name "%s" k; value "%s" v ])
@@ -669,14 +672,16 @@ let menu_post req ?confirm ?confirm_label ?(danger = false) ?(fields = []) path
 let menu_hr = hr []
 
 (* Times are UTC; the full time is in the title. *)
-let time_node ?(seconds = false) t =
+let time_text ?(seconds = false) t =
   let (y, mo, d), ((h, mi, s), _) = Ptime.to_date_time ~tz_offset_s:0 t in
-  let shown =
-    if seconds then Printf.sprintf "%04d-%02d-%02d %02d:%02d:%02d" y mo d h mi s
-    else Printf.sprintf "%04d-%02d-%02d %02d:%02d" y mo d h mi
-  in
+  if seconds then Printf.sprintf "%04d-%02d-%02d %02d:%02d:%02d" y mo d h mi s
+  else Printf.sprintf "%04d-%02d-%02d %02d:%02d" y mo d h mi
+
+let time_node ?seconds t =
   let full = Ptime.to_rfc3339 ~tz_offset_s:0 t in
-  time [ datetime "%s" full; title_ "%s" full ] [ txt "%s" shown ]
+  time
+    [ datetime "%s" full; title_ "%s" full ]
+    [ txt "%s" (time_text ?seconds t) ]
 
 let time_opt (m : I18n.t) = function
   | Some t -> time_node t
@@ -773,7 +778,7 @@ let choices ~label_text ~prefix n ~current items =
            items);
     ]
 
-let actions_row nodes = div [ class_ "actions" ] nodes
+let actions_row ?(cls = "actions") nodes = div [ class_ "%s" cls ] nodes
 
 let submit ?(primary = true) text_ =
   button
@@ -5209,35 +5214,173 @@ let with_link_urls (m : I18n.t) ~mine link_urls (u : Store.user) text =
   | Some n ->
       text ^ " " ^ (if mine then m.also_my_link_urls else m.also_link_urls) n
 
+(* The identities linked to the user, with a menu to unlink each. *)
+let identities_table req (u : Store.user) (ids : Store.identity list) ~link_urls
+    ~unlink_path =
+  let m = msgs req in
+  let mine = u.id = (current_user req).id in
+  list_table ~cls:"list fixed-sm"
+    ~head:
+      [
+        th_ ~cls:"col-name" m.identity;
+        th_ m.created;
+        th_ m.last_login;
+        th_menu m;
+      ]
+    (List.map
+       (fun (i : Store.identity) ->
+         let shown = Option.value i.email ~default:i.subject in
+         tr []
+           [
+             td
+               [ class_ "col-name" ]
+               [
+                 span [ class_ "name" ] [ txt "%s" shown ];
+                 span [ class_ "sub" ] [ txt "%s" i.subject ];
+               ];
+             td [ class_ "col-time hide-sm" ] [ time_node i.created_at ];
+             td [ class_ "col-time hide-sm" ] [ time_opt m i.last_login_at ];
+             row_menu m ~of_:shown
+               [
+                 menu_post req ~danger:true
+                   ~confirm:
+                     (with_link_urls m ~mine link_urls u
+                        ((if mine then m.confirm_unlink_mine
+                          else m.confirm_unlink)
+                           shown))
+                   (unlink_path i) m.unlink;
+               ];
+           ])
+       ids)
+
+(* Without a provider, only for a user who still has identities. *)
+let identities_box (t : t) req ?head_action u ids ~link_urls ~unlink_path =
+  let m = msgs req in
+  match (t.oidc, ids) with
+  | None, [] -> null []
+  | _ ->
+      let name = match t.oidc with Some o -> o.name | None -> "OIDC" in
+      box
+        ~head:[ txt "%s" (m.identities_head name) ]
+        ?head_action
+        [
+          (if ids = [] then
+             box_body [ p [ class_ "t2" ] [ txt "%s" m.no_identities ] ]
+           else identities_table req u ids ~link_urls ~unlink_path);
+        ]
+
+(* The link URLs for the user that still work, with a menu to revoke each;
+   without a provider, only if there are any. *)
+let link_urls_box (t : t) req (u : Store.user) urls =
+  let m = msgs req in
+  match (t.oidc, urls) with
+  | None, [] -> null []
+  | _ ->
+      box
+        ~head:[ txt "%s" m.unused_link_urls ]
+        ?head_action:
+          (Option.map
+             (fun _ ->
+               post_form req
+                 ~attrs:[ class_ "head-action" ]
+                 (Printf.sprintf "/users/%s/link-url" u.id)
+                 [
+                   button
+                     [ type_ "submit"; class_ "link" ]
+                     [ txt "%s" m.create_link_url ];
+                 ])
+             t.oidc)
+        [
+          (if urls = [] then
+             box_body [ p [ class_ "t2" ] [ txt "%s" m.no_unused_link_urls ] ]
+           else
+             list_table ~cls:"list fixed-sm"
+               ~head:
+                 [
+                   th_ ~cls:"col-name" m.creator;
+                   th_ m.created;
+                   th_ m.expires;
+                   th_menu m;
+                 ]
+               (List.map
+                  (fun (l : Store.link_url) ->
+                    tr []
+                      [
+                        td
+                          [ class_ "col-name" ]
+                          [
+                            span
+                              [ class_ "hide-sm" ]
+                              [ txt "%s" l.created_by_email ];
+                            (* Without the head of the table. *)
+                            span
+                              [ class_ "only-sm" ]
+                              [ txt "%s" (m.created_by l.created_by_email) ];
+                            span
+                              [ class_ "sub only-sm" ]
+                              [ txt "%s " m.expires; time_node l.expires_at ];
+                          ];
+                        td
+                          [ class_ "col-time hide-sm" ]
+                          [ time_node l.created_at ];
+                        td
+                          [ class_ "col-time hide-sm" ]
+                          [ time_node l.expires_at ];
+                        row_menu m
+                          ~of_:(m.expires ^ " " ^ time_text l.expires_at)
+                          [
+                            menu_post req ~danger:true
+                              ~confirm:
+                                (m.confirm_revoke_link_url
+                                   (time_text l.expires_at))
+                              (Printf.sprintf "/users/%s/link-urls/%s/delete"
+                                 u.id l.id)
+                              m.revoke;
+                          ];
+                      ])
+                  urls));
+        ]
+
+(* [text], and what the user made that ends too when they are deleted or are
+   no longer an owner. *)
+let with_tokens (m : I18n.t) ~mine agent_tokens link_urls (u : Store.user) text
+    =
+  let tokens =
+    List.length
+      (List.filter
+         (fun (k : Store.agent_token) -> k.created_by = Some u.id)
+         agent_tokens)
+  in
+  with_link_urls m ~mine link_urls u
+    (if tokens = 0 then text
+     else
+       text ^ " "
+       ^ (if mine then m.also_my_agent_tokens else m.also_agent_tokens) tokens)
+
+(* The roles that the user can be given, and for an owner, who loses that
+   role, the question to ask first; [also] adds what else ends. *)
+let other_roles (m : I18n.t) ~mine ~also (u : Store.user) =
+  let confirm =
+    if u.instance_role <> Role.Owner then None
+    else
+      Some
+        (also
+           (if mine then m.confirm_demote_self else m.confirm_demote u.email))
+  in
+  List.filter_map
+    (fun r -> if r = u.instance_role then None else Some (r, confirm))
+    Role.instances
+
 let users_page (t : t) ?error ?form_error req =
   let m = msgs req in
   let me = current_user req in
   ok req (Store.list_identities t.store) (fun ids ->
       ok req (Store.list_agent_tokens t.store ()) @@ fun agent_tokens ->
       ok req (Store.count_link_urls t.store ~now:(t.now ())) @@ fun link_urls ->
+      ok req (Store.list_link_urls t.store ~now:(t.now ())) @@ fun unused ->
       ok req (Store.list_users t.store) (fun users ->
           let ids_of (u : Store.user) =
             List.filter (fun (i : Store.identity) -> i.user_id = u.id) ids
-          in
-          let with_link_urls (u : Store.user) =
-            with_link_urls m ~mine:(u.id = me.id) link_urls u
-          in
-          (* What deleting the user or taking the owner role away also
-             revokes. *)
-          let with_tokens (u : Store.user) text =
-            let tokens =
-              List.length
-                (List.filter
-                   (fun (k : Store.agent_token) -> k.created_by = Some u.id)
-                   agent_tokens)
-            in
-            with_link_urls u
-              (if tokens = 0 then text
-               else
-                 text ^ " "
-                 ^ (if u.id = me.id then m.also_my_agent_tokens
-                    else m.also_agent_tokens)
-                     tokens)
           in
           render req ~place:(Outside Users) m.users
             [
@@ -5293,13 +5436,23 @@ let users_page (t : t) ?error ?form_error req =
                       ]
                     (List.map
                        (fun (u : Store.user) ->
+                         let mine = u.id = me.id in
+                         let also = with_tokens m ~mine agent_tokens link_urls u
+                         and unused =
+                           List.length
+                             (List.filter
+                                (fun (l : Store.link_url) -> l.user_id = u.id)
+                                unused)
+                         in
                          tr []
                            [
                              td
                                [ class_ "col-name" ]
                                [
-                                 span [ class_ "name" ] [ txt "%s" u.email ];
-                                 (if u.id = me.id then
+                                 a
+                                   [ class_ "name"; href "/users/%s" u.id ]
+                                   [ txt "%s" u.email ];
+                                 (if mine then
                                     span [ class_ "tag" ] [ txt "%s" m.you ]
                                   else null []);
                                  span
@@ -5319,6 +5472,14 @@ let users_page (t : t) ?error ?form_error req =
                                                      ~default:i.subject)
                                                  l));
                                        ]);
+                                 (if unused = 0 then null []
+                                  else
+                                    span
+                                      [ class_ "sub" ]
+                                      [
+                                        txt "%s"
+                                          (m.count_unused_link_urls unused);
+                                      ]);
                                ];
                              td
                                [ class_ "hide-sm" ]
@@ -5326,87 +5487,118 @@ let users_page (t : t) ?error ?form_error req =
                              td
                                [ class_ "col-time hide-sm" ]
                                [ time_node u.created_at ];
-                             (let roles =
-                                List.filter_map
-                                  (fun r ->
-                                    if r = u.instance_role then None
-                                    else
-                                      Some
-                                        (menu_post req
-                                           ?confirm:
-                                             (if u.instance_role <> Role.Owner
-                                              then None
-                                              else if u.id = me.id then
-                                                Some
-                                                  (with_tokens u
-                                                     m.confirm_demote_self)
-                                              else
-                                                Some
-                                                  (with_tokens u
-                                                     (m.confirm_demote u.email)))
-                                           ~fields:
-                                             [
-                                               ( "instance_role",
-                                                 Role.string_of_instance r );
-                                             ]
-                                           (Printf.sprintf "/users/%s/role" u.id)
-                                           (m.make_role (role_name m r))))
-                                  Role.instances
-                              in
-                              let link =
-                                match t.oidc with
-                                | Some _ ->
-                                    [
-                                      menu_post req
-                                        (Printf.sprintf "/users/%s/link-url"
-                                           u.id)
-                                        m.create_link_url;
-                                    ]
-                                | None -> []
-                              and unlink =
-                                List.map
-                                  (fun (i : Store.identity) ->
-                                    let shown =
-                                      Option.value i.email ~default:i.subject
-                                    in
-                                    menu_post req ~danger:true
-                                      ~confirm:
-                                        (with_link_urls u
-                                           ((if u.id = me.id then
-                                               m.confirm_unlink_mine
-                                             else m.confirm_unlink)
-                                              shown))
-                                      ~confirm_label:m.unlink
-                                      (Printf.sprintf
-                                         "/users/%s/identities/%s/delete" u.id
-                                         i.id)
-                                      (m.unlink ^ ": " ^ shown))
-                                  (ids_of u)
-                              and delete =
-                                if u.id = me.id then []
-                                else
-                                  [
-                                    menu_post req ~danger:true
-                                      ~confirm:
-                                        (with_tokens u
-                                           (m.confirm_delete_user u.email))
-                                      (Printf.sprintf "/users/%s/delete" u.id)
-                                      m.delete;
-                                  ]
-                              in
-                              match
-                                roles
-                                @ (if roles = [] then [] else [ menu_hr ])
-                                @ link @ unlink @ delete
-                              with
-                              | [] -> td [ class_ "col-menu" ] []
-                              | items -> row_menu m items);
+                             row_menu m ~of_:u.email
+                               (List.map
+                                  (fun (r, confirm) ->
+                                    menu_post req ?confirm
+                                      ~fields:
+                                        [
+                                          ( "instance_role",
+                                            Role.string_of_instance r );
+                                        ]
+                                      (Printf.sprintf "/users/%s/role" u.id)
+                                      (m.make_role (role_name m r)))
+                                  (other_roles m ~mine ~also u)
+                               @
+                               if mine then []
+                               else
+                                 [
+                                   menu_hr;
+                                   menu_post req ~danger:true
+                                     ~confirm:
+                                       (also (m.confirm_delete_user u.email))
+                                     (Printf.sprintf "/users/%s/delete" u.id)
+                                     m.delete;
+                                 ]);
                            ])
                        users);
                 ];
             ]))
 
+(* In the field "from" of a form that the users page has too: the form is on
+   the user's own page, and comes back to it. *)
+let from_user = "user"
+
+(* A user: the accounts linked to them, the link URLs that wait to be used,
+   their role, and deleting them. *)
+let user_page (t : t) ?error req (u : Store.user) =
+  let m = msgs req in
+  let now = t.now () in
+  let mine = u.id = (current_user req).id in
+  ok req (Store.list_identities ~user_id:u.id t.store) @@ fun ids ->
+  ok req (Store.list_link_urls ~user_id:u.id t.store ~now) @@ fun unused ->
+  ok req (Store.list_agent_tokens t.store ()) @@ fun agent_tokens ->
+  ok req (Store.count_link_urls t.store ~now) @@ fun link_urls ->
+  let also = with_tokens m ~mine agent_tokens link_urls u in
+  let role_box =
+    box
+      ~head:[ txt "%s" m.instance_role ]
+      [
+        box_body
+          [
+            p [ class_ "t2" ] [ txt "%s" m.instance_role_hint ];
+            actions_row ~cls:"actions wraps"
+              (List.map
+                 (fun (r, confirm) ->
+                   let label = m.make_role (role_name m r) in
+                   post_form req ?confirm
+                     ?confirm_label:(Option.map (fun _ -> label) confirm)
+                     (Printf.sprintf "/users/%s/role" u.id)
+                     [
+                       input
+                         [
+                           type_ "hidden";
+                           name "instance_role";
+                           value "%s" (Role.string_of_instance r);
+                         ];
+                       input
+                         [ type_ "hidden"; name "from"; value "%s" from_user ];
+                       submit ~primary:false label;
+                     ])
+                 (other_roles m ~mine ~also u));
+          ];
+      ]
+  and delete_box =
+    box ~cls:"box danger-zone"
+      ~head:[ txt "%s" m.delete_user ]
+      [
+        box_body
+          [
+            p [ class_ "t2" ] [ txt "%s" m.delete_user_hint ];
+            post_form req
+              ~confirm:(also (m.confirm_delete_user u.email))
+              ~confirm_label:m.delete
+              (Printf.sprintf "/users/%s/delete" u.id)
+              [
+                button
+                  [ type_ "submit"; class_ "btn danger" ]
+                  [ txt "%s" m.delete_this_user ];
+              ];
+          ];
+      ]
+  in
+  render req ~place:(Outside Users) u.email
+    [
+      page_head
+        ~ctx:
+          [ span [ class_ "ctx" ] [ a [ href "/users" ] [ txt "%s" m.users ] ] ]
+        ?tag:(if mine then Some m.you else None)
+        ~lede:[ txt "%s: %s" m.instance_role (role_name m u.instance_role) ]
+        u.email;
+      error_opt error;
+      identities_box t req u ids ~link_urls ~unlink_path:(fun i ->
+          Printf.sprintf "/users/%s/identities/%s/delete" u.id i.id);
+      link_urls_box t req u unused;
+      role_box;
+      (* Another owner deletes them. *)
+      (if mine then null [] else delete_box);
+    ]
+
+let with_user (t : t) req f =
+  ok req (Store.get_user t.store (Dream.param req "id")) f
+
 let get_users t req = users_page t req
+let get_user t req = with_user t req (user_page t req)
 
 let post_users (t : t) req =
   let* fields = form_fields req in
@@ -5432,21 +5624,25 @@ let post_users (t : t) req =
 let post_user_role (t : t) req =
   let* fields = form_fields req in
   let fields = Option.value fields ~default:[] in
+  let on_user_page = field_or fields "from" = from_user in
+  let failed error =
+    if on_user_page then with_user t req (user_page t ~error req)
+    else users_page t ~error req
+  in
   match Role.instance_of_string (field_or fields "instance_role") with
-  | Error e -> users_page t ~error:e req
+  | Error e -> failed e
   | Ok role -> (
       let* r = Store.set_instance_role t.store (Dream.param req "id") role in
       match r with
       | Ok u when u.id = (current_user req).id && role <> Role.Owner ->
           see_other req "/vaults"
-      | Ok _ -> see_other req "/users"
-      | Error e -> users_page t ~error:(Store.error_message e) req)
+      | Ok u ->
+          see_other req (if on_user_page then "/users/" ^ u.id else "/users")
+      | Error e -> failed (Store.error_message e))
 
 let post_user_link_url (t : t) req =
   let m = msgs req in
-  ok req
-    (Store.get_user t.store (Dream.param req "id"))
-    (fun u ->
+  with_user t req (fun u ->
       let* r = Api.new_link_url t ~created_by:(current_user req).id u in
       match r with
       | Error `No_provider -> Dream.empty `Not_Found
@@ -5456,8 +5652,20 @@ let post_user_link_url (t : t) req =
           once_page req ~place:(Outside Users)
             ~title_text:(m.link_url_created u.email)
             ~lede:(m.link_url_lede name)
-            ~back:("/users", m.back_to_users)
+            ~back:("/users/" ^ u.id, m.back_to_user)
             [ box [ box_body [ copy_field m ~id:"link-url" url ] ] ])
+
+let post_delete_user_link_url (t : t) req =
+  with_user t req (fun u ->
+      let* r =
+        Store.delete_link_url t.store ~user_id:u.id ~now:(t.now ())
+          (Dream.param req "link")
+      in
+      match r with
+      | Ok () -> see_other req ("/users/" ^ u.id)
+      | Error (Store.Not_found _) ->
+          user_page t ~error:(msgs req).link_url_gone req u
+      | Error e -> store_error req e)
 
 let post_delete_user_identity (t : t) req =
   let user_id = Dream.param req "id" in
@@ -5470,7 +5678,7 @@ let post_delete_user_identity (t : t) req =
   ok req
     (Store.delete_identity t.store ?keep_hash ~user_id
        (Dream.param req "identity"))
-    (fun () -> see_other req "/users")
+    (fun () -> see_other req ("/users/" ^ user_id))
 
 let post_delete_user (t : t) req =
   let id = Dream.param req "id" in
@@ -5483,69 +5691,6 @@ let post_delete_user (t : t) req =
     | Error e -> users_page t ~error:(Store.error_message e) req
 
 (* Account *)
-
-(* The identities linked to a user, with a menu to unlink each. *)
-let identities_table req (ids : Store.identity list) ~link_urls ~unlink_path =
-  let m = msgs req in
-  list_table ~cls:"list fixed-sm"
-    ~head:
-      [
-        th_ ~cls:"col-name" m.identity;
-        th_ m.created;
-        th_ m.last_login;
-        th_menu m;
-      ]
-    (List.map
-       (fun (i : Store.identity) ->
-         let shown = Option.value i.email ~default:i.subject in
-         tr []
-           [
-             td
-               [ class_ "col-name" ]
-               [
-                 span [ class_ "name" ] [ txt "%s" shown ];
-                 span [ class_ "sub" ] [ txt "%s" i.subject ];
-               ];
-             td [ class_ "col-time hide-sm" ] [ time_node i.created_at ];
-             td [ class_ "col-time hide-sm" ] [ time_opt m i.last_login_at ];
-             row_menu m
-               [
-                 menu_post req ~danger:true
-                   ~confirm:
-                     (with_link_urls m ~mine:true link_urls (current_user req)
-                        (m.confirm_unlink_mine shown))
-                   (unlink_path i) m.unlink;
-               ];
-           ])
-       ids)
-
-let identities_box (t : t) req ids ~link_urls =
-  let m = msgs req in
-  match (t.oidc, ids) with
-  | None, [] -> null []
-  | _ ->
-      let name = match t.oidc with Some o -> o.name | None -> "OIDC" in
-      box
-        ~head:[ txt "%s" (m.identities_head name) ]
-        ?head_action:
-          (Option.map
-             (fun (o : Api.oidc) ->
-               post_form req
-                 ~attrs:[ Hx.boost false; class_ "head-action" ]
-                 "/account/identities"
-                 [
-                   button
-                     [ type_ "submit"; class_ "link" ]
-                     [ txt "%s" (m.link_account o.name) ];
-                 ])
-             t.oidc)
-        [
-          (if ids = [] then
-             box_body [ p [ class_ "t2" ] [ txt "%s" m.no_identities ] ]
-           else
-             identities_table req ids ~link_urls ~unlink_path:(fun i ->
-                 Printf.sprintf "/account/identities/%s/delete" i.id));
-        ]
 
 let account_page (t : t) ?error ?token_error ?message req =
   let m = msgs req in
@@ -5658,7 +5803,21 @@ let account_page (t : t) ?error ?token_error ?message req =
                               ])
                           tokens));
                 ];
-              identities_box t req ids ~link_urls;
+              identities_box t req u ids ~link_urls
+                ?head_action:
+                  (Option.map
+                     (fun (o : Api.oidc) ->
+                       post_form req
+                         ~attrs:[ Hx.boost false; class_ "head-action" ]
+                         "/account/identities"
+                         [
+                           button
+                             [ type_ "submit"; class_ "link" ]
+                             [ txt "%s" (m.link_account o.name) ];
+                         ])
+                     t.oidc)
+                ~unlink_path:(fun i ->
+                  Printf.sprintf "/account/identities/%s/delete" i.id);
             ]))
 
 let get_account t req = account_page t req
@@ -6378,9 +6537,14 @@ let table =
     (`POST, "/agents/:agent/delete", managing members, post_delete_agent);
     (`GET, "/users", owners, get_users);
     (`POST, "/users", owners, post_users);
+    (`GET, "/users/:id", owners, get_user);
     (`POST, "/users/:id/role", owners, post_user_role);
     (`POST, "/users/:id/delete", owners, post_delete_user);
     (`POST, "/users/:id/link-url", owners, post_user_link_url);
+    ( `POST,
+      "/users/:id/link-urls/:link/delete",
+      owners,
+      post_delete_user_link_url );
     ( `POST,
       "/users/:id/identities/:identity/delete",
       owners,
