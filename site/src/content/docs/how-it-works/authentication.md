@@ -242,9 +242,9 @@ A user links an identity from the account page, and stays logged in there
 until the provider sends the browser back. An owner can also give a
 user a link URL, `<public-url>/oidc/link#<code>`. It works once, for 24
 hours, and logs the user in. It stops working when the owner who created it
-changes their password, is deleted or is no longer an owner. The code comes
-after `#` so that it stays out of the request log. Unlinking ends the user's
-UI sessions.
+changes their password, has an identity unlinked, is deleted or is no longer
+an owner. The code comes after `#` so that it stays out of the request log.
+Unlinking ends the user's UI sessions and the unused link URLs they created.
 
 ### Creating users at their first login
 

@@ -271,7 +271,7 @@ paths:
     delete:
       summary: >-
         Unlink an identity at the OpenID Connect provider from a user. Ends the
-        user's UI sessions.
+        user's UI sessions and the unused link URLs they created.
       responses:
         "204":
           description: Unlinked.
@@ -289,9 +289,9 @@ paths:
       description: |
         Whoever opens the URL and logs in with the OpenID Connect provider is
         linked to the user, and logged in. It works once, for 24 hours, and
-        stops working when the owner who created it changes their password,
-        is deleted or is no longer an owner. The code is after `#`, so that it
-        stays out of request logs.
+        stops working when the owner who created it changes their password, has
+        an identity unlinked, is deleted or is no longer an owner. The code is
+        after `#`, so that it stays out of request logs.
       responses:
         "201":
           description: The URL.
@@ -342,7 +342,9 @@ paths:
         schema:
           type: string
     delete:
-      summary: Unlink one of the caller's identities. Ends the caller's UI sessions.
+      summary: >-
+        Unlink one of the caller's identities. Ends the caller's UI sessions and
+        the unused link URLs they created.
       responses:
         "204":
           description: Unlinked.

@@ -5199,6 +5199,14 @@ let role_name (m : I18n.t) = function
   | Member -> m.role_member
   | No_access -> m.role_no_access
 
+(* [text], and how many unused link URLs that the user made end too, from
+   [Store.count_link_urls]. *)
+let with_link_urls (m : I18n.t) ~mine link_urls (u : Store.user) text =
+  match List.assoc_opt u.id link_urls with
+  | None -> text
+  | Some n ->
+      text ^ " " ^ (if mine then m.also_my_link_urls else m.also_link_urls) n
+
 let users_page (t : t) ?error ?form_error req =
   let m = msgs req in
   let me = current_user req in
@@ -5209,26 +5217,25 @@ let users_page (t : t) ?error ?form_error req =
           let ids_of (u : Store.user) =
             List.filter (fun (i : Store.identity) -> i.user_id = u.id) ids
           in
+          let with_link_urls (u : Store.user) =
+            with_link_urls m ~mine:(u.id = me.id) link_urls u
+          in
           (* What deleting the user or taking the owner role away also
              revokes. *)
           let with_tokens (u : Store.user) text =
-            let mine = u.id = me.id in
             let tokens =
               List.length
                 (List.filter
                    (fun (k : Store.agent_token) -> k.created_by = Some u.id)
                    agent_tokens)
-            and urls =
-              Option.value (List.assoc_opt u.id link_urls) ~default:0
             in
-            let also n f = if n = 0 then [] else [ f n ] in
-            String.concat " "
-              (text
-               :: also tokens
-                    (if mine then m.also_my_agent_tokens
-                     else m.also_agent_tokens)
-              @ also urls
-                  (if mine then m.also_my_link_urls else m.also_link_urls))
+            with_link_urls u
+              (if tokens = 0 then text
+               else
+                 text ^ " "
+                 ^ (if u.id = me.id then m.also_my_agent_tokens
+                    else m.also_agent_tokens)
+                     tokens)
           in
           render req ~place:(Outside Users) m.users
             [
@@ -5362,10 +5369,11 @@ let users_page (t : t) ?error ?form_error req =
                                     in
                                     menu_post req ~danger:true
                                       ~confirm:
-                                        ((if u.id = me.id then
-                                            m.confirm_unlink_mine
-                                          else m.confirm_unlink)
-                                           shown)
+                                        (with_link_urls u
+                                           ((if u.id = me.id then
+                                               m.confirm_unlink_mine
+                                             else m.confirm_unlink)
+                                              shown))
                                       (Printf.sprintf
                                          "/users/%s/identities/%s/delete" u.id
                                          i.id)
@@ -5474,7 +5482,7 @@ let post_delete_user (t : t) req =
 (* Account *)
 
 (* The identities linked to a user, with a menu to unlink each. *)
-let identities_table req (ids : Store.identity list) ~unlink_path =
+let identities_table req (ids : Store.identity list) ~link_urls ~unlink_path =
   let m = msgs req in
   list_table ~cls:"list fixed-sm"
     ~head:
@@ -5500,13 +5508,15 @@ let identities_table req (ids : Store.identity list) ~unlink_path =
              row_menu m
                [
                  menu_post req ~danger:true
-                   ~confirm:(m.confirm_unlink_mine shown)
+                   ~confirm:
+                     (with_link_urls m ~mine:true link_urls (current_user req)
+                        (m.confirm_unlink_mine shown))
                    (unlink_path i) m.unlink;
                ];
            ])
        ids)
 
-let identities_box (t : t) req ids =
+let identities_box (t : t) req ids ~link_urls =
   let m = msgs req in
   match (t.oidc, ids) with
   | None, [] -> null []
@@ -5530,7 +5540,7 @@ let identities_box (t : t) req ids =
           (if ids = [] then
              box_body [ p [ class_ "t2" ] [ txt "%s" m.no_identities ] ]
            else
-             identities_table req ids ~unlink_path:(fun i ->
+             identities_table req ids ~link_urls ~unlink_path:(fun i ->
                  Printf.sprintf "/account/identities/%s/delete" i.id));
         ]
 
@@ -5538,7 +5548,10 @@ let account_page (t : t) ?error ?token_error ?message req =
   let m = msgs req in
   let u = current_user req in
   ok req (Store.list_api_tokens t.store ~user_id:u.id) (fun tokens ->
-      ok req (Store.list_identities ~user_id:u.id t.store) (fun ids ->
+      ok req (Store.list_identities ~user_id:u.id t.store) @@ fun ids ->
+      ok req
+        (Store.count_link_urls t.store ~now:(t.now ()))
+        (fun link_urls ->
           render req ~place:(Outside Account) m.account
             [
               page_head ~lede:[ txt "%s" u.email ] m.account;
@@ -5642,7 +5655,7 @@ let account_page (t : t) ?error ?token_error ?message req =
                               ])
                           tokens));
                 ];
-              identities_box t req ids;
+              identities_box t req ids ~link_urls;
             ]))
 
 let get_account t req = account_page t req
