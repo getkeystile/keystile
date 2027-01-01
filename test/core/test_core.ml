@@ -862,8 +862,10 @@ let gen_request =
   let path = Path.normalize path in
   return (request ~port ~path host)
 
-(* Prefixes and paths with %2F and %5C next to /. *)
-let encoded_prefixes = [ "/api%2F"; "/api%2Fv1/"; "/api%5Cv1%2F" ] @ prefixes
+(* Prefixes and paths with %2F and %5C next to /. /api/%2F is read as /api/. *)
+let encoded_prefixes =
+  [ "/api%2F"; "/api%2Fv1/"; "/api%5Cv1%2F"; "/%2F"; "/api/%2F"; "/api/%5C" ]
+  @ prefixes
 
 let gen_encoded_request =
   let open QCheck2.Gen in
@@ -877,6 +879,66 @@ let gen_encoded_request =
   let path = String.concat "" (List.map (fun (sep, s) -> sep ^ s) segments) in
   let path = if path.[0] = '/' then path else "/" ^ path in
   return { r with Service.path }
+
+(* Requests to the prefixes of [encoded_prefixes], in every form. *)
+let encoded_requests =
+  let ( let* ) l f = List.concat_map f l in
+  let separators = [ "/"; "%2F"; "%5C" ] in
+  let* host = [ "a.example.com"; "b.example.com" ] in
+  let* first = [ "/"; "/%2F" ] in
+  let* rest =
+    "x" :: "apix"
+    ::
+    (let* sep = separators @ [ "/%2F"; "/%5C" ] in
+     ("api" ^ sep ^ "x")
+     :: List.map (fun last -> "api" ^ sep ^ "v1" ^ last ^ "x") separators)
+  in
+  [ request ~path:(first ^ rest) host ]
+
+let passes policy services r =
+  match Decision.decide policy services r with
+  | Use _ | Forward_unmatched -> true
+  | _ -> false
+
+(* The services after approving [proposed], on any port. Approving keeps a
+   service enabled or disabled. *)
+let approved existing proposed =
+  let find (s : Service.t) =
+    List.find_opt (fun (e : Service.t) -> e.name = s.name)
+  in
+  List.filter (fun s -> find s proposed = None) existing
+  @ List.map
+      (fun (s : Service.t) ->
+        let enabled =
+          match find s existing with Some e -> e.enabled | None -> true
+        in
+        service ~enabled ?path_prefix:s.rule.path_prefix s.name
+          (Host_pattern.to_string s.rule.host))
+      proposed
+
+(* Whether [d], disabled, refuses it next to the enabled services for it. *)
+let refuses d services r =
+  not
+    (passes Passthrough
+       (d
+       :: List.filter
+            (fun (e : Service.t) -> e.enabled && Service.matches e r)
+            services)
+       r)
+
+(* Whether a request that [d] refuses [before] passes [after]. *)
+let opens policy before after d =
+  List.exists
+    (fun r ->
+      refuses d before r
+      && (not (passes policy before r))
+      && passes policy after r)
+    encoded_requests
+
+(* The services that a proposal's warnings (f) name. *)
+let disabled_named warnings =
+  List.concat_map snd warnings
+  |> List.concat_map (function Proposal_check.Opens_disabled l -> l | _ -> [])
 
 (* Saving refuses a service with the same rule as an existing one. *)
 let saved services =
@@ -967,6 +1029,96 @@ let properties =
                 (fun (s : Service.t) -> r.path <> read.path || not s.enabled)
                 others
           | Host_not_allowed | Ambiguous _ -> false);
+      QCheck2.Test.make
+        ~name:"a proposal names the disabled services that it opens" ~count:5000
+        QCheck2.Gen.(
+          let prefix = oneof_list encoded_prefixes in
+          quad
+            (pair
+               (oneof_list Decision.[ Deny; Passthrough ])
+               (oneof_list [ "a.example.com"; "*.example.com" ]))
+            (pair (option prefix) (option prefix))
+            (option (pair bool prefix))
+            prefix)
+        (fun ((policy, host), (wide, off), current, proposed) ->
+          let all f o = Option.to_list (Option.map f o) in
+          let s enabled name path_prefix =
+            service ~enabled ~path_prefix name host
+          in
+          let existing =
+            saved
+              (all (fun (enabled, p) -> s enabled "new" p) current
+              @ all (s true "wide") wide
+              @ all (s false "off") off)
+          and proposed =
+            [ service ~path_prefix:proposed "new" "a.example.com" ]
+          in
+          let after = approved existing proposed in
+          let itself =
+            List.find (fun (s : Service.t) -> s.name = "new") after
+          in
+          let named =
+            disabled_named
+              (Proposal_check.warnings ~policy ~existing ~keys:[] proposed)
+          in
+          (* The service itself, disabled, may leave requests to no service,
+             which the policy deny refuses. *)
+          let leaves d =
+            List.exists
+              (fun r -> refuses d existing r && not (refuses itself after r))
+              encoded_requests
+          in
+          saved after <> after
+          || List.for_all
+               (fun (d : Service.t) ->
+                 List.mem d.name named
+                 = ((not d.enabled)
+                   &&
+                   if d.name = "new" then leaves d
+                   else opens policy existing after d))
+               existing);
+      QCheck2.Test.make
+        ~name:"a proposal of two services names the disabled ones that it opens"
+        ~count:5000
+        QCheck2.Gen.(
+          let place_in prefixes =
+            pair
+              (oneof_list [ "a.example.com"; "*.example.com" ])
+              (oneof_list prefixes)
+          in
+          let place = place_in encoded_prefixes in
+          quad
+            (oneof_list Decision.[ Deny; Passthrough ])
+            (triple (option place) (option place) (option place))
+            (* Often the widest path, which loses to the other services. *)
+            (oneof [ place; place_in [ "/" ] ])
+            (option (pair (oneof_list [ "live"; "off-2"; "new" ]) place)))
+        (fun (policy, (live, off_1, off_2), proposed, other) ->
+          let s ?(enabled = true) name (host, path_prefix) =
+            service ~enabled ~path_prefix name host
+          in
+          let all f o = Option.to_list (Option.map f o) in
+          let existing =
+            saved
+              (all (s "live") live
+              @ all (s ~enabled:false "off-1") off_1
+              @ all (s ~enabled:false "off-2") off_2)
+          in
+          let proposed =
+            s "off-1" proposed :: all (fun (name, place) -> s name place) other
+          in
+          let after = approved existing proposed in
+          let named =
+            disabled_named
+              (Proposal_check.warnings ~policy ~existing ~keys:[] proposed)
+          in
+          saved after <> after
+          || List.for_all
+               (fun (d : Service.t) ->
+                 d.enabled
+                 || (not (opens policy existing after d))
+                 || List.mem d.name named)
+               existing);
       QCheck2.Test.make ~name:"normalizing a path twice changes nothing"
         ~count:5000
         QCheck2.Gen.(
@@ -1075,8 +1227,10 @@ let warning_kinds ?(policy = Decision.Deny) ?(keys = [ "TOKEN" ]) existing s =
       | Covers _ -> "b"
       | Moves _ -> "c"
       | Opens_without_auth -> "d"
-      | Sends_differently _ -> "e")
-    (Proposal_check.warnings ~policy ~existing ~keys s)
+      | Sends_differently _ -> "e"
+      | Opens_disabled _ -> "f")
+    (List.concat_map snd
+       (Proposal_check.warnings ~policy ~existing ~keys [ s ]))
 
 let proposal_check_tests =
   let gh = service "ghx" "api.github.com" in
@@ -1096,10 +1250,13 @@ let proposal_check_tests =
         match
           Proposal_check.warnings ~policy:Deny ~existing:[ gh ]
             ~keys:[ "TOKEN" ]
-            (service "xyz" "evil.example")
+            [ service "xyz" "evil.example" ]
         with
         | [
-         New_host { key = "TOKEN"; used_by = [ ("ghx", "api.github.com") ] };
+         ( _,
+           [
+             New_host { key = "TOKEN"; used_by = [ ("ghx", "api.github.com") ] };
+           ] );
         ] ->
             ()
         | _ -> Alcotest.fail "who uses it");
@@ -1174,6 +1331,121 @@ let proposal_check_tests =
           (warning_kinds ~keys:[] [ gh ]
              (service "ghx" "api.github.com"
                 ~auth:(Auth.Bearer { token = "OTHER" }))));
+    Alcotest.test_case "(f) requests that a disabled service refuses" `Quick
+      (fun () ->
+        let s ?enabled ?port ?(host = "api.example.com") name path_prefix =
+          service ?enabled ?port name host ~path_prefix
+        in
+        let off = s ~enabled:false in
+        List.iter
+          (fun policy ->
+            let open_all what names existing proposed =
+              check what names
+                (disabled_named
+                   (Proposal_check.warnings ~policy ~existing ~keys:[] proposed))
+            in
+            let opens what names existing proposed =
+              open_all what names existing [ proposed ]
+            in
+            List.iter
+              (fun (disabled, proposed) ->
+                let what = proposed ^ " next to " ^ disabled in
+                let proposed = s "new" proposed in
+                opens what [ "off" ] [ off "off" disabled ] proposed;
+                opens (what ^ " and /") [ "off" ]
+                  [ s "root" "/"; off "off" disabled ]
+                  proposed;
+                opens (what ^ ", enabled") [] [ s "enabled" disabled ] proposed)
+              [
+                ("/admin/", "/admin%2F");
+                ("/admin/", "/admin/x/");
+                ("/@scope%2F", "/@scope/");
+                ("/@scope/", "/%40scope/");
+                ("/a%2Fb/", "/a/b/c/");
+              ];
+            opens "two" [ "one"; "two" ]
+              [ off "one" "/admin/"; off "two" "/admin%5C" ]
+              (s "new" "/admin%2F");
+            opens "a wider path, which leaves it disabled" []
+              [ off "off" "/a%2Fb/" ]
+              (s "new" "/a/");
+            opens "a wider path of a host under a wildcard" [ "off" ]
+              [ off ~host:"*.example.com" "off" "/a%2Fb/" ]
+              (s "new" "/a/");
+            opens "what an enabled service takes already" []
+              [ s "new" "/@scope/"; off "off" "/@scope%2F" ]
+              (s "new" "/@scope/");
+            (* A disabled service stays disabled. It opens what it leaves, and
+               nothing of the others. *)
+            let moved what names before proposed =
+              opens what names
+                [ s "root" "/"; off "off" "/@scope%2F"; before ]
+                proposed
+            in
+            let before = off "new" "/a%2Fb/" in
+            moved "another path" [ "new" ] before (s "new" "/@scope/");
+            moved "a path in its own" [ "new" ] before (s "new" "/a/b/c/");
+            moved "another host" [ "new" ] before
+              (s ~host:"b.example.com" "new" "/a%2Fb/");
+            moved "another port" [ "new" ] before (s ~port:8443 "new" "/a%2Fb/");
+            moved "the same path" [] before (s "new" "/a%2Fb/");
+            moved "the same path with /" [] before (s "new" "/a/b/");
+            moved "a wider path" [] before (s "new" "/a/");
+            moved "a wider path, over another" [] (off "new" "/@scope/x/")
+              (s "new" "/@scope/");
+            (* A wider rule is less specific, and may lose to an enabled service
+               that its old one won against. *)
+            let wider = s "off" "/" and before = off "off" "/api/admin/" in
+            opens "a wider path, under an enabled service" [ "off" ]
+              [ before; s "live" "/api/" ]
+              wider;
+            opens "a wider path, under the same one with %2F" [ "off" ]
+              [ off "off" "/api%2Fadmin/"; s "live" "/api%2F" ]
+              wider;
+            opens "a wider host, under an enabled service" [ "off" ]
+              [ off "off" "/api/"; s "live" "/" ]
+              (s ~host:"*.example.com" "off" "/");
+            opens "a wider path, over an enabled service" []
+              [ before; s "live" "/" ]
+              (s "off" "/api/");
+            opens "a wider path, next to another one" []
+              [ before; s "live" "/v1/" ]
+              wider;
+            opens "a wider path, over one that won before" []
+              [ before; s "live" "/api/admin/x/" ]
+              wider;
+            opens "a wider path, under a disabled service" []
+              [ before; off "other" "/api/" ]
+              wider;
+            (* As it is written, /%2F is more specific than /. *)
+            let live = s "live" "/" and encoded = off "off" "/%2F" in
+            opens "without its path, next to /" [ "off" ] [ live; encoded ]
+              (service "off" "api.example.com");
+            opens "with %5C for %2F, next to /" [ "off" ] [ live; encoded ]
+              (s "off" "/%5C");
+            opens "a path in /%2F, next to /" [ "off" ] [ live; encoded ]
+              (s "new" "/%2Fetc/");
+            opens "a path not in /%2F, next to /" [] [ live; encoded ]
+              (s "new" "/etc/");
+            opens "the same paths" [] [ live; encoded ] live;
+            opens "the same paths, disabled" [] [ live; encoded ]
+              (s "off" "/%2F");
+            (* The other services are as they will be after the approval. *)
+            open_all "a wider path and a new service" [ "off" ] [ before ]
+              [ wider; s "new" "/api/" ];
+            open_all "a new service and a wider path" [ "off" ] [ before ]
+              [ s "new" "/api/"; wider ];
+            open_all "a wider path and a service moved under it" [ "off" ]
+              [ before; s "live" "/v1/" ]
+              [ wider; s "live" "/api/" ];
+            open_all "a wider path and a service moved away" []
+              [ before; s "live" "/api/" ]
+              [ wider; s "live" "/v1/" ];
+            open_all "a wider path and a disabled service moved under it"
+              [ "other" ]
+              [ before; off "other" "/v1/" ]
+              [ wider; s "other" "/api/" ])
+          Decision.[ Deny; Passthrough ]);
     Alcotest.test_case "the registrable domain" `Quick (fun () ->
         let split = Proposal_check.split_registrable in
         let pair = Alcotest.(pair string string) in

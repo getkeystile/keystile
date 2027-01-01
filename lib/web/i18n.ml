@@ -462,6 +462,7 @@ type t = {
   warn_moves : string -> string -> string;
   warn_without_auth : string;
   warn_sends_differently : string -> string;
+  warn_opens_disabled : string -> string;
   vault_takes_no_proposals : string;
   reason_too_long : string;
   confirm_warnings : string;
@@ -1085,6 +1086,8 @@ let en =
       Printf.sprintf
         "It sends %s differently: another kind of auth, header, prefix or \
          template.";
+    warn_opens_disabled =
+      Printf.sprintf "It allows requests stopped by disabling %s.";
     vault_takes_no_proposals =
       "This vault does not take proposals now, so this one cannot be approved. \
        It can be rejected.";
@@ -1631,6 +1634,7 @@ let ja =
     warn_without_auth = "ほかのホストを拒否する vault で、credential なしの出口を開けます。";
     warn_sends_differently =
       Printf.sprintf "%s の送り方を変えます（認証の種類、ヘッダー、prefix、テンプレートのどれか）。";
+    warn_opens_disabled = Printf.sprintf "%s を無効にして止めているリクエストを通します。";
     vault_takes_no_proposals = "この vault は今は申請を受け付けないので、承認できません。却下はできます。";
     reason_too_long = "理由が 500 文字を超えています。";
     confirm_warnings = "この service の警告を読みました。";

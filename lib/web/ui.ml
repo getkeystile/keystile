@@ -3986,15 +3986,13 @@ let warning_text (m : I18n.t) = function
       m.warn_moves (at h1 p1) (at h2 p2)
   | Opens_without_auth -> m.warn_without_auth
   | Sends_differently keys -> m.warn_sends_differently (String.concat ", " keys)
+  | Opens_disabled names -> m.warn_opens_disabled (String.concat ", " names)
 
 let proposal_warnings (view : Store.proposal_view) =
-  let existing =
-    List.map (fun (s : Store.service) -> s.service) view.vault_services
-  in
-  let keys = List.map fst view.vault_keys in
-  List.map
-    (fun s ->
-      (s, Proposal_check.warnings ~policy:view.vault.policy ~existing ~keys s))
+  Proposal_check.warnings ~policy:view.vault.policy
+    ~existing:
+      (List.map (fun (s : Store.service) -> s.service) view.vault_services)
+    ~keys:(List.map fst view.vault_keys)
     view.proposal.services
 
 (* The OAuth slot of a proposal: there is at most one. *)

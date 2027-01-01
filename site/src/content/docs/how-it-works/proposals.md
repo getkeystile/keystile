@@ -129,6 +129,8 @@ before it can be approved when the service:
 - has no credential, in a `deny` vault.
 - changes how a service sends an existing credential: the auth type, a
   header name, the prefix or a template.
+- allows requests that a disabled service refuses now, such as `/admin%2F`
+  next to a disabled `/admin/`.
 
 An OAuth slot needs its box checked when no OAuth credential of the vault
 uses its token URL, or was connected through its authorization URL.
