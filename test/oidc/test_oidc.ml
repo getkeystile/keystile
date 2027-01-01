@@ -750,6 +750,49 @@ let flow_tests =
         Alcotest.(check bool) "tried later" true (Result.is_ok r));
   ]
 
+(* Line breaks, an escape sequence and a C1 control character, with Japanese
+   text, which stays as it is. *)
+let odd_text = "x\ny\r\027[31m\194\155鍵の会社"
+let not_json = "{\"a\": " ^ odd_text ^ "}"
+
+let one_line_tests =
+  let error_of = function
+    | Ok _ -> Alcotest.fail "no error"
+    | Error e -> Tls_peers.check_one_line (Oidc.error_message e)
+  in
+  let callback ?(query = [ ("code", "c0de") ]) set () =
+    let idp, t = client () in
+    let* key, _, state = begin_flow idp t () in
+    set idp;
+    Lwt.map error_of (finish t key (("state", state) :: query))
+  in
+  [
+    test "the error that the browser brings back"
+      (callback ~query:[ ("error", odd_text) ] ignore);
+    test "the token endpoint's error"
+      (callback (fun idp ->
+           idp.token_reply <-
+             (fun ~nonce:_ ->
+               (400, json (`Assoc [ ("error", `String odd_text) ])))));
+    test "an ID token that is not JSON"
+      (callback (fun idp ->
+           idp.token_reply <-
+             (fun ~nonce:_ ->
+               id_token_reply (Crypto.base64url not_json ^ ".e30.AA"))));
+    test "a key set that is not JSON"
+      (callback (fun idp -> idp.jwks <- not_json));
+    test "a discovery document that is not JSON" (fun () ->
+        let _, t = client ~discovery:not_json () in
+        Lwt.map error_of (Oidc.discover t ~now));
+    test "the database's error, before and after the provider" (fun () ->
+        let _, t = client () in
+        let fail _ = Lwt.return (Error odd_text) in
+        let t = Oidc.with_flows t { put = (fun _ -> fail); take = fail } in
+        let* r = Oidc.start t ~now () in
+        error_of r;
+        Lwt.map error_of (finish t "key" []));
+  ]
+
 (* The client's own HTTP, against the fake provider on a loopback port. *)
 
 module Oidc_http = Keystile_oidc.Oidc_http
@@ -865,5 +908,6 @@ let () =
          ("discovery and keys", discovery_tests);
          ("ID tokens", token_tests);
          ("flow", flow_tests);
+         ("one line of the log", one_line_tests);
          ("HTTP", http_tests);
        ])

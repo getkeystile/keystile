@@ -4,6 +4,7 @@
   (backend bisect_ppx))
  (public_name keystile.http_client)
  (libraries
+  keystile.core
   uri
   ptime
   ptime.clock.os

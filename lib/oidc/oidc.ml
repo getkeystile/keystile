@@ -1,6 +1,8 @@
 open Lwt.Syntax
 module Crypto = Keystile_crypto.Crypto
 
+let printable = Keystile_core.Request_syntax.printable
+
 let b64url_decode s =
   Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet s
 
@@ -8,7 +10,9 @@ let parse_json s =
   match Yojson.Safe.from_string s with
   | `Assoc _ as j -> Ok j
   | _ -> Error "not a JSON object"
-  | exception Yojson.Json_error m -> Error m
+  | exception Yojson.Json_error m ->
+      (* Yojson writes its message on two lines. *)
+      Error (printable (String.map (function '\n' -> ' ' | c -> c) m))
 
 let member k = function `Assoc l -> List.assoc_opt k l | _ -> None
 
@@ -559,7 +563,8 @@ let start ?(fresh = false) t ~now data =
       in
       let+ stored = t.flows.put key f in
       match stored with
-      | Error e -> Error (`Unavailable ("the login could not be kept: " ^ e))
+      | Error e ->
+          Error (`Unavailable ("the login could not be kept: " ^ printable e))
       | Ok () ->
           let uri =
             Uri.add_query_params' p.authorization_endpoint
@@ -628,7 +633,8 @@ let exchange t (p : provider) f code =
           let code =
             match j with
             | Ok j ->
-                Option.value (string_member "error" j) ~default:"no error code"
+                Option.fold (string_member "error" j) ~some:printable
+                  ~none:"no error code"
             | Error _ -> "no error code"
           in
           let m = Printf.sprintf "token endpoint: HTTP %d, %s" status code in
@@ -678,14 +684,15 @@ let finish t ~now ~flow query =
   let* taken = take t ~now:now_s flow in
   match taken with
   | Error e ->
-      Lwt.return (Error (`Unavailable ("the login could not be read: " ^ e)))
+      Lwt.return
+        (Error (`Unavailable ("the login could not be read: " ^ printable e)))
   | Ok None -> Lwt.return (Error `No_flow)
   | Ok (Some f) -> (
       let q k = List.assoc_opt k query in
       match q "state" with
       | Some s when Crypto.equal s f.state -> (
           match (q "error", q "code") with
-          | Some e, _ -> Lwt.return (Error (`Provider e))
+          | Some e, _ -> Lwt.return (Error (`Provider (printable e)))
           | None, None ->
               Lwt.return (Error (`Unavailable "the provider gave no code"))
           | None, Some code -> (

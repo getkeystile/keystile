@@ -3173,6 +3173,51 @@ let link_tests =
             Alcotest.(check int) "unlinked" 303 p.status;
             let+ p = ui env ~session `GET "/vaults" () in
             Alcotest.(check int) "still logged in" 200 p.status));
+    test
+      "the menu names the account to unlink, and the dialog's button does not"
+      (fun env ->
+        let* bob = add_user env "bob@example.com" in
+        let* ids =
+          Lwt_list.map_s
+            (fun email ->
+              Lwt.map Result.get_ok
+                (Store.link_identity env.store ~user_id:bob.id
+                   ~issuer:"https://idp.test" ~subject:("sub of " ^ email)
+                   ~email:(Some email)))
+            [ "bob@idp.example"; "bob.at.work@idp.example" ]
+        in
+        let* session, _ = log_in env in
+        Lwt_list.iter_s
+          (fun (lang, unlink, question) ->
+            let+ p = ui env ~session ~lang `GET "/users" () in
+            List.iter
+              (fun (i : Store.identity) ->
+                let email = Option.get i.email in
+                let form =
+                  let start =
+                    find_from p.text 0
+                      (Printf.sprintf
+                         {|action="/users/%s/identities/%s/delete"|} bob.id i.id)
+                  in
+                  String.sub p.text start
+                    (find_from p.text start "</form>" - start)
+                in
+                let check what =
+                  check_contains
+                    (Printf.sprintf "%s, %s, %s" lang email what)
+                    form
+                in
+                check "the menu's item"
+                  (Printf.sprintf ">%s: %s</button>" unlink email);
+                check "the dialog's question"
+                  (Printf.sprintf {|data-hx-confirm="%s|} (question email));
+                check "the dialog's button"
+                  (Printf.sprintf {|data-confirm-label="%s"|} unlink))
+              ids)
+          [
+            ("en", "Unlink", Printf.sprintf "Unlink %s?");
+            ("ja", "結びつけを外す", Printf.sprintf "%s の結びつけを外しますか？");
+          ]);
     test "identities and link URLs in the API" (fun env ->
         with_idp env (fun idp api ->
             let env' = { env with api } in
@@ -5675,6 +5720,45 @@ let audit_tests =
             ("member.remove", {|{"role":"member","reason":"user.delete"}|});
             ("agent.revoke", {|{"reason":"agent.delete"}|});
           ]);
+    test "a change is one line of the log, and its names are recorded as given"
+      (fun env ->
+        let email = "ann\nlee@example.com" and name = "ci\nthe 鍵\194\155" in
+        let logged_change what request =
+          let* r, log = logged request in
+          ignore (expect what 201 r);
+          let+ e = latest_event env in
+          (Option.get e, log)
+        in
+        let* e, log =
+          logged_change "user" (fun () ->
+              call_json env `POST "/api/v1/users"
+                ~body:
+                  (`Assoc
+                     [
+                       ("email", `String email);
+                       ("password", `String "a long password 1");
+                     ])
+                ())
+        in
+        check_contains "the target" log
+          "user.create by user owner@example.com (api_token) on user \
+           ann%0Alee@example.com\n";
+        Alcotest.(check (option string))
+          "recorded" (Some email) e.event_target_name;
+        let+ e, log =
+          logged_change "token" (fun () ->
+              call_json env
+                ~auth:(Basic (email, "a long password 1"))
+                `POST "/api/v1/tokens"
+                ~body:(`Assoc [ ("name", `String name) ])
+                ())
+        in
+        check_contains "the actor and the target" log
+          "token.create by user ann%0Alee@example.com (password) on api_token \
+           ci%0Athe 鍵%C2%9B\n";
+        Alcotest.(check string) "the actor recorded" email e.actor.actor_label;
+        Alcotest.(check (option string))
+          "the name recorded" (Some name) e.event_target_name);
     test "saving a setting unchanged records nothing" (fun env ->
         let count () =
           let+ r =
@@ -6696,6 +6780,32 @@ let login_record_tests =
             in
             Alcotest.(check int) "already linked" 409 p.status;
             check_events "nothing for a conflict" [] events));
+    test "the log of a new link is one line, whatever the subject" (fun env ->
+        with_idp env (fun idp api ->
+            let* bob, _, _ = add_user env ~email:"bob@example.com" Member in
+            let* maker = owner_id env in
+            let* url = Api.new_link_url api ~created_by:maker bob in
+            let code =
+              let u, _ = Result.get_ok url in
+              List.nth (String.split_on_char '#' u) 1
+            in
+            let+ p, log =
+              logged (fun () ->
+                  let* p =
+                    go env api `POST "/oidc/link" ~form:[ ("code", code) ] ()
+                  in
+                  callback env api idp ~subject:"bob\nat the\r\nIdP\194\155" p)
+            in
+            Alcotest.(check int) "linked" 200 p.status;
+            let sub = "bob%0Aat%20the%0D%0AIdP%C2%9B"
+            and issuer = Fake_idp.issuer idp in
+            check_contains "the link" log
+              (Printf.sprintf
+                 "OIDC: linked %s at %s to user %s with a link URL\n" sub issuer
+                 bob.id);
+            check_contains "the login" log
+              (Printf.sprintf "OIDC login: user %s as %s at %s\n" bob.id sub
+                 issuer)));
   ]
 
 (* OAuth credentials through the API, against the fake token endpoint. *)
@@ -7145,6 +7255,16 @@ let oauth_tests =
             if contains log secret then
               Alcotest.failf "%S is in the log:\n%s" secret log)
           [ "SECRETCODE"; "SECRETSTATE"; "state="; "code_challenge" ]);
+    test "a request is one line of the log, whatever its method and path"
+      (fun env ->
+        let+ (), log =
+          logged (fun () ->
+              Dream.request ~method_:(`Method "G\027T")
+                ~target:"/a\nb\194\155/%0A/\233\141\181?q" ""
+              |> Keystile_web.Access_log.middleware (Web.handler env.api)
+              |> Lwt.map ignore)
+        in
+        check_contains "escaped" log " G%1BT /a%0Ab%C2%9B/%0A/鍵 404 in ");
     test "connecting is off without a public URL" (fun env ->
         let api_of (a : Api.t) = { a with connect_callback = None } in
         let* session, csrf = log_in env in

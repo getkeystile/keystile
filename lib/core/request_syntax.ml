@@ -47,3 +47,22 @@ let escape s =
            if is_ctl_or_space c then Printf.sprintf "%%%02X" (Char.code c)
            else String.make 1 c)
          (List.of_seq (String.to_seq s)))
+
+let printable s =
+  let b = Buffer.create (String.length s) in
+  let rec go i =
+    if i < String.length s then (
+      let d = String.get_utf_8_uchar s i in
+      let n = Uchar.utf_decode_length d in
+      let u = Uchar.to_int (Uchar.utf_decode_uchar d) in
+      let control =
+        u < 0x20 || (u >= 0x7f && u < 0xa0) || u = 0x2028 || u = 0x2029
+      in
+      let bytes = String.sub s i n in
+      if Uchar.utf_decode_is_valid d && not control then
+        Buffer.add_string b bytes
+      else String.iter (fun c -> Printf.bprintf b "%%%02X" (Char.code c)) bytes;
+      go (i + n))
+  in
+  go 0;
+  Buffer.contents b

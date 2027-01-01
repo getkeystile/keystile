@@ -4,6 +4,7 @@
   (backend bisect_ppx))
  (public_name keystile.oidc)
  (libraries
+  keystile.core
   keystile.crypto
   keystile.http_client
   mirage-crypto-pk
