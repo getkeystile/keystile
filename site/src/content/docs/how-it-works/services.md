@@ -140,18 +140,16 @@ any other.
 - The proxy also refuses with 400 a path with a `%` that two hex digits do
   not follow, such as `/a%zz` or `/%7%41`
   ([RFC 3986, section 2.1](https://www.rfc-editor.org/rfc/rfc3986#section-2.1)),
-  and a path prefix cannot have one. Write a `%` as `%25`. Decoding around a
+  and a path prefix cannot have one. A literal `%` is `%25`. Decoding around a
   stray `%` can make a new percent-encoding, so normalizing such a path
   twice would give two different paths.
-- keystile checks a path prefix when it is written, and does not check it
-  again when it reads it back; it only normalizes it, as it normalizes
-  requests
+- A path prefix is checked when it is saved, and only normalized, like the
+  path of a request, when it is read back
   ([ADR 042](https://github.com/getkeystile/keystile/blob/main/docs/adr/042-refuse-malformed-percent-encoding-and-keep-stored-prefixes.md)).
-  A prefix that an older version stored without normalizing it, such as
-  `/%61dmin`, matches as `/admin`, as before. One that keeps a stray `%` or
-  a `..` or `..;` segment stays, and a request that it would match is refused with
-  400. `keystile doctor` lists both kinds: change or delete the service, or
-  reject the pending proposal.
+  So `/%61dmin`, stored by an older version, still matches as `/admin`. A
+  stored prefix with a stray `%` or a `..` or `..;` segment stays, but
+  requests that it would match are refused with 400. `keystile doctor` lists
+  all of these: change or delete the service, or reject the pending proposal.
 - Other percent-encoded characters, such as `%2F` (`/`), `%5C` (`\`) and
   `%40` (`@`), are matched and forwarded as they are. Some APIs need them:
   GitLab takes a project as `group%2Fproject`, npm a scoped package as
@@ -159,11 +157,10 @@ any other.
   400 when, decoded, it would belong to a more specific service than the one
   it matches. With the policy `passthrough`, it also refuses a path that
   matches no service but would match one decoded. `%2F` and `%5C` are read
-  both as they are and as `/`. For example, next to a service for `/`, a
-  service for `/@scope/` does not take `/@scope%2Fpkg` or `/%40scope/pkg`,
-  and the service for `/` does not take them either. To allow
-  `/@scope%2Fpkg`, add a service for `/@scope%2F` with the same host and
-  port. See
+  both as they are and as `/`. For example, with services for `/` and
+  `/@scope/`, `/@scope%2Fpkg` and `/%40scope/pkg` get 400: they match `/` as
+  they are, and `/@scope/` when decoded. To allow `/@scope%2Fpkg`, add a
+  service for `/@scope%2F` with the same host and port. See
   [ADR 050](https://github.com/getkeystile/keystile/blob/main/docs/adr/050-refuse-paths-that-change-service-when-decoded.md).
 - A path prefix with `%2F` or `%5C` takes only the form in which it is
   written: `/@scope%2F` does not take `/@scope/pkg`, and `/a%2Fb/` takes
