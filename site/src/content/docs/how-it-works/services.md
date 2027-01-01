@@ -168,8 +168,10 @@ any other.
 - A path prefix with `%2F` or `%5C` takes only the form in which it is
   written: `/@scope%2F` does not take `/@scope/pkg`, and `/a%2Fb/` takes
   neither `/a%2Fb%2Fx` nor `/a/b/x`. A less specific service, such as one for
-  `/`, takes those. To disable those too, disable the prefix with `/` in place
-  of each `%2F` and `%5C`, such as `/a/b/`.
+  `/`, takes the other forms. With `/@scope%2F` disabled, they get 400
+  instead, and so do npm's downloads from `/@scope/pkg/-/`; to allow them, add
+  a service for `/@scope/` with the same host and port. See
+  [ADR 053](https://github.com/getkeystile/keystile/blob/main/docs/adr/053-read-encoded-slashes-in-a-disabled-prefix-as-slashes.md).
 - keystile decodes a path once to compare it. If it is decoded more than once
   on its way, such as by a proxy and then by the upstream, a path that is
   encoded twice, such as `/public/%252E%252E/admin`, can get past a path

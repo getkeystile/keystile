@@ -1,6 +1,6 @@
 # ADR 050: Refuse a path that would change its service when decoded
 
-- Status: Accepted
+- Status: Accepted; extended to the prefixes of disabled services by [053](053-read-encoded-slashes-in-a-disabled-prefix-as-slashes.md)
 - Date: 2026-12-29
 
 ## Context

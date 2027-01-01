@@ -7499,13 +7499,14 @@ let propose env session body =
 
 let slot ?(extra = []) key = `Assoc ([ ("key", `String key) ] @ extra)
 
-let a_service ?(name = "example") ?(key = "EXAMPLE_KEY") host =
+let a_service ?(name = "example") ?(key = "EXAMPLE_KEY") ?(extra = []) host =
   `Assoc
-    [
-      ("name", `String name);
-      ("host", `String host);
-      ("auth", `Assoc [ ("type", `String "bearer"); ("token", `String key) ]);
-    ]
+    ([
+       ("name", `String name);
+       ("host", `String host);
+       ("auth", `Assoc [ ("type", `String "bearer"); ("token", `String key) ]);
+     ]
+    @ extra)
 
 let proposal_tests =
   [
@@ -8129,6 +8130,49 @@ let approval_tests =
         let _ = expect "not created" 404 r in
         let+ p = approve env ~session ~csrf id ~form:[ ("confirm-0", "on") ] in
         Alcotest.(check int) "approved" 303 p.status);
+    test "a proposal names the disabled services that it opens" (fun env ->
+        let* token = proposal_setup env in
+        let* () =
+          Lwt_list.iter_s
+            (fun (name, path_prefix) ->
+              let+ r =
+                call_json env `POST "/api/v1/vaults/main/services"
+                  ~body:
+                    (a_service ~name ~key:"GITHUB_TOKEN" "registry.example.com"
+                       ~extra:
+                         [
+                           ("path_prefix", `String path_prefix);
+                           ("enabled", `Bool false);
+                         ])
+                  ()
+              in
+              ignore (expect name 201 r))
+            [ ("scope-a", "/@scope%2F"); ("scope-b", "/@scope%5C") ]
+        in
+        let* r =
+          propose env token
+            (`Assoc
+               [
+                 ( "services",
+                   `List
+                     [
+                       a_service ~name:"other" "other.example.com";
+                       a_service "registry.example.com"
+                         ~extra:[ ("path_prefix", `String "/@scope/") ];
+                     ] );
+                 ("credentials", `List [ slot "EXAMPLE_KEY" ]);
+               ])
+        in
+        let id = proposal_id r in
+        let* session, csrf = log_in env in
+        let* p = ui env ~session `GET ("/vaults/main/proposals/" ^ id) () in
+        check_contains "warning" p.text
+          "It allows requests stopped by disabling scope-a, scope-b.";
+        check_contains "required box" p.text {|name="confirm-1"|};
+        let+ p =
+          approve env ~session ~csrf id ~form:[ ("value-EXAMPLE_KEY", "v") ]
+        in
+        check_contains "refused" p.text "Check the box of every service");
     test "rejecting keeps the reason, for the agent too" (fun env ->
         let* token = proposal_setup env in
         let* r =

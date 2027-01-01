@@ -2028,7 +2028,8 @@ components:
             segment, or `%` that two hex digits do not follow (422). Stored
             with percent-encoded unreserved characters decoded and the other
             hex digits in upper case. `%2F` stays as it is, and `/` does not
-            match it. See
+            match it; while the service is disabled, the proxy refuses the
+            paths with `/` too (400). See
             [Hosts and paths](https://getkeystile.github.io/keystile/how-it-works/services/#hosts-and-paths).
           type: [string, "null"]
         auth:
