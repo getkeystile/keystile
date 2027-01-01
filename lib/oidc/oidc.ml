@@ -563,7 +563,8 @@ let start ?(fresh = false) t ~now data =
       in
       let+ stored = t.flows.put key f in
       match stored with
-      | Error e -> Error (`Unavailable ("the login could not be kept: " ^ e))
+      | Error e ->
+          Error (`Unavailable ("the login could not be kept: " ^ printable e))
       | Ok () ->
           let uri =
             Uri.add_query_params' p.authorization_endpoint
@@ -683,7 +684,8 @@ let finish t ~now ~flow query =
   let* taken = take t ~now:now_s flow in
   match taken with
   | Error e ->
-      Lwt.return (Error (`Unavailable ("the login could not be read: " ^ e)))
+      Lwt.return
+        (Error (`Unavailable ("the login could not be read: " ^ printable e)))
   | Ok None -> Lwt.return (Error `No_flow)
   | Ok (Some f) -> (
       let q k = List.assoc_opt k query in

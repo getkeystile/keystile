@@ -186,7 +186,7 @@ type error =
 
 val error_message : error -> string
 (** Never contains a code, a token or a secret. It is one line: control
-    characters that the browser or the provider sends are escaped. *)
+    characters from the browser, the provider or the database are escaped. *)
 
 val jwks_refresh_interval : int
 (** 5 minutes: the keys are fetched again for an unknown key at most this often.

@@ -784,6 +784,13 @@ let one_line_tests =
     test "a discovery document that is not JSON" (fun () ->
         let _, t = client ~discovery:not_json () in
         Lwt.map error_of (Oidc.discover t ~now));
+    test "the database's error, before and after the provider" (fun () ->
+        let _, t = client () in
+        let fail _ = Lwt.return (Error odd_text) in
+        let t = Oidc.with_flows t { put = (fun _ -> fail); take = fail } in
+        let* r = Oidc.start t ~now () in
+        error_of r;
+        Lwt.map error_of (finish t "key" []));
   ]
 
 (* The client's own HTTP, against the fake provider on a loopback port. *)
