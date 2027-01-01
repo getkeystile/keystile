@@ -30,7 +30,9 @@ let select services request =
 
 (* The most specific service of the path as a server may read it, decoded and
    with %2F and %5C kept or read as /, when it is more specific than [chosen],
-   the service of the path as it is. *)
+   the service of the path as it is. In a prefix, they are read as / only when
+   the service is disabled: next to an enabled one for /@scope%2F, npm's
+   /@scope/pkg/-/pkg-1.0.0.tgz is for the less specific service. *)
 let other_decoded services (request : Service.request) chosen =
   let path = Path.decoded request.path in
   let kept = { request with path }
@@ -40,8 +42,10 @@ let other_decoded services (request : Service.request) chosen =
     | Some than -> Service.compare_decoded s than > 0
   in
   List.filter
-    (fun s ->
-      (Service.matches_decoded s kept || Service.matches_decoded s as_slashes)
+    (fun (s : Service.t) ->
+      (Service.matches_decoded s kept
+      || Service.matches_decoded s as_slashes
+      || ((not s.enabled) && Service.(matches (with_slashes s) as_slashes)))
       && more_specific s chosen)
     services
   |> List.fold_left
@@ -49,7 +53,8 @@ let other_decoded services (request : Service.request) chosen =
        None
 
 let in_other_service (s : Service.t) =
-  Printf.sprintf "decoded, it is in the path prefix %s of service %s%s"
+  Printf.sprintf
+    "a server may read it as being in the path prefix %s of service %s%s"
     (Option.value s.rule.path_prefix ~default:"/")
     s.name
     (if s.enabled then

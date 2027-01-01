@@ -599,17 +599,17 @@ let decision_tests =
         | Invalid_path m ->
             Alcotest.(check string)
               "message"
-              "decoded, it is in the path prefix /@scope/ of service scope; to \
-               allow it as it is, add a service whose path prefix is written \
-               as the path is, such as /a%2F for /a/"
+              "a server may read it as being in the path prefix /@scope/ of \
+               service scope; to allow it as it is, add a service whose path \
+               prefix is written as the path is, such as /a%2F for /a/"
               m
         | o -> Alcotest.failf "scope: %a" (Alcotest.pp outcome) o);
         (match d [ root; off ] "/admin%2Fx" with
         | Invalid_path m ->
             Alcotest.(check string)
               "message, disabled"
-              "decoded, it is in the path prefix /admin/ of service admin, \
-               which is disabled"
+              "a server may read it as being in the path prefix /admin/ of \
+               service admin, which is disabled"
               m
         | o -> Alcotest.failf "disabled: %a" (Alcotest.pp outcome) o);
         let closed = s ~enabled:false "closed" "/admin%2F" in
@@ -623,6 +623,62 @@ let decision_tests =
           (d ~policy:Passthrough [ admin ] "/other%2Fx");
         Alcotest.check outcome "a disabled one" (Service_disabled off)
           (d [ root; off ] "/admin/a%2Fb"));
+    Alcotest.test_case "an encoded slash in the prefix of a disabled service"
+      `Quick (fun () ->
+        let s ?enabled name path_prefix =
+          service ?enabled name "api.example.com" ~path_prefix
+        in
+        let root = s "root" "/" in
+        let d ?(policy = Decision.Deny) services path =
+          Decision.decide policy services
+            (request ~path:(Path.normalize path) "api.example.com")
+        in
+        let refused what = function
+          | Decision.Invalid_path _ -> ()
+          | o -> Alcotest.failf "%s: %a" what (Alcotest.pp outcome) o
+        in
+        List.iter
+          (fun (prefix, paths) ->
+            let off = s ~enabled:false "off" prefix
+            and enabled = s "enabled" prefix in
+            List.iter
+              (fun path ->
+                refused path (d [ root; off ] path);
+                refused path (d ~policy:Passthrough [ off ] path);
+                Alcotest.check outcome "enabled" (Use root)
+                  (d [ root; enabled ] path);
+                Alcotest.check outcome "no service, deny" Host_not_allowed
+                  (d [ off ] path))
+              paths)
+          [
+            ("/@scope%2F", [ "/@scope/pkg/-/pkg-1.0.0.tgz"; "/%40scope/pkg" ]);
+            ("/a%2Fb/", [ "/a/b/x"; "/a%2Fb%2Fx"; "/a/b%2Fx"; "/a%5Cb/x" ]);
+            ("/a%5Cb/", [ "/a/b/x"; "/a%2Fb/x" ]);
+            ("/groups/a%2Fb%2F", [ "/groups/a/b/c"; "/groups/a%2Fb/c" ]);
+          ];
+        let scope = s "scope" "/@scope/"
+        and off = s ~enabled:false "off" "/@scope%2F" in
+        List.iter
+          (fun (services, path, expected) ->
+            Alcotest.check outcome path expected (d services path))
+          [
+            ([ root; off ], "/@scope%2Fpkg", Service_disabled off);
+            (* The form with / is allowed by a service written that way. *)
+            ([ root; off; scope ], "/@scope/pkg/-/pkg-1.0.0.tgz", Use scope);
+            ([ root; off; scope ], "/@scope%2Fpkg", Service_disabled off);
+            (* Other paths, and %252F, which decoded once is %2F. *)
+            ([ root; off ], "/@other/pkg", Use root);
+            ([ root; off ], "/@scope", Use root);
+            ([ root; off ], "/@scope%252Fpkg", Use root);
+          ];
+        match d [ root; off ] "/@scope/pkg" with
+        | Invalid_path m ->
+            Alcotest.(check string)
+              "message"
+              "a server may read it as being in the path prefix /@scope%2F of \
+               service off, which is disabled"
+              m
+        | o -> Alcotest.failf "message: %a" (Alcotest.pp outcome) o);
     Alcotest.test_case "an encoded character that changes the service" `Quick
       (fun () ->
         let s ?enabled name path_prefix =
@@ -635,9 +691,12 @@ let decision_tests =
         in
         List.iter
           (fun (prefix, path) ->
-            match d [ root; s ~enabled:false "off" prefix ] path with
-            | Invalid_path _ -> ()
-            | o -> Alcotest.failf "%s: %a" path (Alcotest.pp outcome) o)
+            List.iter
+              (fun enabled ->
+                match d [ root; s ~enabled "other" prefix ] path with
+                | Invalid_path _ -> ()
+                | o -> Alcotest.failf "%s: %a" path (Alcotest.pp outcome) o)
+              [ true; false ])
           [
             ("/@scope/", "/%40scope/pkg");
             ("/@scope/", "/%40scope%2Fpkg");
@@ -763,19 +822,20 @@ let decision_tests =
 
 (* Properties *)
 
-let gen_service =
+let gen_service_in prefixes =
   let open QCheck2.Gen in
   let* host =
     oneof_list
       [ "a.example.com"; "b.example.com"; "*.example.com"; "evil.test" ]
   in
   let* port = option (oneof_list [ 443; 8443 ]) in
-  let* path_prefix =
-    option (oneof_list [ "/"; "/api/"; "/api/v1/"; "/apix" ])
-  in
+  let* path_prefix = option (oneof_list prefixes) in
   let* enabled = bool in
   let* n = int_range 0 999 in
   return (service ?port ?path_prefix ~enabled (Printf.sprintf "s-%03d" n) host)
+
+let prefixes = [ "/"; "/api/"; "/api/v1/"; "/apix" ]
+let gen_service = gen_service_in prefixes
 
 let gen_request =
   let open QCheck2.Gen in
@@ -801,6 +861,22 @@ let gen_request =
   in
   let path = Path.normalize path in
   return (request ~port ~path host)
+
+(* Prefixes and paths with %2F and %5C next to /. *)
+let encoded_prefixes = [ "/api%2F"; "/api%2Fv1/"; "/api%5Cv1%2F" ] @ prefixes
+
+let gen_encoded_request =
+  let open QCheck2.Gen in
+  let* r = gen_request in
+  let* segments =
+    list_size (int_range 1 4)
+      (pair
+         (oneof_list [ "/"; "%2F"; "%5C"; "%2F%2F" ])
+         (oneof_list [ "api"; "v1"; "apix"; "x" ]))
+  in
+  let path = String.concat "" (List.map (fun (sep, s) -> sep ^ s) segments) in
+  let path = if path.[0] = '/' then path else "/" ^ path in
+  return { r with Service.path }
 
 (* Saving refuses a service with the same rule as an existing one. *)
 let saved services =
@@ -865,30 +941,31 @@ let properties =
           "with slashes, no other service is more specific than the one used"
         ~count:5000
         QCheck2.Gen.(
-          triple
-            (list_size (int_range 0 8) gen_service)
-            gen_request
-            (list_size (int_range 1 4)
-               (pair
-                  (oneof_list [ "/"; "%2F"; "%5C"; "%2F%2F" ])
-                  (oneof_list [ "api"; "v1"; "apix"; "x" ]))))
-        (fun (services, r, segments) ->
+          pair
+            (list_size (int_range 0 8) (gen_service_in encoded_prefixes))
+            gen_encoded_request)
+        (fun (services, r) ->
           let services = saved services in
-          let path =
-            "/" ^ String.concat "" (List.map (fun (sep, s) -> sep ^ s) segments)
+          QCheck2.assume (Result.is_ok (Path.check r.path));
+          let read = { r with path = Path.with_slashes r.path } in
+          (* The prefix of a disabled service is read with slashes too. *)
+          let others =
+            List.filter
+              (fun (s : Service.t) ->
+                Service.matches
+                  (if s.enabled then s else Service.with_slashes s)
+                  read)
+              services
           in
-          QCheck2.assume (Result.is_ok (Path.check path));
-          let read = { r with Service.path = Path.with_slashes path } in
-          let r = { r with Service.path } in
-          let others = List.filter (fun s -> Service.matches s read) services in
           match Decision.decide Passthrough services r with
           | Use s ->
-              List.for_all
-                (fun t -> Service.compare_specificity t s <= 0)
-                others
+              List.for_all (fun t -> Service.compare_decoded t s <= 0) others
           | Forward_unmatched -> others = []
           | Service_disabled s -> not s.enabled
-          | Invalid_path _ -> others <> [] && path <> read.path
+          | Invalid_path _ ->
+              List.exists
+                (fun (s : Service.t) -> r.path <> read.path || not s.enabled)
+                others
           | Host_not_allowed | Ambiguous _ -> false);
       QCheck2.Test.make ~name:"normalizing a path twice changes nothing"
         ~count:5000

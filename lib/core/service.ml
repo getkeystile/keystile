@@ -170,7 +170,5 @@ let map_prefix f t =
   { t with rule = { t.rule with path_prefix } }
 
 let matches_decoded t r = matches (map_prefix Path.decoded t) r
-
-let compare_decoded a b =
-  let read = map_prefix (fun p -> Path.(with_slashes (decoded p))) in
-  compare_specificity (read a) (read b)
+let with_slashes = map_prefix (fun p -> Path.(with_slashes (decoded p)))
+let compare_decoded a b = compare_specificity (with_slashes a) (with_slashes b)

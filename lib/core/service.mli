@@ -87,6 +87,9 @@ val compare_specificity : t -> t -> int
 val matches_decoded : t -> request -> bool
 (** {!matches}, with the path prefix read by {!Path.decoded}. *)
 
+val with_slashes : t -> t
+(** The service with its path prefix read by {!Path.decoded} and
+    {!Path.with_slashes}, only to compare it. *)
+
 val compare_decoded : t -> t -> int
-(** {!compare_specificity}, with the path prefixes read by {!Path.decoded} and
-    {!Path.with_slashes}. *)
+(** {!compare_specificity} of the two services {!with_slashes}. *)

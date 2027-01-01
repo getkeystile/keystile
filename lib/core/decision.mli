@@ -19,7 +19,8 @@ type outcome =
           service: read with {!Path.decoded}, with or without
           {!Path.with_slashes}, the path is in a more specific service than the
           one it matches as it is, or in one where it matches none and the
-          policy is passthrough (400). *)
+          policy is passthrough (400). The prefix of a disabled service is read
+          in the same ways; that of an enabled one keeps its [%2F] and [%5C]. *)
   | Ambiguous of Service.t list
       (** Several services are equally specific. Saving services prevents this;
           the proxy refuses the request if it happens anyway. *)
