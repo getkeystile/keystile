@@ -4,6 +4,8 @@ let src = Logs.Src.create "keystile.web" ~doc:"keystile Web API and UI"
 
 module Log = (val Logs.src_log src : Logs.LOG)
 
+let printable = Keystile_core.Request_syntax.printable
+
 (* The path of the target, up to its query. *)
 let path req =
   let t = Dream.target req in
@@ -11,7 +13,8 @@ let path req =
 
 let middleware handler req =
   let start = Unix.gettimeofday () in
-  let meth = Dream.method_to_string (Dream.method_ req) and path = path req in
+  let meth = printable (Dream.method_to_string (Dream.method_ req))
+  and path = printable (path req) in
   let ms () = (Unix.gettimeofday () -. start) *. 1000. in
   Lwt.catch
     (fun () ->

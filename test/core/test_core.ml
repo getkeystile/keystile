@@ -1193,6 +1193,20 @@ let request_syntax_tests =
         Alcotest.(check string)
           "controls" "/a%09b%0A%20%7F%00"
           (Request_syntax.escape "/a\tb\n \x7f\x00"));
+    Alcotest.test_case "printable" `Quick (fun () ->
+        List.iter
+          (fun (what, expected, s) ->
+            Alcotest.(check string) what expected (Request_syntax.printable s);
+            Alcotest.(check string)
+              (what ^ ", twice") expected
+              (Request_syntax.printable expected))
+          [
+            ("text", "the 鍵 of a/b%41", "the 鍵 of a/b%41");
+            ("controls", "a%09b%0A%0D%1B[31m%7F%00", "a\tb\n\r\x1b[31m\x7f\x00");
+            ("C1", "a%C2%85b%C2%9B", "a\xc2\x85b\xc2\x9b");
+            ("line separators", "a%E2%80%A8b%E2%80%A9", "a\u{2028}b\u{2029}");
+            ("not UTF-8", "a%FFb%E9", "a\xffb\xe9");
+          ]);
   ]
 
 let () =

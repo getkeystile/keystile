@@ -1,27 +1,8 @@
 let min_rsa_bits = 2048
 
-(* A server writes what it likes in its certificate, and the errors of x509
-   show it: control characters (line separators too) and bytes that are not
-   UTF-8 become %XX, as in the request log, so that an error stays on one line
-   of a log. Other text stays as it is, and escaping twice changes nothing. *)
-let printable s =
-  let b = Buffer.create (String.length s) in
-  let rec go i =
-    if i < String.length s then (
-      let d = String.get_utf_8_uchar s i in
-      let n = Uchar.utf_decode_length d in
-      let u = Uchar.to_int (Uchar.utf_decode_uchar d) in
-      let control =
-        u < 0x20 || (u >= 0x7f && u < 0xa0) || u = 0x2028 || u = 0x2029
-      in
-      let bytes = String.sub s i n in
-      if Uchar.utf_decode_is_valid d && not control then
-        Buffer.add_string b bytes
-      else String.iter (fun c -> Printf.bprintf b "%%%02X" (Char.code c)) bytes;
-      go (i + n))
-  in
-  go 0;
-  Buffer.contents b
+(* The errors of x509 show names as the server wrote them in its
+   certificate. *)
+let printable = Keystile_core.Request_syntax.printable
 
 let check_key cert =
   match X509.Certificate.public_key cert with

@@ -283,15 +283,17 @@ let insert_change (module C : Caqti_lwt.CONNECTION) ~actor ~at ?proposal_id c =
   in
   { c with vault_name }
 
-(* One line in the server's log for each record, once it is committed. *)
+(* One line in the server's log for each record, once it is committed. The
+   record keeps the names as they were given. *)
 let log_change actor c =
   Audit_log.info (fun m ->
       m "%s by %s %s (%s)%s on %s %s" c.action actor.actor_kind
-        actor.actor_label actor.auth_kind
+        (Request_syntax.printable actor.actor_label)
+        actor.auth_kind
         (match c.vault_name with Some v -> " in vault " ^ v | None -> "")
         c.target_kind
         (match (c.target_name, c.target_id) with
-        | Some n, _ | None, Some n -> n
+        | Some n, _ | None, Some n -> Request_syntax.printable n
         | None, None -> "-"))
 
 let instance_role =

@@ -31,3 +31,9 @@ val check :
 val escape : string -> string
 (** Writes control characters, space and DEL as [%XX], for a log that must not
     hold them. Other bytes stay. *)
+
+val printable : string -> string
+(** Text from outside, such as a name that a user gave or a provider's answer,
+    on one line of the server's log: control characters (C1 and line separators
+    too) and bytes that are not UTF-8 become [%XX]. Other text stays as it is,
+    spaces too, and escaping twice changes nothing. *)

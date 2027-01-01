@@ -1229,6 +1229,10 @@ let reauth_summary req (pend : Api.reauth) =
         ];
     ]
 
+(* What an ID token says, in a line of the log: without spaces, so that it
+   stays one word of the line, and without any control character. *)
+let in_log s = Request_syntax.(printable (escape s))
+
 (* The page that the provider's callback returns. It does not do the action:
    it shows it, and the user does it with the button, a POST from this page
    that [from_the_ui] checks, with the UI session's cookie again. The key of
@@ -1331,9 +1335,8 @@ let log_in_after_oidc (t : t) req (o : Api.oidc) (id : Oidc.identity)
         drop
   | Ok token ->
       Dream.info (fun log ->
-          log "OIDC login: user %s as %s at %s" u.id
-            (Request_syntax.escape id.subject)
-            (Request_syntax.escape id.issuer));
+          log "OIDC login: user %s as %s at %s" u.id (in_log id.subject)
+            (in_log id.issuer));
       let* resp = respond (moving_on req "/vaults") in
       set_session_cookie t req resp token;
       drop resp
@@ -1349,15 +1352,12 @@ let create_oidc_user (t : t) req (o : Api.oidc) claim (id : Oidc.identity) =
         log
           "OIDC login refused: %s at %s is linked to no user, and no user was \
            created: %s"
-          (Request_syntax.escape id.subject)
-          (Request_syntax.escape id.issuer)
-          reason);
+          (in_log id.subject) (in_log id.issuer) reason);
     Lwt.return (Error (status, message))
   in
   if not (Oidc.has_claim claim id) then
     refuse `Forbidden
-      ("the ID token lacks "
-      ^ Request_syntax.escape (Oidc.string_of_required_claim claim))
+      ("the ID token lacks " ^ in_log (Oidc.string_of_required_claim claim))
       (m.no_claim o.name)
   else
     match id.email with
@@ -1392,8 +1392,7 @@ let create_oidc_user (t : t) req (o : Api.oidc) claim (id : Oidc.identity) =
         | Ok (`Created u) ->
             Dream.info (fun log ->
                 log "OIDC: created user %s (no-access) for %s at %s" u.id
-                  (Request_syntax.escape id.subject)
-                  (Request_syntax.escape id.issuer));
+                  (in_log id.subject) (in_log id.issuer));
             Lwt.return (Ok u)
         | Error (Store.Conflict _) -> (
             (* The email is another user's, or a login of the same identity
@@ -1455,8 +1454,7 @@ let get_oidc_callback (t : t) req =
                 | None ->
                     Dream.warning (fun log ->
                         log "OIDC login refused: %s at %s is linked to no user"
-                          (Request_syntax.escape id.subject)
-                          (Request_syntax.escape id.issuer));
+                          (in_log id.subject) (in_log id.issuer));
                     Lwt.return (Error (`Forbidden, m.not_linked o.name))
                 | Some claim -> create_oidc_user t req o claim id
               in
@@ -1519,8 +1517,8 @@ let get_oidc_callback (t : t) req =
                 drop
           | Ok linked -> (
               Dream.info (fun log ->
-                  log "OIDC: linked %s at %s to user %s%s" id.subject id.issuer
-                    linked.user_id
+                  log "OIDC: linked %s at %s to user %s%s" (in_log id.subject)
+                    (in_log id.issuer) linked.user_id
                     (if link_url = None then "" else " with a link URL"));
               match link_url with
               | None -> Lwt.bind (respond (moving_on req "/account")) drop
