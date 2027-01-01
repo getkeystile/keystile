@@ -1406,43 +1406,88 @@ let delete_identity ?(keep_hash = "") pool ~user_id id =
                  "DELETE FROM ui_sessions WHERE user_id = ? AND token_hash <> ?")
               (user_id, keep_hash))))
 
-type link_url = { id : string; user_id : string; expires_at : Ptime.t }
+type link_url = {
+  id : string;
+  user_id : string;
+  email : string;
+  created_by_email : string;
+  created_at : Ptime.t;
+  expires_at : Ptime.t;
+}
 
 let link_url_t =
-  T.product (fun id user_id expires_at -> { id; user_id; expires_at })
+  T.product (fun id user_id email created_by_email created_at expires_at ->
+      { id; user_id; email; created_by_email; created_at; expires_at })
   @@ T.proj T.string (fun (l : link_url) -> l.id)
   @@ T.proj T.string (fun (l : link_url) -> l.user_id)
+  @@ T.proj T.string (fun (l : link_url) -> l.email)
+  @@ T.proj T.string (fun (l : link_url) -> l.created_by_email)
+  @@ T.proj time (fun (l : link_url) -> l.created_at)
   @@ T.proj time (fun (l : link_url) -> l.expires_at)
   @@ T.proj_end
 
-let create_link_url pool ~user_id ~token_hash ~created_by ~expires_at =
-  let l = { id = new_id (); user_id; expires_at } in
-  write pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
-      let*? email = user_email c user_id in
-      record "user.link_url" ~target_kind:"user" ~target_id:user_id
-        ?target_name:email
-        ~changes:[ ("expires_at", time_json expires_at) ];
-      C.exec
-        ((T.t4 link_url_t T.string T.string time ->. T.unit)
-           {|INSERT INTO identity_link_urls (id, user_id, expires_at, token_hash, created_by, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)|})
-        (l, token_hash, created_by, now ()))
-  |> Lwt_result.map (fun () -> l)
+let link_url_select =
+  {|SELECT l.id, l.user_id, u.email, c.email, l.created_at, l.expires_at
+     FROM identity_link_urls l
+     JOIN users u ON u.id = l.user_id
+     JOIN users c ON c.id = l.created_by|}
 
-(* One that has not expired, of a user who is still an owner: not one whose
-   maker is deleted, which has no [created_by]. *)
+let create_link_url pool ~user_id ~token_hash ~created_by ~expires_at =
+  let id = new_id () in
+  write pool (fun (module C : Caqti_lwt.CONNECTION) ->
+      let*? () =
+        C.exec
+          ((T.t6 T.string T.string T.string T.string time time ->. T.unit)
+             {|INSERT INTO identity_link_urls (id, user_id, token_hash, created_by, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?)|})
+          (id, user_id, token_hash, created_by, now (), expires_at)
+      in
+      let+? l =
+        C.find
+          ((T.string ->! link_url_t) (link_url_select ^ " WHERE l.id = ?"))
+          id
+      in
+      record "user.link_url" ~target_kind:"user" ~target_id:user_id
+        ~target_name:l.email
+        ~changes:[ ("expires_at", time_json expires_at) ];
+      l)
+
+(* Those that work at $1: not expired, and made by a user who is still an
+   owner, so not by one who was deleted, which leaves no [created_by]. *)
+let usable_link_urls =
+  link_url_select ^ " WHERE c.instance_role = 'owner' AND l.expires_at > $1"
+
 let usable_link_url (module C : Caqti_lwt.CONNECTION) ~by value ~now =
   let column = match by with `Id -> "l.id" | `Hash -> "l.token_hash" in
   C.find_opt
-    ((T.t2 T.string time ->? link_url_t)
-       ({|SELECT l.id, l.user_id, l.expires_at FROM identity_link_urls l
-          JOIN users c ON c.id = l.created_by AND c.instance_role = 'owner'
-          WHERE |}
-      ^ column ^ " = ? AND l.expires_at > ?"))
-    (value, now)
+    ((T.t2 time T.string ->? link_url_t)
+       (usable_link_urls ^ " AND " ^ column ^ " = $2"))
+    (now, value)
 
 let find_link_url pool ~token_hash ~now =
   use pool (fun c -> usable_link_url c ~by:`Hash token_hash ~now)
+
+let list_link_urls ?user_id pool ~now =
+  use pool (fun (module C : Caqti_lwt.CONNECTION) ->
+      C.collect_list
+        ((T.t2 time (T.option T.string) ->* link_url_t)
+           (usable_link_urls
+          ^ " AND (CAST($2 AS TEXT) IS NULL OR l.user_id = $2) ORDER BY \
+             l.created_at, l.id"))
+        (now, user_id))
+
+let delete_link_url ?user_id pool ~now id =
+  write pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
+      let*? found = usable_link_url c ~by:`Id id ~now in
+      match found with
+      | Some l when Option.value user_id ~default:l.user_id = l.user_id ->
+          record "user.link_url_delete" ~target_kind:"user" ~target_id:l.user_id
+            ~target_name:l.email
+            ~changes:[ ("expires_at", time_json l.expires_at) ];
+          C.exec
+            ((T.string ->. T.unit) "DELETE FROM identity_link_urls WHERE id = ?")
+            id
+      | _ -> fail (Not_found "link URL"))
 
 let count_link_urls pool ~now =
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->

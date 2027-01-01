@@ -1275,6 +1275,177 @@ let users =
              (fun (e : Store.audit_event) ->
                (e.event_target_name, Yojson.Safe.to_string e.event_changes))
              events));
+    test "unused link URLs are listed, and revoked" (fun db ->
+        let user email =
+          ok email
+            (Store.create_user db ~email ~password_hash:"h" ~instance_role:Owner)
+        in
+        let* ann = user "ann@example.com" in
+        let* bob = user "bob@example.com" in
+        let* left = user "left@example.com" in
+        let now = Ptime_clock.now () in
+        let create ?(expires = 3600.) (maker : Store.user) (u : Store.user) =
+          (* Each has a time of its own. *)
+          let* () = Lwt_unix.sleep 0.002 in
+          ok "create"
+            (Store.create_link_url db ~user_id:u.id
+               ~token_hash:(string_of_float expires) ~created_by:maker.id
+               ~expires_at:(at expires))
+        in
+        let* first = create ann bob ~expires:3601. in
+        let* second = create bob bob ~expires:3602. in
+        let* third = create ann ann ~expires:3603. in
+        let* expired = create ann bob ~expires:(-1.) in
+        let* lefts = create left bob in
+        let* () =
+          ok "left"
+            (Store.in_transaction db (fun (module C : Caqti_lwt.CONNECTION) ->
+                 C.exec
+                   Caqti_request.Infix.(
+                     (Caqti_type.string ->. Caqti_type.unit)
+                       "UPDATE users SET instance_role = 'member' WHERE id = ?")
+                   left.id))
+        in
+        let* fourth = create bob bob ~expires:3604. in
+        let* fifth = create ann bob ~expires:3605. in
+        let listed what ?user_id expected =
+          let+ l = ok what (Store.list_link_urls ?user_id db ~now) in
+          Alcotest.(check (list string))
+            what
+            (List.map (fun (l : Store.link_url) -> l.id) expected)
+            (List.map (fun (l : Store.link_url) -> l.id) l);
+          l
+        in
+        let* l = listed "all" [ first; second; third; fourth; fifth ] in
+        let l = List.hd l in
+        Alcotest.(check (list string))
+          "whose and by whom"
+          [ bob.id; "bob@example.com"; "ann@example.com" ]
+          [ l.user_id; l.email; l.created_by_email ];
+        Alcotest.(check bool) "as it was created" true (l = first);
+        Alcotest.(check bool)
+          "created" true
+          (Ptime.is_later l.created_at ~than:now
+          && not (Ptime.is_later l.created_at ~than:second.created_at));
+        Alcotest.(check (float 1.))
+          "expires" 3601.
+          (Ptime.Span.to_float_s (Ptime.diff l.expires_at now));
+        let* _ =
+          listed "bob's" ~user_id:bob.id [ first; second; fourth; fifth ]
+        in
+        let revoke ?user_id (l : Store.link_url) =
+          Store.delete_link_url ?user_id db ~now l.id
+        in
+        let refused what ?user_id l =
+          expect_error what is_not_found (revoke ?user_id l)
+        in
+        let* () = refused "another user's" ~user_id:ann.id first in
+        let* () = refused "expired" expired in
+        let* () = refused "of a former owner" lefts in
+        let* () = ok "revoke" (revoke first) in
+        let* () = ok "revoke bob's" (revoke ~user_id:bob.id second) in
+        let* () = refused "twice" first in
+        let* _ = listed "after" [ third; fourth; fifth ] in
+        let+ events =
+          ok "audit"
+            (Store.list_audit db
+               {
+                 Store.audit_filter with
+                 audit_action = Some "user.link_url_delete";
+               })
+        in
+        Alcotest.(check (list (triple (option string) (option string) string)))
+          "recorded, the last first"
+          (List.map
+             (fun (l : Store.link_url) ->
+               ( Some bob.id,
+                 Some "bob@example.com",
+                 Printf.sprintf {|{"expires_at":"%s"}|}
+                   (Ptime.to_rfc3339 ~tz_offset_s:0 l.expires_at) ))
+             [ second; first ])
+          (List.map
+             (fun (e : Store.audit_event) ->
+               ( e.event_target_id,
+                 e.event_target_name,
+                 Yojson.Safe.to_string e.event_changes ))
+             events));
+    (* Two servers (two stores on PostgreSQL) at once. *)
+    test "a link URL is revoked or used, once" (fun db ->
+        Test_db.with_second_store db @@ fun other ->
+        let* a =
+          ok "a"
+            (Store.create_user db ~email:"a@example.com" ~password_hash:"h"
+               ~instance_role:Owner)
+        in
+        let now = Ptime_clock.now () in
+        let create hash =
+          ok "create"
+            (Store.create_link_url db ~user_id:a.id ~token_hash:hash
+               ~created_by:a.id ~expires_at:(at 3600.))
+        in
+        let revoke s (l : Store.link_url) = Store.delete_link_url s ~now l.id
+        and use s (l : Store.link_url) =
+          Lwt_result.map ignore
+            (Store.redeem_link_url s ~id:l.id ~now ~issuer:"https://idp.example"
+               ~subject:l.id ~email:None)
+        in
+        let once what (l : Store.link_url) calls =
+          let+ results = Lwt_list.map_p (fun f -> f l) calls in
+          Alcotest.(check int)
+            (what ^ ": one succeeds") 1
+            (List.length (List.filter Result.is_ok results));
+          Alcotest.(check bool)
+            (what ^ ": the others find none")
+            true
+            (List.for_all
+               (function Ok () -> true | Error e -> is_not_found e)
+               results)
+        in
+        let recorded () =
+          let+ l = ok "audit" (Store.list_audit db Store.audit_filter) in
+          let count action =
+            List.length
+              (List.filter
+                 (fun (e : Store.audit_event) -> e.event_action = action)
+                 l)
+          in
+          (count "user.link_url_delete", count "identity.link")
+        in
+        let* l = create "revoked" in
+        let* () =
+          once "revoked" l
+            (List.concat (List.init 10 (fun _ -> [ revoke db; revoke other ])))
+        in
+        let* n = recorded () in
+        Alcotest.(check (pair int int)) "recorded once" (1, 0) n;
+        let* () =
+          Lwt_list.iter_s
+            (fun i ->
+              let* l = create (string_of_int i) in
+              once "revoked or used" l
+                (if i mod 2 = 0 then [ revoke db; use other ]
+                 else [ use db; revoke other ]))
+            (List.init 10 Fun.id)
+        in
+        let* deleted, linked = recorded () in
+        Alcotest.(check int) "one record each" 11 (deleted + linked);
+        let* ids = ok "identities" (Store.list_identities ~user_id:a.id db) in
+        Alcotest.(check int) "linked by those used" linked (List.length ids);
+        (* Gone between the page and the button. *)
+        let* l = create "gone" in
+        let gone (module C : Caqti_lwt.CONNECTION) =
+          C.exec
+            Caqti_request.Infix.(
+              (Caqti_type.string ->. Caqti_type.unit)
+                "DELETE FROM identity_link_urls WHERE id = ?")
+            l.id
+        in
+        let* () =
+          expect_error "gone" is_not_found
+            (Test_db.while_locked db gone (fun () -> revoke db l))
+        in
+        let+ after, _ = recorded () in
+        Alcotest.(check int) "gone: not recorded" deleted after);
     test "unlinking ends the user's UI sessions" (fun db ->
         let* a =
           ok "a"

@@ -280,7 +280,14 @@ val delete_identity :
     [keep_hash], and deletes the unused link URLs that the user made, in one
     transaction. *)
 
-type link_url = { id : string; user_id : string; expires_at : Ptime.t }
+type link_url = {
+  id : string;
+  user_id : string;
+  email : string;  (** The user's. *)
+  created_by_email : string;  (** The owner who made it. *)
+  created_at : Ptime.t;
+  expires_at : Ptime.t;
+}
 
 val create_link_url :
   t ->
@@ -292,6 +299,14 @@ val create_link_url :
 
 val find_link_url : t -> token_hash:string -> now:Ptime.t -> link_url option r
 (** One that has not expired, and whose maker is still an owner. *)
+
+val list_link_urls : ?user_id:string -> t -> now:Ptime.t -> link_url list r
+(** Those that {!find_link_url} would find, for one user or for all, oldest
+    first. *)
+
+val delete_link_url : ?user_id:string -> t -> now:Ptime.t -> string -> unit r
+(** Revokes it: the row is deleted. [Not_found] if {!find_link_url} would not
+    find the URL, or if it is not for [user_id]. *)
 
 val count_link_urls : t -> now:Ptime.t -> (string * int) list r
 (** How many unused ones that have not expired each user made, by the user's ID.
