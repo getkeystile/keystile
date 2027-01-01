@@ -565,8 +565,8 @@ let en =
     reauth_with = Printf.sprintf "Confirm with %s";
     reauth_wrong = "Wrong password.";
     reauth_expired =
-      "The action waited too long or was already done. Nothing was changed; \
-       send it again.";
+      "The action expired or was already done. If it was not done, send it \
+       again.";
     reauth_no_way =
       "There is no way to confirm it's you: password login is turned off and \
        your account is linked to no provider.";
@@ -585,8 +585,8 @@ let en =
     reauth_no_auth_time_no_password =
       Printf.sprintf
         "%s did not say when you logged in, so it cannot confirm actions, and \
-         password login is turned off. Nothing was changed. Ask the operator: \
-         this needs keystile started for a while with password login on.";
+         password login is turned off. Nothing was changed. Ask the operator \
+         to restart keystile for a while with password login on.";
     reauth_cross_site =
       "This form was not sent from a page of keystile. Nothing was changed.";
     reauth_action = "The action";
@@ -629,11 +629,12 @@ let en =
     basics = "Basics";
     delete_vault = "Delete vault";
     delete_vault_hint =
-      "Its credentials, services and sessions are deleted too.";
+      "Its credentials, services, sessions and run tokens are deleted too.";
     delete_this_vault = "Delete this vault";
     confirm_delete_vault =
       Printf.sprintf
-        "Delete the vault %s, its credentials, services and sessions?";
+        "Delete the vault %s, its credentials, services, sessions and run \
+         tokens?";
     service = "Service";
     add_service = "Add service";
     edit_service = Printf.sprintf "Edit service “%s”";
@@ -646,12 +647,12 @@ let en =
     unknown_template = Printf.sprintf "There is no template named %s.";
     unnamed_headers =
       Printf.sprintf
-        "The substitution %s replaces in headers: name them in Headers to \
-         replace in.";
+        "The substitution %s replaces in headers: name them in “Headers to \
+         replace in”.";
     unnamed_query_params =
       Printf.sprintf
         "The substitution %s replaces in the query: name the parameters in \
-         Query parameters to replace in.";
+         “Query parameters to replace in”.";
     no_services = "No services yet";
     no_services_hint =
       "A service says which credential goes with requests to a host.";
@@ -678,7 +679,7 @@ let en =
       "HTTPS on 443 only if empty or 443. Any other port also matches plain \
        HTTP.";
     path_prefix = "Path prefix";
-    path_hint = "Every path if empty. Write a % as %25.";
+    path_hint = "Every path if empty. A literal % is %25.";
     enabled = "Enabled";
     enabled_hint = "While disabled, it answers 403.";
     credential = "Credential";
@@ -836,8 +837,8 @@ let en =
     agent_tokens_hint =
       "For an agent that runs as a service. It works on every vault the agent \
        has access to, and the proxy URL names the vault. It stops when it is \
-       revoked, on a vault when the agent loses its access there, and when the \
-       owner who made it is no longer an owner.";
+       revoked or expires, when the owner who made it is no longer an owner, \
+       and on any vault the agent loses access to.";
     no_agent_tokens = "No agent tokens.";
     create_agent_token = "Create agent token";
     agent_token_created = Printf.sprintf "Agent token “%s” was created";
@@ -874,16 +875,16 @@ let en =
     delete_agent_hint = "Its sessions, run tokens and agent tokens end too.";
     delete_this_agent = "Delete this agent";
     confirm_delete_agent =
-      Printf.sprintf "Delete the agent %s and its sessions?";
+      Printf.sprintf "Delete the agent %s, its sessions and tokens?";
     users = "Users";
     role_owner = "Owner";
     role_member = "Member";
     role_no_access = "No access";
     instance_role = "Role";
     instance_role_hint =
-      "Owners manage users and settings, and see every vault by name. Members \
-       also create vaults and agents. Everyone sees the vaults they are \
-       members of.";
+      "Everyone sees the vaults they are in. Members also create vaults and \
+       agents. Owners also manage users and settings, and see every vault by \
+       name.";
     make_role = Printf.sprintf "Change the role to %s";
     delete_user = "Delete user";
     delete_user_hint = "Their sessions and tokens end too.";
@@ -894,7 +895,7 @@ let en =
     confirm_demote =
       Printf.sprintf
         "Take the owner role from %s? They can no longer manage users, \
-         settings, vaults and agents.";
+         settings and other people's vaults and agents.";
     confirm_demote_self =
       "Give up the owner role? You can no longer open this page, and only \
        another owner can give the role back.";
@@ -904,9 +905,9 @@ let en =
     vault_role_member = "Member";
     vault_role_proxy = "Proxy";
     vault_role_hint =
-      "Admins manage the members and the vault's settings. Members also change \
-       credentials, services and access. Proxies see the vault and make \
-       sessions and run tokens for the agents that have access.";
+      "Proxies see the vault and make sessions and run tokens for the agents \
+       with access. Members also change credentials, services and access. \
+       Admins also manage members and the vault's settings.";
     add_member = "Add member";
     no_members = "No members yet";
     no_members_hint = "An owner can join the vault, or add a member.";
@@ -932,9 +933,9 @@ let en =
       "Your role on this vault does not allow this. An admin of the vault can \
        change it.";
     agent_not_managed =
-      "You do not manage this agent: it has access to a vault that you are not \
-       a member or an admin of, or to none. An owner or a member of keystile \
-       can manage it.";
+      "You do not manage this agent. Owners do, and so do users who are \
+       members or admins of every vault it has access to. If it has access to \
+       none, keystile members do.";
     you = "You";
     cannot_delete_yourself = "You cannot delete yourself; another owner can.";
     confirm_delete_user = Printf.sprintf "Delete the user %s?";
@@ -995,8 +996,8 @@ let en =
              and send new ones if needed."
             n);
     password_keeps_tokens =
-      "API tokens and run tokens stay valid when the password changes. Revoke \
-       them below and on the agents' pages if they may have leaked.";
+      "Tokens of every kind stay valid when the password changes. Revoke them \
+       below and on the agents' pages if they may have leaked.";
     confirm_revoke_token = Printf.sprintf "Revoke the token %s?";
     settings = "Settings";
     ca_certificate = "CA certificate";
@@ -1071,8 +1072,8 @@ let en =
     obtain_at = "Where to get it";
     warn_new_host =
       Printf.sprintf
-        "%s is sent to a destination (host:port/path) that does not get it now \
-         (%s).";
+        "%s is sent to a new destination (host:port/path); it is used now by \
+         %s.";
     warn_new_host_unused =
       Printf.sprintf "%s is sent here; no service uses it now.";
     warn_covers =
@@ -1080,7 +1081,7 @@ let en =
         "It is more specific than %s, and takes over some of its requests.";
     warn_moves = Printf.sprintf "It moves the service from %s to %s.";
     warn_without_auth =
-      "It opens an exit without credentials, in a vault that denies other \
+      "It lets requests out without credentials, in a vault that denies other \
        hosts.";
     warn_sends_differently =
       Printf.sprintf
@@ -1226,39 +1227,39 @@ let ja =
     reauth_confirm = "確認する";
     reauth_with = Printf.sprintf "%s で確認する";
     reauth_wrong = "パスワードが違います。";
-    reauth_expired = "操作を待てる時間が過ぎたか、もう行われています。何も変えていません。もう一度送ってください。";
+    reauth_expired = "操作は、期限が切れたか、もう済んでいます。済んでいなければ、もう一度送ってください。";
     reauth_no_way =
-      "本人を確かめる方法がありません。パスワードでのログインが切られていて、アカウントはどのプロバイダにもつながっていません。";
+      "本人を確かめる方法がありません。パスワードでのログインが止められていて、アカウントはどの provider にも結びついていません。";
     reauth_other_user =
       Printf.sprintf "%s で別のアカウントにログインしました。何も変えていません。もう一度操作してください。";
     reauth_stale = Printf.sprintf "%s から、いまログインし直したことを確かめられませんでした。何も変えていません。";
     reauth_no_auth_time =
       Printf.sprintf
-        "%s がログインした時刻を返さないため、操作を確かめられません。何も変えていません。もう一度操作し、パスワードで確かめてください。";
+        "ログインした時刻を %s が返さないため、操作を確かめられません。何も変えていません。もう一度操作し、パスワードで確かめてください。";
     reauth_no_auth_time_no_password =
       Printf.sprintf
-        "%s \
-         がログインした時刻を返さないため、操作を確かめられません。パスワードでのログインも切られています。何も変えていません。運用している人に、パスワードでのログインを入れた状態で一時的に \
-         keystile を起動してもらってください。";
-    reauth_cross_site = "このフォームは keystile の頁から送られていません。何も変えていません。";
+        "ログインした時刻を %s \
+         が返さないため、操作を確かめられません。パスワードでのログインも止められています。何も変えていません。運用している人に、パスワードでログインできる設定で \
+         keystile を一時的に起動し直してもらってください。";
+    reauth_cross_site = "このフォームは keystile のページから送られていません。何も変えていません。";
     reauth_action = "操作";
     reauth_finish_lede =
-      Printf.sprintf "%s で本人であることを確かめました。自分が送った操作であることを確かめてから、行ってください。";
+      Printf.sprintf "%s で本人であることを確かめました。自分が送った操作か確かめて、「行う」を押してください。";
     reauth_do = "行う";
     not_linked =
       Printf.sprintf "この %s のアカウントは keystile のユーザーに結びついていません。オーナーに結びつけを頼んでください。";
     no_claim =
       Printf.sprintf
-        "この %s のアカウントは keystile \
-         のユーザーに結びついておらず、ユーザーを作ってよいことをプロバイダーが示していません。オーナーに追加を頼んでください。";
+        "この %s のアカウントは keystile のユーザーに結びついておらず、ユーザーを作ってよいことを provider \
+         が示していません。オーナーに追加を頼んでください。";
     no_email =
       Printf.sprintf
-        "ユーザーを作れませんでした。この %s のアカウントには、keystile が保存できる確認済みの email \
-         がありません。オーナーに追加を頼んでください。";
+        "ユーザーを作れませんでした。この %s のアカウントには、keystile \
+         が保存できる確認済みのメールアドレスがありません。オーナーに追加を頼んでください。";
     email_taken =
       Printf.sprintf
-        "ユーザーを作れませんでした。この %s のアカウントの email \
-         は、ほかのユーザーが使っています。オーナーに、アカウントをあなたのユーザーに結びつけるよう頼んでください。";
+        "ユーザーを作れませんでした。この %s \
+         のアカウントのメールアドレスは、ほかのユーザーが使っています。オーナーに、アカウントをあなたのユーザーに結びつけるよう頼んでください。";
     continue = "続ける";
     vault = "Vault";
     new_vault = "新しい vault";
@@ -1276,16 +1277,18 @@ let ja =
     log = "ログ";
     basics = "基本";
     delete_vault = "Vault を削除";
-    delete_vault_hint = "その credential、service、セッションも削除します。";
+    delete_vault_hint = "その credential、service、セッション、run トークンも削除します。";
     delete_this_vault = "この vault を削除";
     confirm_delete_vault =
-      Printf.sprintf "vault %s を、その credential、service、セッションとともに削除しますか？";
+      Printf.sprintf
+        "vault %s を、その credential、service、セッション、run トークンとともに削除しますか？";
     service = "Service";
     add_service = "Service を追加";
     edit_service = Printf.sprintf "Service「%s」を編集";
     template = "テンプレートから";
     use_template = "入力する";
-    template_filled = Printf.sprintf "%s のテンプレートで埋めました。ヘッダ名は提供元の文書で確かめてください:";
+    template_filled =
+      Printf.sprintf "%s のテンプレートで埋めました。ヘッダー名は provider の文書で確かめてください:";
     unknown_template = Printf.sprintf "%s という名前のテンプレートはありません。";
     unnamed_headers =
       Printf.sprintf "置き換え %s はヘッダーで置き換えます。「置き換えるヘッダー」にヘッダー名を書いてください。";
@@ -1312,7 +1315,7 @@ let ja =
     port = "ポート";
     port_hint = "空か 443 なら HTTPS の 443 だけ。ほかのポートは平文の HTTP にも当たります。";
     path_prefix = "パスの接頭辞";
-    path_hint = "空ならすべてのパス。% は %25 と書く。";
+    path_hint = "空ならすべてのパス。文字の % は %25 と書く。";
     enabled = "有効";
     enabled_hint = "無効の間は 403 を返します。";
     credential = "Credential";
@@ -1372,7 +1375,7 @@ let ja =
     authorize_url = "Authorization URL";
     authorize_url_hint =
       "provider の authorization endpoint。HTTPS だけです。refresh token \
-       を受け取るのに要るパラメータ（access_type=offline など）は URL に含めます。";
+       を受け取るのに要るパラメーター（access_type=offline など）は URL に含めます。";
     redirect_url = "Redirect URL";
     redirect_url_hint = "provider で、この client に登録します。";
     connect = "つなぐ";
@@ -1386,7 +1389,7 @@ let ja =
     connect_no_refresh_token =
       "provider が refresh token を返さなかったため、access token を更新できません。client と \
        authorization URL が refresh token（offline access）を求めているか確かめてください。";
-    connect_gone = "その間に vault か user が削除されました。";
+    connect_gone = "その間に vault かユーザーが削除されました。";
     back_to_credentials = "Credential に戻る";
     agent = "Agent";
     session_label = "ラベル";
@@ -1398,7 +1401,7 @@ let ja =
     confirm_remove_access =
       (fun ~agent ~vault ->
         Printf.sprintf
-          "agent %s から vault %s へのアクセスを外しますか？この vault で使う run \
+          "agent %s から vault %s へのアクセスを外しますか？ この vault で使う run \
            トークンとセッションも失効し、アクセスを与え直しても戻りません。"
           agent vault);
     status = "ステータス";
@@ -1411,7 +1414,7 @@ let ja =
     no_agents = "Agent はまだありません";
     no_agents_hint = "agent は、アクセスできる vault のセッションを持ちます。";
     no_access_yet = "Vault の「アクセス」で追加します。";
-    no_vaults_for_agent = "アクセスできる Vault はまだありません";
+    no_vaults_for_agent = "アクセスできる vault はまだありません";
     add_vault = "Vault を追加";
     add_agent = "Agent を追加";
     add_user = "ユーザーを追加";
@@ -1446,14 +1449,14 @@ let ja =
       Printf.sprintf "run トークン %s と、それが作ったセッションを失効させますか？";
     agent_tokens = "Agent トークン";
     agent_tokens_hint =
-      "サービスとして動く agent のためのトークンです。agent が access を持つすべての vault で使え、vault は \
-       proxy の URL で選びます。失効させたとき、agent がある vault への access を失ったとき（その vault \
-       で）、作った owner が owner でなくなったときに使えなくなります。";
+      "サービスとして動く agent のためのトークンです。agent がアクセスできるすべての vault で使え、vault はプロキシの \
+       URL で選びます。失効させるか、期限が切れるか、作った人がオーナーでなくなると使えなくなります。agent がアクセスを失った vault \
+       では使えません。";
     no_agent_tokens = "Agent トークンはありません。";
     create_agent_token = "Agent トークンを作成";
     agent_token_created = Printf.sprintf "Agent トークン「%s」を作りました";
     agent_token_lede = "このトークンを agent の secret の置き場所に入れます。";
-    agent_token_use_lede = "要求ごとに、proxy の URL の <vault> を vault の名前に置き換えます。";
+    agent_token_use_lede = "リクエストごとに、プロキシの URL の <vault> を vault の名前に置き換えます。";
     confirm_revoke_agent_token =
       Printf.sprintf "Agent トークン %s を失効させますか？ agent はすぐに止まります。";
     expires_in_days = Printf.sprintf "%d 日";
@@ -1466,15 +1469,15 @@ let ja =
     delete_agent = "Agent を削除";
     delete_agent_hint = "そのセッション、run トークン、agent トークンも使えなくなります。";
     delete_this_agent = "この agent を削除";
-    confirm_delete_agent = Printf.sprintf "agent %s を、そのセッションとともに削除しますか？";
+    confirm_delete_agent = Printf.sprintf "agent %s を、そのセッション、トークンとともに削除しますか？";
     users = "ユーザー";
     role_owner = "オーナー";
     role_member = "メンバー";
     role_no_access = "アクセスなし";
     instance_role = "ロール";
     instance_role_hint =
-      "オーナーはユーザーと設定を管理し、すべての vault の名前を見ます。メンバーは vault と agent \
-       も作ります。誰でも、参加している vault を見ます。";
+      "誰でも、参加している vault を見られます。メンバーは、vault と agent \
+       も作れます。オーナーは、ユーザーと設定も管理でき、すべての vault の名前を見られます。";
     make_role = Printf.sprintf "ロールを%sに変える";
     delete_user = "ユーザーを削除";
     delete_user_hint = "この人のセッションとトークンも使えなくなります。";
@@ -1483,7 +1486,8 @@ let ja =
     no_vaults_not_member = "オーナーか vault の管理者が、あなたを vault に加えられます。";
     no_vaults_member = "参加している vault はありません";
     confirm_demote =
-      Printf.sprintf "%s からオーナーのロールを外しますか？ ユーザー、設定、vault、agent を管理できなくなります。";
+      Printf.sprintf
+        "%s からオーナーのロールを外しますか？ ユーザー、設定、ほかの人の vault と agent を管理できなくなります。";
     confirm_demote_self = "オーナーのロールを外しますか？ このページを開けなくなり、ロールを戻せるのはほかのオーナーだけです。";
     members = "メンバー";
     vault_role = "ロール";
@@ -1491,16 +1495,17 @@ let ja =
     vault_role_member = "メンバー";
     vault_role_proxy = "プロキシ";
     vault_role_hint =
-      "管理者は、メンバーと vault の設定を管理します。メンバーは、credential、service、アクセスも変えます。プロキシは \
-       vault を見て、アクセスのある agent のセッションと run token を作ります。";
+      "プロキシは vault を見ることができ、アクセスのある agent のセッションと run \
+       トークンを作れます。メンバーは、credential、service、アクセスも変えられます。管理者は、メンバーと vault \
+       の設定も管理できます。";
     add_member = "メンバーを加える";
     no_members = "メンバーはまだいません";
     no_members_hint = "オーナーは、自分で参加するか、メンバーを加えられます。";
     confirm_remove_member =
       Printf.sprintf
-        "%s を vault から外しますか？ この vault で作ったセッションと run token は取り消されます。";
+        "%s を vault から外しますか？ この人がこの vault で作ったセッションと run トークンは失効します。";
     confirm_leave_vault =
-      "vault から抜けますか？ この vault で作ったセッションと run token は取り消されます。";
+      "vault から抜けますか？ あなたがこの vault で作ったセッションと run トークンは失効します。";
     confirm_vault_demote_self =
       "この vault の管理者のロールを外しますか？ メンバーと設定を管理できなくなり、ロールを戻せるのはほかの管理者かオーナーだけです。";
     remove_member = "vault から外す";
@@ -1512,8 +1517,8 @@ let ja =
     vault_not_allowed =
       "この vault でのあなたのロールでは、この操作はできません。vault の管理者ならロールを変えられます。";
     agent_not_managed =
-      "この agent は管理できません。あなたがメンバーでも管理者でもない vault にアクセスできるか、どの vault \
-       にもアクセスできません。keystile のオーナーかメンバーなら管理できます。";
+      "この agent は管理できません。オーナーと、agent がアクセスできるすべての vault \
+       でメンバーか管理者の人が管理できます。vault がなければ、keystile のメンバーも管理できます。";
     you = "あなた";
     cannot_delete_yourself = "自分は削除できません。ほかのオーナーなら削除できます。";
     confirm_delete_user = Printf.sprintf "ユーザー %s を削除しますか？";
@@ -1524,9 +1529,9 @@ let ja =
     last_login = "最後のログイン";
     unlink = "結びつけを外す";
     confirm_unlink =
-      Printf.sprintf "%s の結びつけを外しますか？このユーザーの Web UI のセッションは終わります。";
+      Printf.sprintf "%s の結びつけを外しますか？ このユーザーの Web UI のセッションは終わります。";
     confirm_unlink_mine =
-      Printf.sprintf "%s の結びつけを外しますか？ほかの Web UI のセッションは終わります。";
+      Printf.sprintf "%s の結びつけを外しますか？ ほかの Web UI のセッションは終わります。";
     create_link_url = "結びつけ URL を作成";
     link_url_created = Printf.sprintf "%s の結びつけ URL";
     link_url_lede =
@@ -1556,8 +1561,7 @@ let ja =
     link_urls_ended =
       Printf.sprintf "あなたが作った未使用の結びつけ URL（%d 件）も使えなくなりました。必要なら作り直して送ってください。";
     password_keeps_tokens =
-      "パスワードを変えても、API トークンと run \
-       トークンは使えるままです。漏れたおそれがあれば、下の一覧とエージェントのページで取り消してください。";
+      "パスワードを変えても、トークンはどれも使えるままです。漏れたおそれがあれば、下の一覧と agent のページで失効させてください。";
     confirm_revoke_token = Printf.sprintf "トークン %s を失効させますか？";
     settings = "設定";
     ca_certificate = "CA 証明書";
@@ -1569,8 +1573,7 @@ let ja =
     keep_rows_hint = "0 なら上限なし。";
     audit = "全体の変更の記録";
     audit_hint =
-      "Web API と Web UI で行った変更を、誰がどの方法で行ったかと合わせて残します。credential や token \
-       の値は残しません。";
+      "Web API と Web UI で行った変更を、誰がどの方法で行ったかと合わせて残します。credential やトークンの値は残しません。";
     activity = "この vault の変更";
     activity_hint = "この vault で行った変更と、誰がどの方法で行ったか。";
     no_audit = "記録された変更はありません。";
@@ -1584,7 +1587,7 @@ let ja =
     audit_days_range = "記録は 30 から 3650 日のあいだで残してください。";
     master_password = "マスターパスワード";
     master_password_hint =
-      "変えるとデータ鍵を包み直します。credential は暗号化し直しません。変えたら、サーバに渡しているファイルや \
+      "変えるとデータ鍵を包み直します。credential は暗号化し直しません。変えたら、サーバーに渡しているファイルや \
        secret、環境変数も新しいものにしてください。そうしないと、次の起動がマスターパスワードの誤りで止まります。";
     current_master_password = "今のマスターパスワード";
     new_master_password = "新しいマスターパスワード";
@@ -1615,7 +1618,7 @@ let ja =
     after = "承認後";
     rule_host = "ホスト";
     rule_port = "ポート";
-    rule_path = "パスのプレフィックス";
+    rule_path = "パスの接頭辞";
     auth_kind = "認証";
     auth_details = "認証の設定";
     credential_keys = "credential";
@@ -1627,13 +1630,13 @@ let ja =
     how_to_obtain = "取り方";
     obtain_at = "取得先";
     warn_new_host =
-      Printf.sprintf "%s を、今は送っていない送り先（host:port/path）に送ります（今送っている先: %s）。";
+      Printf.sprintf "%s を新しい宛先（host:port/path）に送ります（今使っている service: %s）。";
     warn_new_host_unused = Printf.sprintf "%s をここに送ります。今は使っている service がありません。";
     warn_covers = Printf.sprintf "%s より具体的な規則なので、そのリクエストの一部を引き受けます。";
     warn_moves = Printf.sprintf "service の宛先を %s から %s に変えます。";
-    warn_without_auth = "ほかのホストを拒否する vault で、credential なしの出口を開けます。";
+    warn_without_auth = "ほかのホストを拒否する vault で、リクエストを credential なしで通します。";
     warn_sends_differently =
-      Printf.sprintf "%s の送り方を変えます（認証の種類、ヘッダー、prefix、テンプレートのどれか）。";
+      Printf.sprintf "%s の送り方を変えます（認証の種類、ヘッダー、接頭辞、テンプレートのどれか）。";
     warn_opens_disabled = Printf.sprintf "%s を無効にして止めているリクエストを通します。";
     vault_takes_no_proposals = "この vault は今は申請を受け付けないので、承認できません。却下はできます。";
     reason_too_long = "理由が 500 文字を超えています。";
@@ -1662,15 +1665,15 @@ let ja =
         "この vault の OAuth の credential は、まだ %s の authorization URL \
          でつないだことがありません。そこでログインし、ログインしたアカウントとして credential が動きます。";
     slot_oauth_replaces =
-      "このキーの static の credential があります。つないだ OAuth の credential で置き換え、このキーを使う \
-       service は新しい token を送ります。";
+      "このキーの固定の credential があります。つないだ OAuth の credential で置き換え、このキーを使う service \
+       は新しい token を送ります。";
     approval_no_refresh_token =
       "provider が refresh token を返さなかったので、credential \
        を保てません。何も保存していません。申請を却下し、offline のアクセスを求める authorization URL（Google なら \
        access_type=offline と prompt=consent）で出し直すよう agent に頼んでください。";
     connect_or_approval_gone =
       "このつなぎ方か承認は期限が切れたか、もう使われました。今回は何も保存していません。申請を承認するなら vault \
-       の申請タブから開き直し、credential をつなぐなら credential の頁から始め直してください。";
+       の申請タブから開き直し、credential をつなぐなら credential のページから始め直してください。";
     confirm_token_url = "2 つの URL のホストを確かめました。";
     connect_and_approve = "つないで承認する";
     approve_needs_public_url =

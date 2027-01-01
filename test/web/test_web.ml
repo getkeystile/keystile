@@ -2128,8 +2128,8 @@ let ui_tests =
         let* p = post "/vaults/prod/services" form in
         Alcotest.(check int) "shown again" 200 p.status;
         check_contains "en" p.text
-          "The substitution T replaces in headers: name them in Headers to \
-           replace in.";
+          "The substitution T replaces in headers: name them in “Headers to \
+           replace in”.";
         let* p = post ~lang:"ja" "/vaults/prod/services" form in
         check_contains "ja" p.text
           "置き換え T はヘッダーで置き換えます。「置き換えるヘッダー」にヘッダー名を書いてください。";
@@ -2423,10 +2423,9 @@ let ui_tests =
     test "the password forms say what a change leaves as it was" (fun env ->
         let* session, _ = log_in env in
         let* p = ui env ~session `GET "/account" () in
-        check_contains "tokens stay" p.text
-          "API tokens and run tokens stay valid";
+        check_contains "tokens stay" p.text "Tokens of every kind stay valid";
         let* p = ui env ~session ~lang:"ja" `GET "/account" () in
-        check_contains "tokens stay ja" p.text "API トークンと run トークンは使えるまま";
+        check_contains "tokens stay ja" p.text "トークンはどれも使えるまま";
         let* p = ui env ~session `GET "/settings" () in
         check_contains "update the file" p.text
           "update the file, secret or variable";
@@ -9455,7 +9454,7 @@ let says_no_replacing env ~session what path =
         false (contains p.text notice))
     [
       ("en", "A static credential with this key exists");
-      ("ja", "このキーの static の credential があります");
+      ("ja", "このキーの固定の credential があります");
     ]
 
 let oauth_proposal_tests =
@@ -9804,7 +9803,7 @@ let oauth_proposal_tests =
         let* p =
           ui env ~session ~lang:"ja" `GET ("/vaults/main/proposals/" ^ id) ()
         in
-        check_contains "in Japanese" p.text "このキーの static の credential があります";
+        check_contains "in Japanese" p.text "このキーの固定の credential があります";
         (* The drive service now sends an existing key to a new host. *)
         let* a =
           approve_oauth env ~session ~csrf id
@@ -11066,10 +11065,10 @@ let unlink_link_url_tests =
           in
           check "Japanese" ~lang:"ja"
             ~theirs:
-              "maker-at-idp の結びつけを外しますか？このユーザーの Web UI のセッションは終わります。 \
+              "maker-at-idp の結びつけを外しますか？ このユーザーの Web UI のセッションは終わります。 \
                この人が作った未使用の結びつけ URL（2 件）も使えなくなります。"
-            "maker-at-idp の結びつけを外しますか？ほかの Web UI のセッションは終わります。 あなたが作った未使用の結びつけ \
-             URL（2 件）も使えなくなります。");
+            "maker-at-idp の結びつけを外しますか？ ほかの Web UI のセッションは終わります。 \
+             あなたが作った未使用の結びつけ URL（2 件）も使えなくなります。");
     ]
 
 (* A user's page, and revoking there the unused link URLs for the user. *)
