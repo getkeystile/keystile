@@ -60,8 +60,8 @@ a user cannot log in. Link each user in one of two ways:
 - An owner opens the user's page from the **Users** page, selects
   **Create link URL**, and sends the user the URL. It works once, for 24
   hours. It stops working when an owner revokes it on the same page, and when
-  whoever created it changes their password, has an account unlinked or is no
-  longer an owner.
+  whoever created it changes their password, revokes an API token, has an
+  account unlinked or is no longer an owner.
 
 ## Create users at their first login
 

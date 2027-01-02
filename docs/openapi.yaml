@@ -290,9 +290,9 @@ paths:
         Whoever opens the URL and logs in with the OpenID Connect provider is
         linked to the user, and logged in. It works once, for 24 hours. It
         stops working when it is revoked, and when the owner who created it
-        changes their password, has an identity unlinked, is deleted or is no
-        longer an owner. The code is after `#`, so that it stays out of request
-        logs.
+        changes their password, revokes an API token, has an identity unlinked,
+        is deleted or is no longer an owner. The code is after `#`, so that it
+        stays out of request logs.
       responses:
         "201":
           description: The link URL, with the URL itself in `url`.
@@ -478,7 +478,9 @@ paths:
           description: Too many wrong passwords.
   /api/v1/tokens/{id}:
     delete:
-      summary: Delete one of the caller's tokens.
+      summary: >-
+        Delete one of the caller's tokens. Ends the unused link URLs the caller
+        created.
       parameters:
         - name: id
           in: path

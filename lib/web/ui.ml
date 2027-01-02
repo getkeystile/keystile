@@ -5793,7 +5793,9 @@ let account_page (t : t) ?error ?token_error ?message req =
                                 row_menu m
                                   [
                                     menu_post req ~danger:true
-                                      ~confirm:(m.confirm_revoke_token k.name)
+                                      ~confirm:
+                                        (with_link_urls m ~mine:true link_urls u
+                                           (m.confirm_revoke_token k.name))
                                       (Printf.sprintf
                                          "/account/tokens/%s/delete" k.id)
                                       m.revoke;

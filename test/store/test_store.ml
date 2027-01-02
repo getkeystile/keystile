@@ -3744,14 +3744,25 @@ let recorded db actions =
     events
   |> List.sort compare
 
-let rename_table db a b =
-  ok "rename"
+let exec_sql db sql =
+  ok sql
     (Store.in_transaction db (fun (module C : Caqti_lwt.CONNECTION) ->
          C.exec
-           Caqti_request.Infix.(
-             (Caqti_type.unit ->. Caqti_type.unit)
-               (Printf.sprintf "ALTER TABLE %s RENAME TO %s" a b))
+           Caqti_request.Infix.((Caqti_type.unit ->. Caqti_type.unit) sql)
            ()))
+
+let rename_table db a b =
+  exec_sql db (Printf.sprintf "ALTER TABLE %s RENAME TO %s" a b)
+
+(* What [f] gives while the database refuses to delete a link URL. *)
+let while_link_urls_are_held db f =
+  let* () =
+    exec_sql db "CREATE TABLE held (id TEXT REFERENCES identity_link_urls (id))"
+  in
+  let* () = exec_sql db "INSERT INTO held SELECT id FROM identity_link_urls" in
+  let* r = f () in
+  let+ () = exec_sql db "DROP TABLE held" in
+  r
 
 let access =
   let api_token w = Store.Api_token w.api_token in
@@ -4069,6 +4080,123 @@ let access =
         let+ l = recorded () in
         Alcotest.check strings "no URL left to record"
           (unlinked :: unlinked :: deleted)
+          l);
+    test
+      "revoking an API token deletes the unused link URLs of its user, and \
+       nothing else" (fun db ->
+        let* w = world db in
+        let* () = link_urls db w in
+        let* _ =
+          ok "agent token"
+            (Store.create_agent_token db ~agent_id:w.bot.id ~name:"prod"
+               ~token_hash:"a1" ~created_by:w.alice.id ~expires_at:None)
+        in
+        let* owner =
+          ok "owner" (Store.find_user_by_email db "owner@example.com")
+        in
+        let owner = Option.get owner in
+        let new_token (u : Store.user) name =
+          let+ (t : Store.api_token) =
+            ok name
+              (Store.create_api_token db ~user_id:u.id ~name ~token_hash:name
+                 ~expires_at:None)
+          in
+          t.id
+        in
+        let* second = new_token w.alice "second" in
+        let* theirs = new_token owner "theirs" in
+        let rest () =
+          let* tokens = tokens db w in
+          let* others =
+            ok "the owner's" (Store.list_api_tokens db ~user_id:owner.id)
+          in
+          let* identities = identities db in
+          let+ ui_session =
+            ok "UI session"
+              (Store.find_ui_session db ~token_hash:"s1" ~now:(at 0.))
+          in
+          Alcotest.(check bool) "the UI session" true (ui_session <> None);
+          List.map (List.sort compare)
+            (tokens
+            @ [
+                List.map (fun (k : Store.api_token) -> k.id) others; identities;
+              ])
+        in
+        let recorded () =
+          recorded db [ "token.delete"; "user.link_url_delete" ]
+        in
+        let revoke id = Store.delete_api_token db ~user_id:w.alice.id id in
+        let strings = Alcotest.(list string) in
+        let* before = rest () in
+        Alcotest.(check (list int))
+          "two API tokens, one of each other, the owner's, and two identities"
+          [ 2; 1; 1; 1; 1; 2 ]
+          (List.map List.length before);
+        let nothing_changed what =
+          let* l = usable_link_urls db in
+          Alcotest.check strings (what ^ ": the URLs")
+            [ "first"; "second"; "another's" ]
+            l;
+          let* l = rest () in
+          Alcotest.(check (list strings)) (what ^ ": the rest") before l;
+          let+ l = recorded () in
+          Alcotest.check strings (what ^ ": recorded") [] l
+        in
+        let* () = expect_error "unknown" is_not_found (revoke "unknown") in
+        let* () = nothing_changed "unknown" in
+        let* () = expect_error "the owner's" is_not_found (revoke theirs) in
+        let* () = nothing_changed "the owner's" in
+        (* The API token that asked was revoked meanwhile. *)
+        let* r =
+          Lwt_result.catch (fun () ->
+              Store.as_actor
+                ~access:
+                  (Store.proven_by ~now:(fun () -> at 0.) (Api_token "revoked"))
+                tester
+                (fun () -> revoke w.api_token))
+        in
+        Alcotest.(check bool) "refused" true (Result.is_error r);
+        let* () = nothing_changed "refused" in
+        (* The database fails to delete the API token, to read the URLs, to
+           write the record, then only to delete the URLs. *)
+        let fails what while_broken =
+          let* r = while_broken (fun () -> revoke w.api_token) in
+          Alcotest.(check bool) (what ^ ": failed") true (Result.is_error r);
+          nothing_changed what
+        in
+        let* () =
+          Lwt_list.iter_s
+            (fun table ->
+              fails table (fun f ->
+                  let* () = rename_table db table "moved" in
+                  let* r = f () in
+                  let+ () = rename_table db "moved" table in
+                  r))
+            [ "api_tokens"; "identity_link_urls"; "audit_events" ]
+        in
+        let* () = fails "held" (while_link_urls_are_held db) in
+        let* () = ok "revoke" (revoke w.api_token) in
+        let* l = usable_link_urls db in
+        Alcotest.check strings "left" [ "another's" ] l;
+        let revoked =
+          Printf.sprintf {|token.delete - {"user_id":"%s"}|} w.alice.id
+        and deleted =
+          [
+            {|user.link_url_delete alice@example.com {"reason":"token.delete"}|};
+            {|user.link_url_delete owner@example.com {"reason":"token.delete"}|};
+          ]
+        in
+        let* l = recorded () in
+        Alcotest.check strings "recorded" (revoked :: deleted) l;
+        let* l = rest () in
+        Alcotest.(check (list strings))
+          "the rest"
+          (List.map (List.filter (fun id -> id <> w.api_token)) before)
+          l;
+        let* () = ok "the second" (revoke second) in
+        let+ l = recorded () in
+        Alcotest.check strings "no URL left to record"
+          (revoked :: revoked :: deleted)
           l);
     test "settings are saved together" (fun db ->
         let* w = world db in

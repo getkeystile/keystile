@@ -62,8 +62,9 @@ Saving a setting unchanged records nothing.
 - Link URLs are recorded as `user.link_url` and `user.link_url_delete`, with
   their expiry, on the user they are for.
   Deleting a user, taking an owner's role away, changing one's own password,
-  or unlinking a user's account records `user.link_url_delete` for each unused
-  link URL that the user created and that has not expired, with a `reason`.
+  revoking an API token, or unlinking a user's account records
+  `user.link_url_delete` for each unused link URL that the user created and
+  that has not expired, with a `reason`.
 - Proposals that expire are recorded as `system`, with `proposal.expire` and
   the reason.
 - A sensitive action of the Web UI, a `PUT /api/v1/me/password` or a

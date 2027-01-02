@@ -11897,6 +11897,221 @@ let revoke_link_url_tests =
               Lwt.return_unit));
     ]
 
+(* Revoking an API token of one's own, in the API and on the account page. *)
+let token_link_url_tests =
+  let maker = "maker@example.com" in
+  let new_token env ?expires_at (u : Store.user) =
+    let token = Crypto.new_token Crypto.Api in
+    let+ (k : Store.api_token) =
+      Lwt.map (stored "token")
+        (Store.create_api_token env.store ~user_id:u.id ~name:"another"
+           ~token_hash:(Crypto.hash_token token) ~expires_at)
+    in
+    (token, k.id)
+  in
+  let in_api env auth id =
+    let+ status, _ =
+      call_json env ~auth:(Token auth) `DELETE ("/api/v1/tokens/" ^ id) ()
+    in
+    status
+  and on_page env (session, csrf) id =
+    let+ p =
+      ui env ~session ~csrf `POST
+        (Printf.sprintf "/account/tokens/%s/delete" id)
+        ~form:[] ()
+    in
+    p.status
+  in
+  List.map
+    (fun (name, auth, revoked, revoke) ->
+      test ("revoking an API token ends one's unused link URLs: " ^ name)
+        (fun env ->
+          with_idp env (fun idp api ->
+              let* u, token, password = add_user env ~email:maker Owner in
+              let* id = api_token_id env u in
+              let* another, _ = new_token env u in
+              let* bob, _, _ = add_user env ~email:bob_email Member in
+              let* carol, _, _ =
+                add_user env ~email:"carol@example.com" Member
+              in
+              let* first = owner env in
+              let* theirs = api_token_id env first in
+              let* session = ui_session env ~email:maker ~password in
+              let revoke = revoke env ~token ~another ~session in
+              let open_url code =
+                go env api `POST "/oidc/link" ~form:[ ("code", code) ] ()
+              in
+              let refused what (p : page) =
+                Alcotest.(check int) what 410 p.status;
+                Alcotest.(check (option string))
+                  (what ^ ": no session") None p.cookie
+              in
+              let* _ = new_link_url env ~code:"used" u.id carol in
+              let* p = open_url "used" in
+              let* p = callback env api idp ~subject:"carol-at-idp" p in
+              Alcotest.(check int) "used" 200 p.status;
+              let* _ = new_link_url env ~code:"opened" u.id bob in
+              let* _ = new_link_url env ~code:"unopened" u.id carol in
+              let* _ = new_link_url env ~code:"another's" first.id u in
+              let answers what token status =
+                let+ r =
+                  call_json env ~auth:(Token token) `GET "/api/v1/tokens" ()
+                in
+                ignore (expect what status r)
+              in
+              let still_there what =
+                let+ l =
+                  Lwt_list.map_s (usable env)
+                    [ "opened"; "unopened"; "another's" ]
+                in
+                Alcotest.(check (list bool)) what [ true; true; true ] l
+              in
+              (* One that only expired. *)
+              let* expired, _ =
+                new_token env u
+                  ?expires_at:
+                    (Ptime.sub_span (Ptime_clock.now ()) (Ptime.Span.of_int_s 1))
+              in
+              let* (), events =
+                events_of env (fun () -> answers "expired" expired 401)
+              in
+              check_events "expired" [] events;
+              let* () = still_there "expired" in
+              let* () =
+                Lwt_list.iter_s
+                  (fun (what, id) ->
+                    let* status, events = events_of env (fun () -> revoke id) in
+                    Alcotest.(check int) what 404 status;
+                    check_events what [] events;
+                    still_there what)
+                  [ ("unknown", "unknown"); ("another user's", theirs) ]
+              in
+              let* at_provider = open_url "opened" in
+              Alcotest.(check int) "to the provider" 303 at_provider.status;
+              let* status, events = events_of env (fun () -> revoke id) in
+              Alcotest.(check int) "revoked" revoked status;
+              Alcotest.(check (list string))
+                "recorded"
+                [
+                  Printf.sprintf "token.delete %s %s api_token -" maker auth;
+                  Printf.sprintf "user.link_url_delete %s %s user %s" maker auth
+                    bob_email;
+                  Printf.sprintf
+                    "user.link_url_delete %s %s user carol@example.com" maker
+                    auth;
+                ]
+                (List.sort compare (List.map summary events));
+              let* p = callback env api idp ~subject:"bob-at-idp" at_provider in
+              refused "at the provider" p;
+              let* p = open_url "unopened" in
+              refused "not opened yet" p;
+              let* p = open_url "another's" in
+              let* p = callback env api idp ~subject:"maker-at-idp" p in
+              Alcotest.(check int) "another owner's" 200 p.status;
+              let* p = oidc_login env api idp ~subject:"carol-at-idp" in
+              Alcotest.(check int) "carol logs in" 200 p.status;
+              let* () = answers "the token" token 401 in
+              let* () = answers "their other token" another 200 in
+              let+ p = ui env ~session:(fst session) `GET "/account" () in
+              Alcotest.(check int) "the UI session" 200 p.status)))
+    [
+      ( "in the API, with the token itself",
+        "api_token",
+        204,
+        fun env ~token ~another:_ ~session:_ -> in_api env token );
+      ( "in the API, with another token",
+        "api_token",
+        204,
+        fun env ~token:_ ~another ~session:_ -> in_api env another );
+      ( "on the account page",
+        "ui_session",
+        303,
+        fun env ~token:_ ~another:_ ~session -> on_page env session );
+    ]
+  @ [
+      test "link URLs stay when revoking the API token is refused" (fun env ->
+          let* u, _, password = add_user env ~email:maker Owner in
+          let* id = api_token_id env u in
+          let* another, another_id = new_token env u in
+          let* ((session, _) as with_csrf) =
+            ui_session env ~email:maker ~password
+          in
+          let* _ = new_link_url env ~code:"unused" u.id u in
+          let after sql arg request =
+            let* () =
+              done_ sql
+                (Store.in_transaction env.store
+                   (fun (module C : Caqti_lwt.CONNECTION) ->
+                     C.exec
+                       Caqti_request.Infix.(
+                         (Caqti_type.string ->. Caqti_type.unit) sql)
+                       arg))
+            in
+            request ()
+          in
+          Lwt_list.iter_s
+            (fun (what, expected, request) ->
+              let* status, made = made_by env maker request in
+              Alcotest.(check int) what expected status;
+              Alcotest.check actions (what ^ ": recorded") [] made;
+              let* there = usable env "unused" in
+              Alcotest.(check bool) (what ^ ": still works") true there;
+              let+ l = Store.list_api_tokens env.store ~user_id:u.id in
+              Alcotest.(check bool)
+                (what ^ ": the token") true
+                (List.exists
+                   (fun (k : Store.api_token) -> k.id = id)
+                   (stored "tokens" l)))
+            [
+              ( "no CSRF token",
+                403,
+                fun () ->
+                  let+ p =
+                    ui env ~session `POST
+                      (Printf.sprintf "/account/tokens/%s/delete" id)
+                      ~form:[] ()
+                  in
+                  p.status );
+              ( "a UI session that ended",
+                303,
+                fun () ->
+                  after "DELETE FROM ui_sessions WHERE user_id = ?" u.id
+                    (fun () -> on_page env with_csrf id) );
+              ( "a revoked token",
+                401,
+                fun () ->
+                  after "DELETE FROM api_tokens WHERE id = ?" another_id
+                    (fun () -> in_api env another id) );
+            ]);
+      test "the confirmation of revoking an API token counts the link URLs"
+        (fun env ->
+          let* u, _, password = add_user env ~email:maker Owner in
+          let* first = owner_id env in
+          let* session, _ = ui_session env ~email:maker ~password in
+          let check what ?lang text =
+            let+ p = ui env ~session ?lang `GET "/account" () in
+            check_contains what p.text
+              (Printf.sprintf {|data-hx-confirm="%s"|} text)
+          in
+          let* _ = new_link_url env ~code:"expired" ~seconds:(-1) u.id u in
+          let* _ = new_link_url env ~code:"another's" first u in
+          let* () = check "none" "Revoke the token test?" in
+          let* _ = new_link_url env ~code:"one" u.id u in
+          let* () =
+            check "one"
+              "Revoke the token test? The unused link URL you created stops \
+               working too."
+          in
+          let* _ = new_link_url env ~code:"two" u.id u in
+          let* () =
+            check "two"
+              "Revoke the token test? The 2 unused link URLs you created stop \
+               working too."
+          in
+          check "Japanese" ~lang:"ja"
+            "トークン test を失効させますか？ あなたが作った未使用の結びつけ URL（2 件）も使えなくなります。");
+    ]
+
 let new_user email =
   `Assoc
     [
@@ -12941,5 +13156,6 @@ let () =
          ("users' pages", user_page_tests);
          ("link URLs in the API", link_url_api_tests);
          ("revoking link URLs", revoke_link_url_tests);
+         ("API tokens and link URLs", token_link_url_tests);
          ("access when saving", access_tests);
        ])
