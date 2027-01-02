@@ -5,10 +5,7 @@ title: Proposals
 An agent whose request was refused can propose the services it needs, and
 the credentials they use, without their values. A user with the `member`
 role on the vault reviews the proposal in the Web UI, enters the values, and
-approves or rejects it. Approving creates the services.
-
-Proposals let an agent find out what it is missing without ever holding a
-credential. For the reasons, see
+approves or rejects it. Approving creates the services. For the reasons, see
 [ADR 030](https://github.com/getkeystile/keystile/blob/main/docs/adr/030-agents-propose-and-people-approve-in-the-web-ui.md).
 
 ## Where an agent proposes
@@ -46,13 +43,12 @@ keystile checks each service like any other, and also refuses:
   the vault (409). Approving would fail on it anyway.
 - a credential key that neither exists in the vault nor has a slot.
 
-A service that uses an OAuth credential of the vault, and a slot with the
-key of one, are refused. A service may use the OAuth slot of its own
-proposal.
+A proposal cannot use or replace an OAuth credential of the vault. A service
+may use the OAuth slot of its own proposal.
 
 From these errors, an agent can learn the vault's key names and which keys
-are OAuth, never a value. Key names are not secret. A proposal that sends an
-existing key to a new place is what the approval page warns about.
+are OAuth, never a value. Key names are not secret. The approval page warns
+when a proposal sends an existing key to a new place.
 
 ## OAuth slots
 
@@ -85,9 +81,8 @@ when the user consents again.
 
 The token URL gets the code, the client secret and, at every refresh, the
 refresh token. So the approval page treats both URLs as it treats a
-service's host, and asks for a checked box when no OAuth credential of the
-vault uses that token URL yet, or was connected through that authorization
-URL. For the reasons, see
+service's host, and asks for a checked box when either is one that no OAuth
+credential of the vault uses yet. For the reasons, see
 [ADR 046](https://github.com/getkeystile/keystile/blob/main/docs/adr/046-let-a-proposal-describe-an-oauth-credential.md).
 
 ## Limits
@@ -100,8 +95,7 @@ URL. For the reasons, see
 - A proposal waits for 24 hours. Then it is `expired`.
 
 A user with the `member` role reads the vault's proposals with
-`GET /api/v1/vaults/{vault}/proposals`. Approving happens only in the Web
-UI, and there are no approval tokens.
+`GET /api/v1/vaults/{vault}/proposals`, and approves them only in the Web UI.
 
 ## Approving
 
@@ -132,8 +126,8 @@ before it can be approved when the service:
 - allows requests that a disabled service refuses now, such as `/admin%2F`
   next to a disabled `/admin/`.
 
-An OAuth slot needs its box checked when no OAuth credential of the vault
-uses its token URL, or was connected through its authorization URL.
+An OAuth slot needs its box checked when it has a token or authorization URL
+that no OAuth credential of the vault uses.
 
 The form carries a hash of the proposal's status, the vault's policy, and
 the times of its services and credentials. On approval, one transaction:

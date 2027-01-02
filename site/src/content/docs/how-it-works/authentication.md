@@ -11,16 +11,16 @@ and what revokes them.
 
 Each user has a role on the instance, and a role on each vault they are in.
 keystile checks the roles on every request, for API tokens and the Web UI
-alike. A change is checked again when it is saved, with the token, the UI
-session or the password it came with: it is judged by the access at that
-time, and refused if that is gone. See
+alike. A change is checked again when it is saved, and refused if the user's
+role no longer allows it, or if the token, UI session or password it came
+with is no longer valid. See
 [ADR 052](https://github.com/getkeystile/keystile/blob/main/docs/adr/052-check-access-again-when-saving.md).
 
 The role on the instance:
 
 | Role | Can |
 |---|---|
-| `owner` | Manage users, their roles and their link URLs. Change the settings and the master password. See every vault's name and members, delete any vault, and add anyone to a vault, themselves included. Manage every agent, and its [agent tokens](#agent-tokens). |
+| `owner` | Everything `member` can. Also manage users, their roles and their link URLs. Change the settings and the master password. See every vault's name and members, delete any vault, and add anyone to a vault, themselves included. Manage every agent, and its [agent tokens](#agent-tokens). |
 | `member` | Create vaults and agents. Manage some agents (below). |
 | `no-access` | Change their own password, API tokens and linked accounts. |
 
@@ -99,9 +99,9 @@ you created. Tokens of every kind, agents' sessions and linked accounts keep
 working, also those that someone else made with your password.
 
 If someone else knew it, open your **Account** page, revoke the API tokens you
-do not recognize, and unlink the accounts that are not yours. An owner can see
-the other tokens and changes made under your email on the **Audit** page, and a
-vault's admins on its **Activity** tab. If a service was pointed at a host you
+do not recognize, and unlink the accounts that are not yours. Other tokens and
+changes made under your email are on the **Audit** page (for owners) and a
+vault's **Activity** tab (for its admins). If a service was pointed at a host you
 do not know, its credentials may have been sent there, so replace them.
 
 ### Forgotten passwords
@@ -126,8 +126,8 @@ keystile limits failed logins within 15 minutes. The same limits, with
 the same counts, apply to the password given to `POST /api/v1/tokens` or
 `PUT /api/v1/me/password`, and to the user's own password when the Web UI
 asks for it again. The current master password, given to the Web UI or to
-`PUT /api/v1/master-password`, has the same limits, with counts of its own
-except that of one address.
+`PUT /api/v1/master-password`, has the same limits; only the count per
+address is shared with logins.
 
 | Counted per | Failures allowed in 15 minutes |
 |---|---|

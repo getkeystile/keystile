@@ -2020,8 +2020,9 @@ let get_agents t req =
 let managed_agent t req =
   let not_managed () =
     forbidden
-      "you do not manage this agent: it has access to a vault that you are not \
-       a member or an admin of, or to none"
+      "you do not manage this agent: owners do, and so do users who are \
+       members or admins of every vault it has access to; if it has access to \
+       none, keystile members do"
   in
   rechecked
     ~only:(function Store.Lacks (Manages _) -> true | _ -> false)

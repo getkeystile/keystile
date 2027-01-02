@@ -9,7 +9,7 @@ Whether `%2F` in a path is part of a name, as in GitLab's `group%2Fproject`, or 
 
 ## Decision
 
-All readings must agree. A path with a `.` or `..` next to `%2F` or `%5C` is refused, as next to `/`. A path that, decoded once, is in a more specific service than the one it matches as it is gets 400, with the name of that service; so does one that matches no service, when the policy is `passthrough`. `%2F` and `%5C` are read both as they are and as `/`, and prefixes are decoded and compared by their length in the same way. Other paths are matched and forwarded as they are. A `#` in the path is refused too.
+All readings must agree. A path with a `.` or `..` next to `%2F` or `%5C` is refused, as with `/`. A path that matches a more specific service when decoded once gets 400, with the name of that service; with the policy `passthrough`, so does a path that matches a service only when decoded. `%2F` and `%5C` are read both as they are and as `/`, and prefixes are decoded and compared by their length in the same way. Other paths are matched and forwarded as they are. A `#` in the path is refused too.
 
 ## Alternatives
 

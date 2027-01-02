@@ -576,8 +576,8 @@ paths:
           $ref: "#/components/responses/Invalid"
     delete:
       summary: >-
-        Delete a vault, with its credentials, services and sessions. The
-        vault's admins, and any owner.
+        Delete a vault, with its credentials, services, sessions and run
+        tokens. The vault's admins, and any owner.
       responses:
         "204":
           description: Deleted.
@@ -1541,11 +1541,12 @@ components:
       type: [string, "null"]
     InstanceRole:
       description: >-
-        The user's role on the instance. `owner`: users, settings, every
-        vault's name and members, every agent. `member`: also creates vaults
-        and agents, and manages the agents whose vaults it is a member or an
-        admin of. `no-access`: its own account. Everyone sees the vaults they
-        are members of. `POST /api/v1/users` without it gives `no-access`.
+        The user's role on the instance. `no-access`: its own account.
+        `member`: also creates vaults and agents, and manages the agents whose
+        vaults it is a member or an admin of. `owner`: also users, settings,
+        every vault's name and members, every agent. Everyone sees the vaults
+        they are members of. `POST /api/v1/users` without it gives
+        `no-access`.
       type: string
       enum: [owner, member, no-access]
       default: no-access
@@ -1703,9 +1704,8 @@ components:
         the tokens. A proposal has at most one OAuth slot, and its key is not
         that of an OAuth credential of the vault. The approval page shows both
         hosts, and says when the slot replaces a static credential of the
-        same key. It asks for a checked box when no OAuth credential of the
-        vault uses the token URL yet, or was connected through the
-        authorization URL.
+        same key. It asks for a checked box when either URL is one that no
+        OAuth credential of the vault uses yet.
       type: object
       additionalProperties: false
       required: [authorize_url, token_url, client_id]
