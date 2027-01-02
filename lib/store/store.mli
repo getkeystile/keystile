@@ -341,7 +341,10 @@ val create_api_token :
   api_token r
 
 val list_api_tokens : t -> user_id:string -> api_token list r
+
 val delete_api_token : t -> user_id:string -> string -> unit r
+(** Revokes an API token of the user, and deletes the unused link URLs that the
+    user made, in one transaction. *)
 
 val find_api_token :
   t -> token_hash:string -> now:Ptime.t -> (user * string) option r

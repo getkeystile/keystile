@@ -1590,7 +1590,7 @@ let list_api_tokens pool ~user_id =
         user_id)
 
 let delete_api_token pool ~user_id id =
-  write pool (fun (module C : Caqti_lwt.CONNECTION) ->
+  write pool (fun ((module C : Caqti_lwt.CONNECTION) as c) ->
       record "token.delete" ~target_kind:"api_token" ~target_id:id
         ~changes:[ ("user_id", `String user_id) ];
       let*? n =
@@ -1603,7 +1603,12 @@ let delete_api_token pool ~user_id id =
                | `Unsupported -> `K (Db "unsupported")
                | #Caqti_error.t as e -> (e :> perr)))
       in
-      if n = 0 then fail (Not_found "API token") else Lwt.return (Ok ()))
+      if n = 0 then fail (Not_found "API token")
+      else
+        let+? (_ : int) =
+          revoke_link_urls_of c ~user_id ~reason:"token.delete"
+        in
+        ())
 
 let find_api_token pool ~token_hash ~now =
   use pool (fun (module C : Caqti_lwt.CONNECTION) ->
